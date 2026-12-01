@@ -1,8 +1,9 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import worker, { withTimeout, type Env } from "../src/worker.ts";
-import type { Gql } from "../src/linear.ts";
+import { createLinear, type Gql } from "../src/linear.ts";
 import type { DispatchPayload } from "../src/github-app.ts";
+import { SafeError } from "../src/safe-error.ts";
 import { sign } from "./sign.ts";
 
 const NOW = 1_800_000_000_000;
@@ -155,6 +156,7 @@ test("a dispatch that throws says reply to try again, with 200, and logs no mess
   assert.equal(res.status, 200);
   assert.equal(s.activities[0].type, "error");
   assert.ok(s.activities[0].body.includes("reply to try again"));
+  assert.ok(!/nothing was started/i.test(s.activities[0].body), "must not claim the outcome");
   assert.ok(!s.activities[0].body.includes("GH-TOKEN-LEAK"));
   assert.ok(!JSON.stringify((console.error as unknown as { mock: { calls: unknown[] } }).mock.calls).includes("GH-TOKEN-LEAK"));
 });
@@ -190,4 +192,32 @@ test("withTimeout aborts a slow fetch with a TimeoutError", async () => {
   const slow = ((_u: unknown, init?: RequestInit) =>
     new Promise((_r, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))) as typeof fetch;
   await assert.rejects(withTimeout(slow, 10)("https://x.example"), { name: "TimeoutError" });
+});
+
+const logged = () => JSON.stringify((console.error as unknown as { mock: { calls: unknown[] } }).mock.calls);
+
+test("a PKCS#1 key reaches the log with its conversion hint", async () => {
+  const s = setup();
+  const res = await worker.fetch(
+    new Request("https://w.example/", { method: "POST", body: JSON.stringify(event()), headers: { "Linear-Signature": await sign(JSON.stringify(event()), SECRET) } }),
+    { ...env, FACTORY_APP_PRIVATE_KEY: "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----" },
+    { gql: s.deps.gql, now: s.deps.now });
+  assert.equal(res.status, 200);
+  assert.ok(logged().includes("convert the key to PKCS#8"));
+});
+
+test("a GitHub status error reaches the log", async () => {
+  const s = setup({ dispatch: async () => { throw new SafeError("GitHub dispatch failed: HTTP 422"); } });
+  await post(event(), s.deps);
+  assert.ok(logged().includes("HTTP 422"));
+});
+
+test("a GraphQL error message from Linear never reaches the log", async () => {
+  const fetchFn = (async (url: string | URL | Request) => String(url).endsWith("/oauth/token")
+    ? new Response(JSON.stringify({ access_token: "t", expires_in: 3600 }))
+    : new Response(JSON.stringify({ errors: [{ message: "GQL-TICKET-TEXT" }] }))) as typeof fetch;
+  const s = setup();
+  await post(event(), { ...s.deps, gql: createLinear({ clientId: "i", clientSecret: "s" }, fetchFn) });
+  assert.ok(logged().includes("factory:"));
+  assert.ok(!logged().includes("GQL-TICKET-TEXT"));
 });

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { SafeError } from "../src/safe-error.ts";
 import { createGitHubApp } from "../src/github-app.ts";
 
 const b64 = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b)));
@@ -72,7 +73,7 @@ test("a 404 on the installation is not-installed", async () => {
 test("a non-204 dispatch throws, naming the status only", async () => {
   const { fetchFn } = fakeFetch({ ...happy, "POST https://api.github.com/repos/acme/app/dispatches": { status: 422, body: { message: "secret detail" } } });
   await assert.rejects(createGitHubApp("123", pem, fetchFn).dispatch("acme/app", payload), (e: Error) =>
-    /422/.test(e.message) && !/secret detail/.test(e.message));
+    e instanceof SafeError && /422/.test(e.message) && !/secret detail/.test(e.message));
 });
 
 test("other installation or token failures throw", async () => {
@@ -82,7 +83,13 @@ test("other installation or token failures throw", async () => {
 
 test("a PKCS#1 key throws a conversion hint", () =>
   assert.throws(() => createGitHubApp("123", "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----", fakeFetch({}).fetchFn),
-    /convert the key to PKCS#8/));
+    (e: Error) => e instanceof SafeError && /convert the key to PKCS#8/.test(e.message)));
+
+test("installation and token status errors are SafeErrors", async () => {
+  for (const key of ["GET https://api.github.com/repos/acme/app/installation", "POST https://api.github.com/app/installations/42/access_tokens"])
+    await assert.rejects(createGitHubApp("123", pem, fakeFetch({ ...happy, [key]: { status: 500 } }).fetchFn).dispatch("acme/app", payload),
+      (e: Error) => e instanceof SafeError && /500/.test(e.message));
+});
 
 test("a key stored with literal \\n sequences still works", async () => {
   const { fetchFn } = fakeFetch(happy);

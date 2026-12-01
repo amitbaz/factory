@@ -1,5 +1,6 @@
 // Web standards only: this file runs in a Cloudflare worker and in a Node script.
 import type { Label } from "./conditions.ts";
+import { SafeError } from "./safe-error.ts";
 
 export const LINEAR_SCOPES = "read,write,app:assignable,app:mentionable";
 
@@ -30,7 +31,7 @@ export function createLinear(
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body,
       });
-      if (!res.ok) throw new Error(`Linear token request failed: HTTP ${res.status}`);
+      if (!res.ok) throw new SafeError(`Linear token request failed: HTTP ${res.status}`);
       const json = (await res.json()) as { access_token: string; expires_in: number };
       entry.expiresAt = Date.now() + (json.expires_in - 60) * 1000;
       return json.access_token;
@@ -61,7 +62,7 @@ export function createLinear(
       used = current();
       res = await send(used, query, variables);
     }
-    if (!res.ok) throw new Error(`Linear request failed: HTTP ${res.status}`);
+    if (!res.ok) throw new SafeError(`Linear request failed: HTTP ${res.status}`);
     const json = (await res.json()) as { data?: T; errors?: { message: string }[] };
     if (json.errors?.length) throw new Error(json.errors[0].message);
     return json.data as T;
@@ -125,7 +126,7 @@ export async function appUserId(gql: Gql): Promise<string> {
 
 export async function mutate(gql: Gql, field: string, query: string, variables: object): Promise<void> {
   const res = await gql<Record<string, { success: boolean }>>(query, variables);
-  if (!res[field]?.success) throw new Error(`Linear ${field} did not succeed`);
+  if (!res[field]?.success) throw new SafeError(`Linear ${field} did not succeed`);
 }
 
 export function setState(gql: Gql, issueId: string, stateId: string): Promise<void> {

@@ -3,6 +3,7 @@ import { checkConditions } from "./conditions.ts";
 import { createGitHubApp, type DispatchPayload } from "./github-app.ts";
 import { postActivity, type Activity } from "./agent-session.ts";
 import { createLinear, getTicket, type Gql } from "./linear.ts";
+import { SafeError } from "./safe-error.ts";
 import { parseEvent, verifySignature, type SessionEvent } from "./webhook.ts";
 
 export type Env = {
@@ -37,13 +38,15 @@ function linearFor(env: Env): Gql {
   return linear.gql;
 }
 
-// Only step names and error class names are logged: messages can carry ticket text or secrets.
+// Step names and error class names are logged. Messages only for SafeError: any other
+// message can carry ticket text (Linear's GraphQL errors) or secrets.
 const logError = (step: string, err: unknown) =>
-  console.error(`factory: ${step} failed: ${err instanceof Error ? err.name : typeof err}`);
+  console.error(`factory: ${step} failed: ${
+    err instanceof SafeError ? `${err.name}: ${err.message}` : err instanceof Error ? err.name : typeof err}`);
 
 const TRY_AGAIN: Activity = {
   type: "error",
-  body: "Something went wrong before I could start, so nothing was started. Please reply to try again.",
+  body: "Something went wrong while asking the repository to start. If no run appears, reply to try again.",
 };
 
 async function decide(

@@ -1,4 +1,6 @@
 // Web standards only: this file runs in a Cloudflare worker.
+import { SafeError } from "./safe-error.ts";
+
 export type DispatchPayload = { issueId: string; issueIdentifier: string; sessionId: string; requestedAt: string };
 
 const API = "https://api.github.com";
@@ -13,7 +15,7 @@ export function createGitHubApp(appId: string, privateKeyPem: string, fetchFn: t
   // Secret stores often hold the PEM on one line with literal \n.
   const pem = privateKeyPem.replace(/\\n/g, "\n");
   if (pem.includes("BEGIN RSA PRIVATE KEY"))
-    throw new Error("FACTORY_APP_PRIVATE_KEY is PKCS#1: convert the key to PKCS#8 (openssl pkcs8 -topk8 -nocrypt)");
+    throw new SafeError("FACTORY_APP_PRIVATE_KEY is PKCS#1: convert the key to PKCS#8 (openssl pkcs8 -topk8 -nocrypt)");
 
   async function appJwt(): Promise<string> {
     const der = Uint8Array.from(atob(pem.replace(/-----[A-Z ]+-----|\s/g, "")), (c) => c.charCodeAt(0));
@@ -41,21 +43,21 @@ export function createGitHubApp(appId: string, privateKeyPem: string, fetchFn: t
       const jwt = await appJwt();
       const inst = await call(`${API}/repos/${repo}/installation`, jwt);
       if (inst.status === 404) return "not-installed";
-      if (!inst.ok) throw new Error(`GitHub installation lookup failed: HTTP ${inst.status}`);
+      if (!inst.ok) throw new SafeError(`GitHub installation lookup failed: HTTP ${inst.status}`);
       const { id } = (await inst.json()) as { id: number };
 
       const tok = await call(`${API}/app/installations/${id}/access_tokens`, jwt, {
         method: "POST",
         body: JSON.stringify({ repositories: [repo.split("/")[1]], permissions: { contents: "write" } }),
       });
-      if (!tok.ok) throw new Error(`GitHub token request failed: HTTP ${tok.status}`);
+      if (!tok.ok) throw new SafeError(`GitHub token request failed: HTTP ${tok.status}`);
       const { token } = (await tok.json()) as { token: string };
 
       const res = await call(`${API}/repos/${repo}/dispatches`, token, {
         method: "POST",
         body: JSON.stringify({ event_type: "implement-ticket", client_payload: payload }),
       });
-      if (res.status !== 204) throw new Error(`GitHub dispatch failed: HTTP ${res.status}`);
+      if (res.status !== 204) throw new SafeError(`GitHub dispatch failed: HTTP ${res.status}`);
       return "sent";
     },
   };

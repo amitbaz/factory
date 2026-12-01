@@ -4,6 +4,7 @@ import {
   LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, addEyes,
   appLeftStartedAfter, pickStates, type Gql,
 } from "../src/linear.ts";
+import { SafeError } from "../src/safe-error.ts";
 import { postActivity, addLink, getSession } from "../src/agent-session.ts";
 
 type Req = { url: string; init: RequestInit };
@@ -241,4 +242,12 @@ test("getSession reports dismissed", async () => {
   const s = await getSession(fakeGql(session([], "2026-12-01T00:00:00Z")).gql, "sess");
   assert.equal(s.dismissed, true);
   assert.equal((await getSession(fakeGql(session([])).gql, "sess")).dismissed, false);
+});
+
+test("only this code's own status-only errors are SafeErrors; GraphQL messages are not", async () => {
+  await assert.rejects(createLinear(creds, fakeFetch(tok(), { status: 500 }).fetchFn)("query{x}"), (e) => e instanceof SafeError);
+  await assert.rejects(createLinear(creds, fakeFetch({ status: 401 }).fetchFn)("query{x}"), (e) => e instanceof SafeError);
+  await assert.rejects(setState(fakeGql({ issueUpdate: { success: false } }).gql, "i", "s"), (e) => e instanceof SafeError);
+  await assert.rejects(createLinear(creds, fakeFetch(tok(), { body: { errors: [{ message: "nope" }] } }).fetchFn)("query{x}"),
+    (e) => e instanceof Error && !(e instanceof SafeError));
 });
