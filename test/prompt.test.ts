@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { buildPrompt, setupCommand } from "../src/prompt.ts";
 import type { Ticket } from "../src/linear.ts";
 
@@ -43,6 +44,20 @@ test("prompt with no comments or messages says so and still ends with the result
   assert.match(p, /No comments/);
   assert.match(p, /No earlier messages/);
   assert.ok(p.trimEnd().endsWith("</result>"));
+});
+
+test("the prompt lives in prompts/implement.md and every placeholder in it is filled", () => {
+  const template = readFileSync(new URL("../prompts/implement.md", import.meta.url), "utf8");
+  assert.equal(template.split("\n")[0], "/implement");
+  assert.deepEqual([...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]),
+    ["IDENTIFIER", "TITLE", "DESCRIPTION", "COMMENTS", "EARLIER_MESSAGES"]);
+  assert.doesNotMatch(buildPrompt(ticket, []), /\{\{\w+\}\}/);
+});
+
+test("placeholders and replacement patterns inside ticket text stay literal", () => {
+  const p = buildPrompt({ ...ticket, title: "{{COMMENTS}} $& $1 $$", description: "{{TITLE}}" }, []);
+  assert.ok(p.includes("Title: {{COMMENTS}} $& $1 $$"));
+  assert.ok(p.includes("Description:\n{{TITLE}}"));
 });
 
 const skills = `unset CLAUDE_CODE_OAUTH_TOKEN; PATH='${bin}':"$PATH" npx -y skills@latest add mattpocock/skills -g -a claude-code -s '*' -y`;
