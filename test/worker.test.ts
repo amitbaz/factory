@@ -125,6 +125,14 @@ test("unmet conditions get an elicitation listing every missing item", async () 
   assert.equal(s.dispatches.length, 0);
 });
 
+test("a reply while the ticket is In Progress says the run did not get it and dispatches nothing", async () => {
+  const s = setup({ issue: { state: { id: "s2", name: "In Progress", type: "started", position: 1 } } });
+  await post(event({ action: "prompted", agentActivity: { signal: null } }), s.deps);
+  assert.match(s.activities[0].body, /it did not get this message; moving the ticket would stop it/);
+  assert.doesNotMatch(s.activities[0].body, /Move the ticket to Todo \(an unstarted state\)/);
+  assert.equal(s.dispatches.length, 0);
+});
+
 test("a prompted reply is checked like a created event", async () => {
   const s = setup();
   await post(event({ action: "prompted", agentActivity: { signal: null } }), s.deps);

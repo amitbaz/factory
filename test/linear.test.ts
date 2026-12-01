@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, addEyes,
-  appLeftStartedAfter, pickStates, type Gql,
+  leftStartedAfter, pickStates, type Gql,
 } from "../src/linear.ts";
 import { SafeError } from "../src/safe-error.ts";
 import { postActivity, addLink, getSession } from "../src/agent-session.ts";
@@ -121,18 +121,17 @@ test("pickStates ignores an In Review state that is not started", () => {
 
 test("pickStates without In Review leaves it undefined", () => assert.equal(pickStates([]).inReview, undefined));
 
-test("appLeftStartedAfter ignores people's moves and earlier moves", async () => {
-  const move = (createdAt: string, actorId: string) =>
-    ({ createdAt, actorId, fromState: { type: "started" }, toState: { type: "unstarted" } });
+test("leftStartedAfter counts anyone's later move from started to unstarted", async () => {
+  const move = (createdAt: string) =>
+    ({ createdAt, fromState: { type: "started" }, toState: { type: "unstarted" } });
   const since = "2026-12-01T10:00:00.000Z";
-  const person = move("2026-12-01T11:00:00.000Z", "human");
-  const before = move("2026-12-01T09:00:00.000Z", "app");
-  const after = move("2026-12-01T12:00:00.000Z", "app");
+  const before = move("2026-12-01T09:00:00.000Z");
+  const after = move("2026-12-01T12:00:00.000Z");
   const ask = (...nodes: unknown[]) =>
-    appLeftStartedAfter(fakeGql({ issue: { history: { nodes } } }).gql, "i", "app", since);
-  assert.equal(await ask(person, before), false);
-  assert.equal(await ask(person, before, after), true);
-  // other transitions by the app do not count
+    leftStartedAfter(fakeGql({ issue: { history: { nodes } } }).gql, "i", since);
+  assert.equal(await ask(before), false);
+  assert.equal(await ask(before, after), true);
+  // other transitions do not count
   assert.equal(await ask({ ...after, toState: { type: "completed" } }), false);
   assert.equal(await ask({ ...after, fromState: null }), false);
 });
@@ -205,8 +204,8 @@ test("addLink sends addedExternalUrls", async () => {
 
 const act = (createdAt: string, __typename: string, body?: string, signal?: string) =>
   ({ createdAt, signal: signal ?? null, content: body === undefined ? { __typename } : { __typename, body } });
-const session = (nodes: unknown[], dismissedAt: string | null = null) =>
-  ({ agentSession: { status: "active", dismissedAt, activities: { nodes } } });
+const session = (nodes: unknown[], dismissedAt?: string | null) =>
+  ({ agentSession: { dismissedAt, activities: { nodes } } });
 
 test("getSession maps messages oldest first and skips thoughts and actions", async () => {
   // Linear returns newest first
@@ -225,7 +224,7 @@ test("getSession maps messages oldest first and skips thoughts and actions", asy
     { from: "agent", body: "boom" },
   ]);
   assert.equal(s.stopRequestedAt, null);
-  assert.equal(s.dismissed, false);
+  assert.equal(s.dismissedAt, null);
 });
 
 test("getSession reports the newest stop and leaves stop prompts out of messages", async () => {
@@ -238,10 +237,11 @@ test("getSession reports the newest stop and leaves stop prompts out of messages
   assert.deepEqual(s.messages, [{ from: "person", body: "go" }]);
 });
 
-test("getSession reports dismissed", async () => {
+test("getSession reports when it was dismissed, null or missing as null", async () => {
   const s = await getSession(fakeGql(session([], "2026-12-01T00:00:00Z")).gql, "sess");
-  assert.equal(s.dismissed, true);
-  assert.equal((await getSession(fakeGql(session([])).gql, "sess")).dismissed, false);
+  assert.equal(s.dismissedAt, "2026-12-01T00:00:00Z");
+  assert.equal((await getSession(fakeGql(session([], null)).gql, "sess")).dismissedAt, null);
+  assert.equal((await getSession(fakeGql(session([])).gql, "sess")).dismissedAt, null);
 });
 
 test("only this code's own status-only errors are SafeErrors; GraphQL messages are not", async () => {

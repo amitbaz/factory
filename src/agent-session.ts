@@ -33,14 +33,14 @@ type ActivityNode = {
 
 export async function getSession(gql: Gql, sessionId: string): Promise<{
   stopRequestedAt: string | null;
-  dismissed: boolean;
+  dismissedAt: string | null;
   messages: { from: "person" | "agent"; body: string }[];
 }> {
   const { agentSession } = await gql<{ agentSession: {
-    dismissedAt: string | null; activities: { nodes: ActivityNode[] };
+    dismissedAt?: string | null; activities: { nodes: ActivityNode[] };
   } }>(
     `query($id: String!) { agentSession(id: $id) {
-      status dismissedAt
+      dismissedAt
       activities(first: 100) { nodes {
         createdAt signal
         content { __typename
@@ -53,8 +53,8 @@ export async function getSession(gql: Gql, sessionId: string): Promise<{
     } }`,
     { id: sessionId },
   );
-  // Linear returns newest first; callers compare stopRequestedAt with their own
-  // start time because sessions are reused.
+  // Linear returns newest first; callers compare stopRequestedAt and dismissedAt with
+  // their own start time because sessions are reused.
   const nodes = [...agentSession.activities.nodes]
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   const stops = nodes.filter((n) => n.signal === "stop");
@@ -69,7 +69,7 @@ export async function getSession(gql: Gql, sessionId: string): Promise<{
   }
   return {
     stopRequestedAt: stops.length ? stops[stops.length - 1].createdAt : null,
-    dismissed: agentSession.dismissedAt !== null,
+    dismissedAt: agentSession.dismissedAt ?? null,
     messages,
   };
 }

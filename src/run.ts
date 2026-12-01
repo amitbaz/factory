@@ -2,13 +2,14 @@ import { z } from "zod";
 import { addLink, getSession, postActivity } from "./agent-session.ts";
 import { checkConditions, sameRepo } from "./conditions.ts";
 import type { DispatchPayload } from "./github-app.ts";
-import { addEyes, appLeftStartedAfter, appUserId, getTicket, pickStates, setState, type Gql } from "./linear.ts";
+import { addEyes, appUserId, getTicket, leftStartedAfter, pickStates, setState, type Gql } from "./linear.ts";
 import { chooseBranch, decideOutcome, type Outcome, type resultSchema } from "./outcome.ts";
 import { buildPrompt } from "./prompt.ts";
 
 const MINUTE = 60_000;
 export const AGENT_TIMEOUT_MS = 120 * MINUTE;
 const WATCH_MS = MINUTE;
+const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
 const PROGRESS_MS = 9 * MINUTE; // Linear needs one at least every 10.
 
 export const payloadSchema = z.object({
@@ -34,7 +35,7 @@ export const bindLinear = (gql: Gql) => ({
   appUserId: () => appUserId(gql),
   getTicket: (issueId: string) => getTicket(gql, issueId),
   getSession: (sessionId: string) => getSession(gql, sessionId),
-  appLeftStartedAfter: (issueId: string, user: string, since: string) => appLeftStartedAfter(gql, issueId, user, since),
+  leftStartedAfter: (issueId: string, since: string) => leftStartedAfter(gql, issueId, since),
   setState: (issueId: string, stateId: string) => setState(gql, issueId, stateId),
   addEyes: (issueId: string) => addEyes(gql, issueId),
   addLink: (sessionId: string, label: string, url: string) => addLink(gql, sessionId, label, url),
@@ -47,7 +48,8 @@ export type RunDeps = {
   git: {
     lookBranch: Parameters<typeof chooseBranch>[1];
     prepareBranch(choice: ReturnType<typeof chooseBranch>): Promise<string>;
-    countCommits(start: string, branch: string): Promise<number>;
+    // A null start counts from the default branch.
+    countCommits(start: string | null, branch: string): Promise<number>;
     push(branch: string): Promise<void>;
   };
   pr: {
@@ -81,16 +83,20 @@ export async function runTicket(
   const bestEffort = async (step: string, write: Promise<void>) => {
     try { await write; } catch (err) { deps.log(step, err); }
   };
-  // Sessions are reused, so an older stop belongs to an earlier run.
+  // Sessions are reused, so an older stop or dismissal belongs to an earlier run.
+  const afterRequest = (at: string | null) => at !== null && Date.parse(at) > Date.parse(requestedAt);
   const sessionStopped = (s: Awaited<ReturnType<Linear["getSession"]>>) =>
-    s.dismissed || (s.stopRequestedAt !== null && Date.parse(s.stopRequestedAt) > Date.parse(requestedAt));
+    afterRequest(s.dismissedAt) || afterRequest(s.stopRequestedAt);
 
   const [me, ticket, session] = await Promise.all([
     linear.appUserId(), linear.getTicket(issueId), linear.getSession(sessionId),
   ]);
   const check = checkConditions({ ...ticket, stateType: ticket.state.type }, me);
-  if (!check.ok || !sameRepo(check.repo, deps.repo)) return "skipped";
-  if (await linear.appLeftStartedAfter(issueId, me, requestedAt)) return "skipped";
+  // Public log: fixed text only, nothing from the ticket.
+  const skip = (why: string) => { deps.log(`skipped: ${why}`); return "skipped" as const; };
+  if (!check.ok) return skip(check.missing.join(" "));
+  if (!sameRepo(check.repo, deps.repo)) return skip("the repo label names another repository");
+  if (await linear.leftStartedAfter(issueId, requestedAt)) return skip("this request is older than the last run's end");
   if (sessionStopped(session)) {
     await linear.postActivity(sessionId, { type: "response", body: "Stopped." });
     return "stopped";
@@ -137,6 +143,7 @@ export async function runTicket(
   let result: Result | undefined;
   let error = false;
   let newCommits = 0;
+  let toDeliver = 0;
   try {
     await bestEffort("adding the reaction", linear.addEyes(issueId));
     if (inProgress) await linear.setState(issueId, inProgress.id);
@@ -153,10 +160,14 @@ export async function runTicket(
   if (start !== undefined && choice) {
     // Without this answer a PR could be opened against the person's wish, so it counts as an error.
     try { if (await isStopped()) stopped = true; } catch (err) { error = true; deps.log("checking Linear", err); }
-    try { newCommits = await git.countCommits(start, choice.branch); } catch (err) { error = true; deps.log("counting commits", err); }
+    try {
+      toDeliver = newCommits = await git.countCommits(start, choice.branch);
+      // Work an earlier run pushed without a PR is still to be delivered.
+      if (choice.continueFrom && choice.openPr === null) toDeliver = await git.countCommits(null, choice.branch);
+    } catch (err) { error = true; deps.log("counting commits", err); }
   }
 
-  let outcome: Outcome = decideOutcome({ stopped, error, result, newCommits });
+  let outcome: Outcome = decideOutcome({ stopped, error, result, commits: toDeliver });
   let note = "";
   if (newCommits > 0) {
     try {
@@ -179,6 +190,7 @@ export async function runTicket(
     } catch (err) {
       deps.log("opening the pull request", err);
       outcome = { kind: "failed", reason: "The commits were pushed, but the pull request could not be opened or updated." };
+      if (choice!.openPr === null) outcome.reason += ` ${PR_SETTING}`;
     }
   }
 

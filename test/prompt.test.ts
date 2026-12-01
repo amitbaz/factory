@@ -45,7 +45,7 @@ test("prompt with no comments or messages says so and still ends with the result
   assert.ok(p.trimEnd().endsWith("</result>"));
 });
 
-const skills = `PATH='${bin}':"$PATH" npx -y skills@latest add mattpocock/skills -g -a claude-code -s '*' -y`;
+const skills = `unset CLAUDE_CODE_OAUTH_TOKEN; PATH='${bin}':"$PATH" npx -y skills@latest add mattpocock/skills -g -a claude-code -s '*' -y`;
 
 test("setupCommand puts the factory node first for the skills install only", () => {
   const c = setupCommand(["README.md"], bin);
@@ -69,5 +69,5 @@ test("setupCommand without package.json only installs skills", () => {
 });
 
 test("setupCommand single-quote-safes the node bin path", () => {
-  assert.ok(setupCommand([], "/a b/it's/bin").startsWith(`PATH='/a b/it'\\''s/bin':"$PATH" npx`));
+  assert.ok(setupCommand([], "/a b/it's/bin").startsWith(`unset CLAUDE_CODE_OAUTH_TOKEN; PATH='/a b/it'\\''s/bin':"$PATH" npx`));
 });

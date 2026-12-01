@@ -3,22 +3,22 @@ import assert from "node:assert/strict";
 import { chooseBranch, decideOutcome, resultSchema, type Pr } from "../src/outcome.ts";
 
 const done = { status: "done" as const, prTitle: "T", prBody: "B", summary: "S" };
-const none = { stopped: false, error: false, newCommits: 1 };
+const none = { stopped: false, error: false, commits: 1 };
 
 test("stop beats a finished result", () =>
-  assert.equal(decideOutcome({ ...none, stopped: true, result: done, newCommits: 2 }).kind, "stopped"));
+  assert.equal(decideOutcome({ ...none, stopped: true, result: done, commits: 2 }).kind, "stopped"));
 test("stop beats an error", () =>
   assert.equal(decideOutcome({ ...none, stopped: true, error: true }).kind, "stopped"));
 test("done with commits carries the result", () =>
   assert.deepEqual(decideOutcome({ ...none, result: done }), { kind: "done", prTitle: "T", prBody: "B", summary: "S" }));
 test("done without commits fails", () =>
-  assert.equal(decideOutcome({ ...none, result: done, newCommits: 0 }).kind, "failed"));
+  assert.equal(decideOutcome({ ...none, result: done, commits: 0 }).kind, "failed"));
 test("blocked keeps the question", () =>
   assert.deepEqual(decideOutcome({ ...none, result: { status: "blocked", question: "Q?" } }), { kind: "blocked", question: "Q?" }));
 test("blocked without commits is still blocked", () =>
-  assert.deepEqual(decideOutcome({ ...none, newCommits: 0, result: { status: "blocked", question: "Q?" } }), { kind: "blocked", question: "Q?" }));
+  assert.deepEqual(decideOutcome({ ...none, commits: 0, result: { status: "blocked", question: "Q?" } }), { kind: "blocked", question: "Q?" }));
 test("error fails even with commits", () =>
-  assert.equal(decideOutcome({ ...none, error: true, newCommits: 3 }).kind, "failed"));
+  assert.equal(decideOutcome({ ...none, error: true, commits: 3 }).kind, "failed"));
 test("error beats a blocked or done result", () => {
   assert.equal(decideOutcome({ ...none, error: true, result: done }).kind, "failed");
   assert.equal(decideOutcome({ ...none, error: true, result: { status: "blocked", question: "Q?" } }).kind, "failed");
@@ -28,7 +28,7 @@ test("missing result fails", () => {
   assert.equal(o.kind, "failed");
 });
 test("failed reason is fixed text, never agent output", () => {
-  const o = decideOutcome({ ...none, result: { ...done, summary: "AGENT TEXT" }, newCommits: 0 });
+  const o = decideOutcome({ ...none, result: { ...done, summary: "AGENT TEXT" }, commits: 0 });
   assert.ok(o.kind === "failed" && o.reason.length > 0 && !o.reason.includes("AGENT TEXT"));
 });
 

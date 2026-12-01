@@ -19,10 +19,16 @@ function repoOf(label: Label): string | null {
   return null;
 }
 
+// A run may be going, and moving the ticket stops it.
+const STARTED = "This ticket is In Progress or In Review. If a run is going, it did not get this message; " +
+  "moving the ticket would stop it. To start a new run, move the ticket to Todo and reply.";
+
 export function checkConditions(ticket: Checkable, appUserId: string): Check {
   const missing: string[] = [];
-  if (ticket.delegateId !== appUserId) missing.push("Delegate the ticket to this app.");
-  if (ticket.stateType !== "unstarted") missing.push("Move the ticket to Todo (an unstarted state).");
+  const delegated = ticket.delegateId === appUserId;
+  if (!delegated) missing.push("Delegate the ticket to this app.");
+  if (delegated && ticket.stateType === "started") missing.push(STARTED);
+  else if (ticket.stateType !== "unstarted") missing.push("Move the ticket to Todo (an unstarted state).");
   if (!ticket.labels.some((l) => l.name === "ready-for-agent"))
     missing.push('Add the "ready-for-agent" label.');
   const repos = ticket.labels.map(repoOf).filter((r): r is string => r !== null);

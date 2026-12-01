@@ -54,6 +54,8 @@ test("git: prepares, continues, counts and rejects bad branch names, with hooks 
     assert.equal(await git.prepareBranch({ branch: "amy/abc-1", continueFrom: true, openPr: null }), ahead);
     assert.equal(await git.countCommits(main, "amy/abc-1"), 1);
     assert.equal(await git.countCommits(ahead, "amy/abc-1"), 0);
+    assert.equal(await git.countCommits(null, "amy/abc-1"), 1); // null: from origin's default branch
+    assert.equal(await git.countCommits(null, "amy/abc-2"), 0);
     for (const bad of ["-x", "a..b", "a b", "@{-1}", ""])
       assert.throws(() => git.lookBranch(bad), { name: "SafeError" });
     // The current branch is never overwritten.

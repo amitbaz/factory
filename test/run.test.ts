@@ -33,6 +33,9 @@ function world() {
     calls, activities, saved, timers,
     time: T0,
     newCommits: 1,
+    ahead: 1, // of the default branch
+    exists: false,
+    logs: [] as string[],
     left: false,
     fail: new Set<string>(),
     agentSignal: undefined as AbortSignal | undefined,
@@ -43,7 +46,7 @@ function world() {
       labels: [{ name: "ready-for-agent", parent: null }, { name: "acme/app", parent: "repo" }],
       comments: [],
     } as Ticket,
-    session: { stopRequestedAt: null as string | null, dismissed: false,
+    session: { stopRequestedAt: null as string | null, dismissedAt: null as string | null,
       messages: [] as { from: "person" | "agent"; body: string }[] },
     pr: null as { number: number; state: "OPEN" | "CLOSED" | "MERGED" } | null,
     agent: async (): Promise<Awaited<ReturnType<RunDeps["runAgent"]>>> => doneResult,
@@ -71,8 +74,8 @@ function world() {
       appUserId: async () => ME,
       getTicket: async () => { if (w.fail.has("getTicket")) throw new Error("x"); return structuredClone(w.ticket); },
       getSession: async () => structuredClone(w.session),
-      appLeftStartedAfter: async (_id, user, since) => {
-        assert.equal(user, ME); assert.equal(since, payload.requestedAt); return w.left;
+      leftStartedAfter: async (_id, since) => {
+        assert.equal(since, payload.requestedAt); return w.left;
       },
       setState: async (_id, stateId) => {
         hit("setState", `state:${stateId}`);
@@ -83,9 +86,9 @@ function world() {
       postActivity: async (_s, a) => { hit(a.type); activities.push({ ...a, at: w.time }); },
     },
     git: {
-      lookBranch: (branch) => ({ exists: w.pr !== null && branch === w.ticket.branchName, pr: branch === w.ticket.branchName ? w.pr : null }),
+      lookBranch: (branch) => ({ exists: (w.exists || w.pr !== null) && branch === w.ticket.branchName, pr: branch === w.ticket.branchName ? w.pr : null }),
       prepareBranch: async () => { hit("prepare"); return "start-sha"; },
-      countCommits: async (start) => { assert.equal(start, "start-sha"); return w.newCommits; },
+      countCommits: async (start) => { if (start === null) return w.ahead; assert.equal(start, "start-sha"); return w.newCommits; },
       push: async (branch) => hit("push", `push:${branch}`),
     },
     pr: {
@@ -99,21 +102,24 @@ function world() {
     runUrl: RUN_URL,
     now: () => w.time,
     every: (ms, fn) => { const t = { ms, next: w.time + ms, fn }; timers.add(t); return () => { timers.delete(t); }; },
-    log: () => {},
+    log: (step) => { w.logs.push(step); },
   };
   return { ...w, w, deps, run: () => runTicket(payload, deps), last: () => activities.at(-1)! };
 }
 
 const START = ["save:false", "eyes", "state:prog", "link", "thought", "prepare", "agent"];
 const BRANCH = "amy/abc-1-add-it";
+const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
 
 // --- starting ---
 
 test("conditions unmet at start: skipped, no writes", async () => {
   const t = world();
   t.w.ticket.state = IN_PROGRESS;
+  t.w.ticket.labels = [t.w.ticket.labels[1]];
   assert.equal(await t.run(), "skipped");
   assert.deepEqual(t.calls, []);
+  assert.deepEqual(t.logs, ["skipped: This ticket is In Progress or In Review. If a run is going, it did not get this message; moving the ticket would stop it. To start a new run, move the ticket to Todo and reply. Add the \"ready-for-agent\" label."]);
 });
 
 test("label names another repo: skipped, no writes", async () => {
@@ -121,6 +127,7 @@ test("label names another repo: skipped, no writes", async () => {
   t.w.ticket.labels[1].name = "acme/other";
   assert.equal(await t.run(), "skipped");
   assert.deepEqual(t.calls, []);
+  assert.deepEqual(t.logs, ["skipped: the repo label names another repository"]);
 });
 
 test("repo:Acme/App in acme/app runs", async () => {
@@ -134,6 +141,7 @@ test("a run queued behind one that ended: skipped, no writes", async () => {
   t.w.left = true;
   assert.equal(await t.run(), "skipped");
   assert.deepEqual(t.calls, []);
+  assert.deepEqual(t.logs, ["skipped: this request is older than the last run's end"]);
 });
 
 test("stopped while queued: says so and starts nothing", async () => {
@@ -147,6 +155,19 @@ test("a stop from before this request does not count", async () => {
   const t = world();
   t.w.session.stopRequestedAt = "2026-12-01T09:58:59.000Z";
   assert.equal(await t.run(), "done");
+});
+
+test("a dismissal from before this request does not count", async () => {
+  const t = world();
+  t.w.session.dismissedAt = "2026-12-01T09:58:59.000Z";
+  assert.equal(await t.run(), "done");
+});
+
+test("dismissed while queued: says so and starts nothing", async () => {
+  const t = world();
+  t.w.session.dismissedAt = "2026-12-01T09:59:30.000Z";
+  assert.equal(await t.run(), "stopped");
+  assert.deepEqual(t.calls, ["response"]);
 });
 
 test("👀, link and first thought are best-effort", async () => {
@@ -201,7 +222,37 @@ test("done with an open PR: update, not create", async () => {
   assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "update:5", "state:rev", "response", "save:true"]);
 });
 
+test("continued branch without a PR, no new commits, ahead of the default branch: PR, no push", async () => {
+  const t = world();
+  Object.assign(t.w, { exists: true, newCommits: 0, ahead: 2 });
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.calls, [...START, "create", "state:rev", "response", "save:true"]);
+});
+
 // --- not done ---
+
+test("continued branch without a PR, nothing ahead of the default branch: no push, no PR, failed", async () => {
+  const t = world();
+  Object.assign(t.w, { exists: true, newCommits: 0, ahead: 0 });
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...START, "state:todo", "error", "save:true"]);
+});
+
+test("open PR, no new commits: failed even though the branch is ahead", async () => {
+  const t = world();
+  t.w.pr = { number: 5, state: "OPEN" };
+  Object.assign(t.w, { newCommits: 0, ahead: 2 });
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...START, "state:todo", "error", "save:true"]);
+});
+
+test("comparing a continued branch with the default branch fails: pushed, no PR, failed", async () => {
+  const t = world();
+  t.w.exists = true;
+  t.deps.git.countCommits = async (start) => { if (start === null) throw new Error("x"); return 1; };
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
+});
 
 test("blocked: push, no PR, Todo, elicitation with the question", async () => {
   const t = world();
@@ -266,13 +317,23 @@ test("opening the PR throws: Todo, error, failed", async () => {
   assert.equal(await t.run(), "failed");
   assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "create", "state:todo", "error", "save:true"]);
   assert.doesNotMatch(t.last().body, /secret/);
+  assert.ok(t.last().body.includes(PR_SETTING));
+});
+
+test("updating the PR throws: the error does not mention the setting for creating one", async () => {
+  const t = world();
+  t.w.pr = { number: 5, state: "OPEN" };
+  t.w.fail.add("update");
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "update:5", "state:todo", "error", "save:true"]);
+  assert.ok(!t.last().body.includes(PR_SETTING));
 });
 
 // --- stopping and watching ---
 
 for (const [name, change] of [
   ["stop request", (w: ReturnType<typeof world>["w"]) => { w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; }],
-  ["dismissal", (w: ReturnType<typeof world>["w"]) => { w.session.dismissed = true; }],
+  ["dismissal", (w: ReturnType<typeof world>["w"]) => { w.session.dismissedAt = "2026-12-01T10:00:30.000Z"; }],
   ["removed delegate", (w: ReturnType<typeof world>["w"]) => { w.ticket.delegateId = null; }],
 ] as const) {
   test(`stopped by ${name}: aborted, push, no PR, Todo, "Stopped."`, async () => {
@@ -293,7 +354,7 @@ for (const [name, change] of [
 
 test("stopped with a failing push: still says stopped", async () => {
   const t = world();
-  t.w.agent = async () => { t.w.session.dismissed = true; return t.w.untilAborted(MIN); };
+  t.w.agent = async () => { t.w.session.dismissedAt = "2026-12-01T10:00:30.000Z"; return t.w.untilAborted(MIN); };
   t.w.fail.add("push");
   assert.equal(await t.run(), "stopped");
   assert.equal(t.last().body, "Stopped. The partial work could not be pushed.");

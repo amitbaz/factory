@@ -141,20 +141,18 @@ export function addEyes(gql: Gql, issueId: string): Promise<void> {
     { issueId, emoji: "eyes" });
 }
 
-export async function appLeftStartedAfter(
-  gql: Gql, issueId: string, appUserId: string, since: string,
-): Promise<boolean> {
+// Whoever made the move: a person may restore a ticket whose run died.
+export async function leftStartedAfter(gql: Gql, issueId: string, since: string): Promise<boolean> {
   const { issue } = await gql<{ issue: { history: { nodes: {
-    createdAt: string; actorId: string | null;
+    createdAt: string;
     fromState: { type: string } | null; toState: { type: string } | null;
   }[] } } }>(
     `query($id: String!) { issue(id: $id) { history(first: 50) { nodes {
-      createdAt actorId fromState { type } toState { type }
+      createdAt fromState { type } toState { type }
     } } } }`,
     { id: issueId },
   );
   return issue.history.nodes.some((h) =>
-    h.actorId === appUserId &&
     h.fromState?.type === "started" && h.toState?.type === "unstarted" &&
     Date.parse(h.createdAt) > Date.parse(since));
 }

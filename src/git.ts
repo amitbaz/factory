@@ -83,7 +83,7 @@ export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
       return git(["rev-parse", "--verify", `refs/heads/${branch}`]);
     },
     async countCommits(start, branch) {
-      return Number(git(["rev-list", "--count", `${start}..refs/heads/${branch}`]));
+      return Number(git(["rev-list", "--count", `${start ?? `refs/remotes/origin/${c.defaultBranch}`}..refs/heads/${branch}`]));
     },
     async push(branch) {
       const { args, env } = pushCommand(c.serverUrl, c.repo, c.token, branch);

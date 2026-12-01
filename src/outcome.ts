@@ -13,13 +13,13 @@ export type Outcome =
 
 // `reason` is our own text; agent output never goes into it.
 export function decideOutcome(i: {
-  stopped: boolean; error: boolean; result?: z.infer<typeof resultSchema>; newCommits: number;
+  stopped: boolean; error: boolean; result?: z.infer<typeof resultSchema>; commits: number;
 }): Outcome {
   if (i.stopped) return { kind: "stopped" };
   if (i.error) return { kind: "failed", reason: "The run ended with an error." };
   if (!i.result) return { kind: "failed", reason: "The agent finished without a valid result." };
   if (i.result.status === "blocked") return { kind: "blocked", question: i.result.question };
-  if (i.newCommits === 0) return { kind: "failed", reason: "The agent reported done but made no commits." };
+  if (i.commits === 0) return { kind: "failed", reason: "The agent reported done but made no commits." };
   const { prTitle, prBody, summary } = i.result;
   return { kind: "done", prTitle, prBody, summary };
 }

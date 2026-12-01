@@ -77,7 +77,9 @@ jobs:
           git config --global user.name factory
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+      # Shorter than the job's, so the report step below still gets to run.
       - name: Implement the ticket
+        timeout-minutes: 140
         working-directory: factory
         env:
           LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}

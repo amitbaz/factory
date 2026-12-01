@@ -1,6 +1,6 @@
 # Setup
 
-You need a GitHub account, a Cloudflare account (free is enough), a Linear workspace where you can create apps, and Claude Code with a Pro or Max plan. Do the steps in order. Replace `YOURNAME`, `YOURSUBDOMAIN` and `owner/name` where they appear; nothing else in the links needs changing.
+You need a GitHub account, a Cloudflare account (free is enough), a Linear workspace where you can create apps, and Claude Code with a Pro or Max plan. Do the steps in order. Replace `YOURNAME`, `YOURSUBDOMAIN`, `ORG`, `KEY.pem` and `owner/name` where they appear; nothing else in the links needs changing.
 
 You will need `node`, `npm`, `openssl` and the GitHub CLI (`gh`, signed in) on your computer. Node must be version 24 or newer.
 
@@ -147,8 +147,14 @@ Make one `repo:` label for each repository.
 | The agent finished | A pull request is opened, the ticket moves to In Review, the session links to the PR. |
 | The agent has a question | No PR. The question appears in the session and the ticket returns to Todo. Reply to start a new run that includes your answer. |
 | The run crashed or timed out, or made no commits | The session shows an error with the run link, and the ticket returns to Todo. Commits made so far are pushed to the branch. Reply in the session to try again. |
-| You delegate again or reply while a run is going | The new run waits and does not start by itself. |
+| You reply or delegate again while the ticket is In Progress | No new run, and nothing is queued. The session says that a run that is going did not get the message. |
+| You want changes on the open pull request | Write on the ticket what to change, move it to Todo, then reply in the session. The new run continues on the same pull request. |
 | You stop the session, take the ticket off `factory` or move it away from In Progress | The run stops within about a minute, no PR is opened, and the session says so. |
+
+## If something goes wrong
+
+- **The runner died and the ticket stays In Progress.** Move the ticket to Todo and reply in the session.
+- **The session says "Asked … to start" and nothing follows.** The caller workflow is not on the default branch, Actions are disabled in the repository, or the run was skipped: its log in the Actions tab then has a line starting with `skipped:` that says why.
 
 ## Before you rely on it
 

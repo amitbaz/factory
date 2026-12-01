@@ -18,6 +18,14 @@ test("each unmet condition is named", () => {
   assert.equal(c.ok, false);
   assert.equal(c.ok === false && c.missing.length, 4);
 });
+const RUNNING = "This ticket is In Progress or In Review. If a run is going, it did not get this message; moving the ticket would stop it. To start a new run, move the ticket to Todo and reply.";
+test("delegated and started: says a run may be going, not just to move the ticket", () =>
+  assert.deepEqual(checkConditions({ ...ready, stateType: "started" }, "app"), { ok: false, missing: [RUNNING] }));
+for (const other of [{ stateType: "completed" }, { stateType: "started", delegateId: "someone" }])
+  test(`${JSON.stringify(other)}: the plain state sentence`, () => {
+    const c = checkConditions({ ...ready, ...other }, "app");
+    assert.ok(!c.ok && c.missing.includes("Move the ticket to Todo (an unstarted state)."));
+  });
 test("two repo labels are unmet", () =>
   assert.equal(checkConditions(withRepo({ name: "repo:a/b", parent: null }, { name: "repo:c/d", parent: null }), "app").ok, false));
 for (const name of ["repo:acme", "repo:../x", "repo:a/b/c", "repo:a/b?x=1", "repo:a/.."])
