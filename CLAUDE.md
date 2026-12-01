@@ -1,0 +1,54 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Commands
+
+```bash
+npm test                                                          # all tests
+node --import tsx --test test/run.test.ts                         # one file
+node --import tsx --test --test-name-pattern "stop" test/run.test.ts   # one test
+npm run typecheck
+npx wrangler deploy --dry-run                                     # worker still bundles
+actionlint                                                        # complains only about job.workflow_repository / job.workflow_sha, which work
+```
+
+There is no build step and no linter. TypeScript runs directly through tsx, so local imports carry the `.ts` extension.
+
+`src/implement.ts` and `src/cleanup.ts` run on import and need a GitHub runner, so tests cover `src/run.ts` with injected dependencies instead. Merging to `main` is a release: target repos call the reusable workflow at `@main`. The worker is separate and changes only on `npx wrangler deploy`.
+
+## Architecture
+
+A Linear ticket becomes a pull request across three processes that share only Linear as their source of truth:
+
+1. **Worker** (`src/worker.ts`, Cloudflare). Receives signed agent-session webhooks, looks the ticket up, checks conditions, sends `repository_dispatch` `implement-ticket` to the target repo. The payload carries ids only.
+2. **Reusable workflow** (`.github/workflows/implement.yml`). Runs in the **target** repo, called by a copy of `examples/implement-ticket.yml`. Checks out the target and this repo side by side and runs `src/implement.ts`; `src/cleanup.ts` is the last step on failure or cancellation.
+3. **Agent**. Claude Code in sandcastle's `bwrap()`, with the filled-in `prompts/implement.md`. It commits and returns a result; `src/run.ts` does every Linear call, push and PR.
+
+Seams that take several files to see:
+
+- **Conditions run twice.** `src/conditions.ts` is used by the worker and again by `run.ts`, because tickets change between dispatch and start, and anyone with write access can dispatch.
+- **Ticket state is the lock.** A run moves the ticket from Todo to In Progress. `requestedAt` (the webhook's own time) is compared with later moves, stops and dismissals, since Linear sessions are reused across runs.
+- **`run-state.json`** in `RUNNER_TEMP` is how `implement.ts` tells `cleanup.ts` what to restore. It is written before the ticket moves, and `reported` becomes true only after the final Linear writes.
+- **Order matters on stop.** The app removes itself as delegate before posting its closing message, because Linear holds replies during a run and delivers them on that message.
+- **Two Nodes.** Factory scripts always run on Node 24 (`FACTORY_NODE_BIN`); the target's `.nvmrc` version comes first on `PATH` for the agent.
+
+## Invariants
+
+The target repo can be public and ticket text is untrusted. These hold the trust model together:
+
+- **Logs** carry fixed step names and error class names. Throw `SafeError` for a message that may be logged: fixed text or an HTTP status, with nothing from a ticket, agent, token or response body. Sandcastle's output stays muted because it prints the branch name, which contains the ticket title.
+- **Secrets** enter through `src/secrets.ts`, the first import of both entries. It removes them from `process.env`, because sandcastle forwards env keys that a target's `.sandcastle/.env` names.
+- **The sandbox** receives the repo and `CLAUDE_CODE_OAUTH_TOKEN`. Install commands belong in `sandbox.onSandboxReady` (a host hook would run the target's scripts beside the secrets). `captureSessions: false` and no output retries close a path that copied files out of the sandbox through symlinks.
+- **Prompts** are Markdown in `prompts/`, filled in by `src/prompt.ts` and passed inline. Sandcastle's `promptFile` executes `` !`command` `` text, which a ticket could contain.
+- **Child processes** use `execFile` with argument arrays and a minimal env; git runs with `core.hooksPath=/dev/null`; tokens travel in env, outside argv and URLs. In workflows, `${{ }}` values reach scripts through step `env`.
+- **Worker code** uses web standards only: anything `worker.ts` imports stays free of `node:` modules.
+- **Agent-session calls** to Linear (a developer preview API) live in `src/agent-session.ts`.
+- **`LINEAR_SCOPES`** is one constant: requesting a different scope set revokes the app's existing tokens.
+- **Anyone can run their own factory**, so `src/` holds no personal ids, repo names or bot names.
+
+## Where to look
+
+- Why something works this way, or before changing behavior: `docs/superpowers/specs/2026-12-01-linear-implement-design.md`. Its "What happens" table is the contract for each outcome.
+- What is proven on real services, untested, or a known issue: `docs/verify-first.md`.
+- Linear, GitHub App, worker and target-repo setup: `docs/setup.md`. Update it with any change a person setting up would notice.
