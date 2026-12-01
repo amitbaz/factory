@@ -24,5 +24,3 @@ This first piece, `implement`, turns a ticket that is Todo, labelled `ready-for-
 ## Get started
 
 Follow [docs/setup.md](docs/setup.md). It takes about half an hour and links straight to the pages that create the apps.
-
-The design and the reasons behind it are in [docs/superpowers/specs/2026-12-01-linear-implement-design.md](docs/superpowers/specs/2026-12-01-linear-implement-design.md). What was proven before building is in [docs/verify-first.md](docs/verify-first.md).
