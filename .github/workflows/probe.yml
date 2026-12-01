@@ -16,9 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # The target repo. Credentials are not kept: the agent can read .git/config.
+      # The target repo, in target/. Credentials are not kept: the agent can read .git/config.
       - uses: actions/checkout@v4
         with:
+          path: target
           fetch-depth: 0
           persist-credentials: false
 
@@ -26,7 +27,7 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          path: .factory
+          path: factory
           persist-credentials: false
 
       - uses: actions/setup-node@v4
@@ -48,18 +49,20 @@ jobs:
           printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap %s flags=(unconfined) {\n  userns,\n}\n' "$(command -v bwrap)" | sudo tee /etc/apparmor.d/bwrap >/dev/null && sudo apparmor_parser -r /etc/apparmor.d/bwrap
 
       - name: Install probe dependencies
-        working-directory: .factory
+        working-directory: factory
         run: npm ci
 
       - name: Run probe
+        working-directory: target
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           git config user.name factory
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          .factory/node_modules/.bin/tsx .factory/probe/sandbox.ts
+          ../factory/node_modules/.bin/tsx ../factory/probe/sandbox.ts
 
       - name: Push branch
+        working-directory: target
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -71,6 +74,7 @@ jobs:
           git -c core.hooksPath=/dev/null push --force origin probe/run
 
       - name: Open pull request
+        working-directory: target
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

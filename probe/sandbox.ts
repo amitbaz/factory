@@ -16,6 +16,8 @@ const logPath = join(process.env.RUNNER_TEMP ?? ".", "probe-sandcastle.log");
 
 try {
   const result = await run({
+    // The workflow runs this from target/; factory/ is its sibling.
+    cwd: process.cwd(),
     agent: claudeCode("claude-opus-5-5"),
     sandbox: bwrap({ env: { CLAUDE_CODE_OAUTH_TOKEN } }),
     branchStrategy: { type: "branch", branch: "probe/run" },
