@@ -19,12 +19,12 @@ Files: `worker.ts`, `wrangler.jsonc`. All commands run from the repo root.
 
 ### Setup
 
-1. GitHub App (throwaway): Repository permission Contents = Read and write. No webhook. Install it on the throwaway target repo only. Note the App ID. Generate a private key (`key.pem`), then convert it:
+1. GitHub App: open https://github.com/settings/apps/new?name=factory-YOURNAME&url=https://github.com/amitbaz/factory&public=false&webhook_active=false&contents=write (sets Contents = Read and write, no webhook). Install it on the throwaway target repo only. Note the App ID. Generate a private key (`key.pem`), then convert it:
    `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key-pkcs8.pem`
 2. Deploy once to get the URL:
    `npx wrangler deploy -c probe/wrangler.jsonc`
-   (prints `https://factory-probe.<you>.workers.dev`)
-3. Linear: Settings > API > Applications > new app named `factory`. Client credentials on. Webhooks on, URL = the worker URL, **Agent session events** ticked. Copy the webhook signing secret, client ID and client secret.
+   (prints `https://factory.<you>.workers.dev`)
+3. Linear: open https://linear.app/settings/api/applications/new?distribution=private&developer.name=YOURNAME&oauth.client_name=factory&oauth.client_uri=https%3A%2F%2Fgithub.com%2Famitbaz%2Ffactory&oauth.grant_types=authorization_code&oauth.grant_types=client_credentials&webhook.enabled=true&webhook.url=https%3A%2F%2Ffactory.YOURSUBDOMAIN.workers.dev&webhook.resourceTypes=AgentSessionEvent (app `factory`, client credentials on, webhook URL, agent session events). Copy the webhook signing secret, client ID and client secret.
 4. Secrets (each prompts for the value; for the key, redirect the file):
    ```
    npx wrangler secret put LINEAR_WEBHOOK_SECRET -c probe/wrangler.jsonc   # Linear webhook signing secret
@@ -42,7 +42,7 @@ Files: `worker.ts`, `wrangler.jsonc`. All commands run from the repo root.
    ```
    A JSON `access_token` means it worked.
 6. In a test team, create a label `repo:owner/name` by typing it in the UI and also a `ready-for-agent` label. Put the `repo:` label on the ticket you delegate.
-7. Watch logs in a second terminal: `npx wrangler tail factory-probe --format json`
+7. Watch logs in a second terminal: `npx wrangler tail factory --format json`
 
 ### Run
 
@@ -62,4 +62,4 @@ Files: `worker.ts`, `wrangler.jsonc`. All commands run from the repo root.
      -d '{"query":"{ agentSession(id: \"SESSION_ID\") { status dismissedAt activities(last: 10) { nodes { signal content { __typename } } } } }"}' | jq
    ```
    Record which of `status`, `dismissedAt` and `activities` changed.
-4. Delete the worker when done: `npx wrangler delete -c probe/wrangler.jsonc`, and revoke the throwaway keys.
+4. Keep the worker: the real one is deployed over it, at the same URL. Delete its PROBE_REPO secret then.
