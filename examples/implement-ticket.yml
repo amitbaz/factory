@@ -1,0 +1,14 @@
+name: Implement Ticket
+on:
+  repository_dispatch:
+    types: [implement-ticket]
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  implement:
+    uses: amitbaz/factory/.github/workflows/implement.yml@main
+    secrets:
+      LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
+      LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

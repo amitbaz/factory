@@ -1,0 +1,108 @@
+name: Implement
+
+on:
+  workflow_call:
+    secrets:
+      LINEAR_CLIENT_ID:
+        required: true
+      LINEAR_CLIENT_SECRET:
+        required: true
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+# One run per ticket; a second one waits instead of cancelling the first.
+concurrency:
+  group: factory-${{ github.event.client_payload.issueId }}
+  cancel-in-progress: false
+
+jobs:
+  implement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      # factory/ is this repository at the revision the caller asked for.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+
+      # target/ is the repository being worked on. Credentials are not kept: the agent can read .git/config.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: target
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The factory's own scripts always run on this Node, whatever Node the target pins below.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Record the factory's Node
+        run: echo "FACTORY_NODE_BIN=$(dirname "$(command -v node)")" >> "$GITHUB_ENV"
+
+      - name: Install factory dependencies
+        working-directory: factory
+        run: npm ci
+
+      # bwrap exposes the PATH directories read-only, so these must be on PATH before the run.
+      - name: Install Claude Code and pnpm
+        run: npm install -g @anthropic-ai/claude-code pnpm
+
+      # Later on PATH than the factory's Node, so the target's tools use its version.
+      - name: Use the target's Node
+        if: hashFiles('target/.nvmrc') != ''
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: target/.nvmrc
+
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+
+      # ubuntu-latest blocks bwrap's user namespaces without this.
+      - name: Allow bwrap user namespaces (AppArmor)
+        run: |
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap %s flags=(unconfined) {\n  userns,\n}\n' "$(command -v bwrap)" | sudo tee /etc/apparmor.d/bwrap >/dev/null && sudo apparmor_parser -r /etc/apparmor.d/bwrap
+
+      - name: Set git identity
+        run: |
+          git config --global user.name factory
+          git config --global user.email 41898282+github-actions[bot]@users.noreply.github.com
+
+      - name: Implement the ticket
+        working-directory: factory
+        env:
+          LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
+          LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          TARGET_DIR: ${{ github.workspace }}/target
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: '"$FACTORY_NODE_BIN/node" --import tsx src/implement.ts'
+
+      - name: Report a failed run
+        if: failure() || cancelled()
+        working-directory: factory
+        env:
+          LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
+          LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}
+          PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+        run: '"$FACTORY_NODE_BIN/node" --import tsx src/cleanup.ts'
+
+      # The log can hold agent output, so keep it off public repos.
+      - name: Upload agent log (private repos only)
+        if: always() && github.event.repository.private
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-log
+          path: ${{ runner.temp }}/agent.log
+          if-no-files-found: ignore
