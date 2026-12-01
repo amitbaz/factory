@@ -46,6 +46,9 @@ try {
 } catch (err) {
   // The full error may carry agent output, so it goes to the log file, not the Actions log.
   appendFileSync(logPath, `\nprobe error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
+  // Diagnostic for the throwaway probe only: prompt and target are public, the token is redacted.
+  const msg = (err instanceof Error ? err.message : String(err)).replaceAll(CLAUDE_CODE_OAUTH_TOKEN, "[token]").replace(/sk-ant-[\w-]+/g, "[token]");
+  console.error(msg.slice(0, 1500));
   console.error(`probe failed: ${err instanceof Error ? err.name : "unknown error"} (details in the log file)`);
   process.exit(1);
 }
