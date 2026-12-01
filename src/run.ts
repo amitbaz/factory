@@ -1,0 +1,221 @@
+import { z } from "zod";
+import { addLink, getSession, postActivity } from "./agent-session.ts";
+import { checkConditions, sameRepo } from "./conditions.ts";
+import type { DispatchPayload } from "./github-app.ts";
+import { addEyes, appLeftStartedAfter, appUserId, getTicket, pickStates, setState, type Gql } from "./linear.ts";
+import { chooseBranch, decideOutcome, type Outcome, type resultSchema } from "./outcome.ts";
+import { buildPrompt } from "./prompt.ts";
+
+const MINUTE = 60_000;
+const AGENT_TIMEOUT_MS = 120 * MINUTE;
+const WATCH_MS = MINUTE;
+const PROGRESS_MS = 9 * MINUTE; // Linear needs one at least every 10.
+
+export const payloadSchema = z.object({
+  issueId: z.uuid(),
+  issueIdentifier: z.string(),
+  sessionId: z.uuid(),
+  requestedAt: z.iso.datetime({ offset: true }),
+});
+
+export const runStateSchema = z.object({
+  issueId: z.string(),
+  sessionId: z.string(),
+  todoStateId: z.string(),
+  inProgressStateId: z.string().nullable(),
+  reported: z.boolean(),
+});
+export type RunState = z.infer<typeof runStateSchema>;
+
+type Result = z.infer<typeof resultSchema>;
+
+// Task 4's functions with the client filled in.
+export const bindLinear = (gql: Gql) => ({
+  appUserId: () => appUserId(gql),
+  getTicket: (issueId: string) => getTicket(gql, issueId),
+  getSession: (sessionId: string) => getSession(gql, sessionId),
+  appLeftStartedAfter: (issueId: string, user: string, since: string) => appLeftStartedAfter(gql, issueId, user, since),
+  setState: (issueId: string, stateId: string) => setState(gql, issueId, stateId),
+  addEyes: (issueId: string) => addEyes(gql, issueId),
+  addLink: (sessionId: string, label: string, url: string) => addLink(gql, sessionId, label, url),
+  postActivity: (sessionId: string, a: Parameters<typeof postActivity>[2]) => postActivity(gql, sessionId, a),
+});
+type Linear = ReturnType<typeof bindLinear>;
+
+export type RunDeps = {
+  linear: Linear;
+  git: {
+    lookBranch: Parameters<typeof chooseBranch>[1];
+    prepareBranch(choice: ReturnType<typeof chooseBranch>): Promise<string>;
+    countCommits(start: string, branch: string): Promise<number>;
+    push(branch: string): Promise<void>;
+  };
+  pr: {
+    create(a: { branch: string; title: string; body: string }): Promise<string>;
+    update(n: number, a: { title: string; body: string }): Promise<string>;
+  };
+  runAgent(a: { branch: string; prompt: string; setup: string; signal: AbortSignal }): Promise<Result>;
+  state: { write(s: RunState): void };
+  setup: string;
+  repo: string;
+  runUrl: string;
+  now(): number;
+  every(ms: number, fn: () => void): () => void;
+  // Must print the step and the error's class only; errors can carry ticket text.
+  log(step: string, err?: unknown): void;
+};
+
+// Moves the ticket only if it is still where the run put it, so a person's move stands.
+async function leaveInProgress(linear: Pick<Linear, "getTicket" | "setState">, state: RunState, to: string) {
+  if (!state.inProgressStateId) return;
+  const { state: current } = await linear.getTicket(state.issueId);
+  if (current.id === state.inProgressStateId) await linear.setState(state.issueId, to);
+}
+
+export async function runTicket(
+  payload: DispatchPayload, deps: RunDeps,
+): Promise<"done" | "skipped" | "blocked" | "stopped" | "failed"> {
+  const { linear, git, pr } = deps;
+  const { issueId, sessionId, requestedAt } = payload;
+
+  const bestEffort = async (step: string, write: Promise<void>) => {
+    try { await write; } catch (err) { deps.log(step, err); }
+  };
+  // Sessions are reused, so an older stop belongs to an earlier run.
+  const sessionStopped = (s: Awaited<ReturnType<Linear["getSession"]>>) =>
+    s.dismissed || (s.stopRequestedAt !== null && Date.parse(s.stopRequestedAt) > Date.parse(requestedAt));
+
+  const [me, ticket, session] = await Promise.all([
+    linear.appUserId(), linear.getTicket(issueId), linear.getSession(sessionId),
+  ]);
+  const check = checkConditions({ ...ticket, stateType: ticket.state.type }, me);
+  if (!check.ok || !sameRepo(check.repo, deps.repo)) return "skipped";
+  if (await linear.appLeftStartedAfter(issueId, me, requestedAt)) return "skipped";
+  if (sessionStopped(session)) {
+    await linear.postActivity(sessionId, { type: "response", body: "Stopped." });
+    return "stopped";
+  }
+
+  const { inProgress, inReview } = pickStates(ticket.teamStates);
+  const state: RunState = {
+    issueId, sessionId, todoStateId: ticket.state.id, inProgressStateId: inProgress?.id ?? null, reported: false,
+  };
+  deps.state.write(state);
+
+  const isStopped = async () => {
+    const [t, s] = await Promise.all([linear.getTicket(issueId), linear.getSession(sessionId)]);
+    return t.delegateId !== me || t.state.id !== (inProgress ?? ticket.state).id || sessionStopped(s);
+  };
+
+  let stopped = false;
+  async function watchAgent(branch: string): Promise<Result> {
+    const abort = new AbortController();
+    const startedAt = deps.now();
+    const stopWatch = deps.every(WATCH_MS, () => {
+      if (deps.now() - startedAt >= AGENT_TIMEOUT_MS) abort.abort();
+      isStopped().then((stop) => { if (stop) { stopped = true; abort.abort(); } }, (err) => deps.log("checking Linear", err));
+    });
+    const stopProgress = deps.every(PROGRESS_MS, () => {
+      const minutes = Math.floor((deps.now() - startedAt) / MINUTE);
+      void bestEffort("posting progress", linear.postActivity(sessionId,
+        { type: "thought", body: `Still working (${minutes} minutes).`, ephemeral: true }));
+    });
+    try {
+      const result = await deps.runAgent({
+        branch, prompt: buildPrompt(ticket, session.messages), setup: deps.setup, signal: abort.signal,
+      });
+      abort.signal.throwIfAborted();
+      return result;
+    } finally {
+      stopWatch();
+      stopProgress();
+    }
+  }
+
+  let choice: ReturnType<typeof chooseBranch> | undefined;
+  let start: string | undefined;
+  let result: Result | undefined;
+  let error = false;
+  let newCommits = 0;
+  try {
+    await bestEffort("adding the reaction", linear.addEyes(issueId));
+    if (inProgress) await linear.setState(issueId, inProgress.id);
+    await bestEffort("adding the run link", linear.addLink(sessionId, "Run", deps.runUrl));
+    await bestEffort("posting the start", linear.postActivity(sessionId, { type: "thought", body: "Started." }));
+    choice = chooseBranch(ticket.branchName, git.lookBranch);
+    start = await git.prepareBranch(choice);
+    deps.log("running the agent");
+    result = await watchAgent(choice.branch);
+  } catch (err) {
+    error = true;
+    deps.log("the run", err);
+  }
+  if (start !== undefined && choice) {
+    // Without this answer a PR could be opened against the person's wish, so it counts as an error.
+    try { stopped ||= await isStopped(); } catch (err) { error = true; deps.log("checking Linear", err); }
+    try { newCommits = await git.countCommits(start, choice.branch); } catch (err) { error = true; deps.log("counting commits", err); }
+  }
+
+  let outcome: Outcome = decideOutcome({ stopped, error, result, newCommits });
+  let note = "";
+  if (newCommits > 0) {
+    try {
+      deps.log("pushing");
+      await git.push(choice!.branch);
+    } catch (err) {
+      deps.log("pushing", err);
+      if (outcome.kind === "done") outcome = { kind: "failed", reason: "The commits could not be pushed." };
+      else note = "The partial work could not be pushed.";
+    }
+  }
+  let prUrl = "";
+  if (outcome.kind === "done") {
+    const { prTitle: title, prBody: body } = outcome;
+    try {
+      deps.log("opening the pull request");
+      prUrl = choice!.openPr === null
+        ? await pr.create({ branch: choice!.branch, title, body })
+        : await pr.update(choice!.openPr, { title, body });
+    } catch (err) {
+      deps.log("opening the pull request", err);
+      outcome = { kind: "failed", reason: "The commits were pushed, but the pull request could not be opened or updated." };
+    }
+  }
+
+  try {
+    const to = outcome.kind === "done" ? inReview?.id : state.todoStateId;
+    if (to) await leaveInProgress(linear, state, to);
+    await linear.postActivity(sessionId, closing(outcome, note, prUrl, deps.runUrl));
+    deps.state.write({ ...state, reported: true });
+  } catch (err) {
+    deps.log("reporting", err);
+    return "failed"; // reported is still false, so cleanup tries again.
+  }
+  return outcome.kind;
+}
+
+function closing(outcome: Outcome, note: string, prUrl: string, runUrl: string): Parameters<Linear["postActivity"]>[1] {
+  switch (outcome.kind) {
+    case "done": return { type: "response", body: `${outcome.summary}\n\n${prUrl}` };
+    case "blocked": return { type: "elicitation", body: [outcome.question, note].filter(Boolean).join("\n\n") };
+    case "stopped": return { type: "response", body: ["Stopped.", note].filter(Boolean).join(" ") };
+    case "failed": return {
+      type: "error", body: [outcome.reason, note, `Run: ${runUrl}`, "Reply to try again."].filter(Boolean).join("\n\n"),
+    };
+  }
+}
+
+// Runs after a failed or cancelled job, in case runTicket could not report.
+export async function cleanup(
+  state: RunState | null, payload: DispatchPayload,
+  deps: { linear: Pick<Linear, "getTicket" | "setState" | "postActivity">; runUrl: string },
+): Promise<void> {
+  if (state?.reported) return;
+  try {
+    if (state) await leaveInProgress(deps.linear, state, state.todoStateId);
+  } finally {
+    await deps.linear.postActivity(payload.sessionId, {
+      type: "error", body: `The run ended before it could report a result.\n\nRun: ${deps.runUrl}\n\nReply to try again.`,
+    });
+  }
+}

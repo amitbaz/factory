@@ -1,0 +1,410 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { runTicket, payloadSchema, type RunDeps, type RunState } from "../src/run.ts";
+import type { Activity } from "../src/agent-session.ts";
+import type { State, Ticket } from "../src/linear.ts";
+
+const ME = "app-user";
+const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };
+const IN_PROGRESS: State = { id: "prog", name: "In Progress", type: "started", position: 2 };
+const IN_REVIEW: State = { id: "rev", name: "In Review", type: "started", position: 3 };
+const DONE: State = { id: "done", name: "Done", type: "completed", position: 4 };
+const ALL = [TODO, IN_PROGRESS, IN_REVIEW, DONE];
+const T0 = Date.parse("2026-12-01T10:00:00.000Z");
+const MIN = 60_000;
+
+const payload = {
+  issueId: "5f0c7a52-6f0e-4c6e-9b8b-0d7f0b8f1a01",
+  issueIdentifier: "ABC-1",
+  sessionId: "5f0c7a52-6f0e-4c6e-9b8b-0d7f0b8f1a02",
+  requestedAt: "2026-12-01T09:59:00.000Z",
+};
+const RUN_URL = "https://github.com/acme/app/actions/runs/1";
+const PR_URL = "https://github.com/acme/app/pull/7";
+const doneResult = { status: "done" as const, prTitle: "Title", prBody: "Body", summary: "Summary." };
+
+// Records writes in order; reads are left out so the lists stay readable.
+function world() {
+  const calls: string[] = [];
+  const activities: (Activity & { at: number })[] = [];
+  const saved: RunState[] = [];
+  const timers = new Set<{ ms: number; next: number; fn: () => void }>();
+  const w = {
+    calls, activities, saved, timers,
+    time: T0,
+    newCommits: 1,
+    left: false,
+    fail: new Set<string>(),
+    agentSignal: undefined as AbortSignal | undefined,
+    agentInput: undefined as { branch: string; prompt: string; setup: string } | undefined,
+    ticket: {
+      id: payload.issueId, identifier: "ABC-1", title: "Add it", description: "Please `!id` $(id)",
+      url: "u", branchName: "amy/abc-1-add-it", delegateId: ME as string | null, state: TODO, teamStates: ALL,
+      labels: [{ name: "ready-for-agent", parent: null }, { name: "acme/app", parent: "repo" }],
+      comments: [],
+    } as Ticket,
+    session: { stopRequestedAt: null as string | null, dismissed: false,
+      messages: [] as { from: "person" | "agent"; body: string }[] },
+    pr: null as { number: number; state: "OPEN" | "CLOSED" | "MERGED" } | null,
+    agent: async (): Promise<Awaited<ReturnType<RunDeps["runAgent"]>>> => doneResult,
+    // Runs the timers minute by minute, as the clock would.
+    async advance(ms: number) {
+      const end = w.time + ms;
+      while (w.time < end) {
+        w.time += MIN;
+        for (const t of [...timers]) if (t.next <= w.time) { t.next += t.ms; t.fn(); }
+        await new Promise((r) => setImmediate(r));
+      }
+    },
+    async untilAborted(ms: number) {
+      await w.advance(ms);
+      assert.equal(w.agentSignal?.aborted, true, "agent signal should be aborted");
+      throw new Error("aborted");
+    },
+  };
+  const hit = (name: string, label = name) => {
+    calls.push(label);
+    if (w.fail.has(name)) throw new Error(`secret detail from ${name}`);
+  };
+  const deps: RunDeps = {
+    linear: {
+      appUserId: async () => ME,
+      getTicket: async () => { if (w.fail.has("getTicket")) throw new Error("x"); return structuredClone(w.ticket); },
+      getSession: async () => structuredClone(w.session),
+      appLeftStartedAfter: async (_id, user, since) => {
+        assert.equal(user, ME); assert.equal(since, payload.requestedAt); return w.left;
+      },
+      setState: async (_id, stateId) => {
+        hit("setState", `state:${stateId}`);
+        w.ticket.state = ALL.find((s) => s.id === stateId)!;
+      },
+      addEyes: async () => hit("eyes"),
+      addLink: async (_s, _label, url) => { assert.equal(url, RUN_URL); hit("link"); },
+      postActivity: async (_s, a) => { hit(a.type); activities.push({ ...a, at: w.time }); },
+    },
+    git: {
+      lookBranch: (branch) => ({ exists: w.pr !== null && branch === w.ticket.branchName, pr: branch === w.ticket.branchName ? w.pr : null }),
+      prepareBranch: async () => { hit("prepare"); return "start-sha"; },
+      countCommits: async (start) => { assert.equal(start, "start-sha"); return w.newCommits; },
+      push: async (branch) => hit("push", `push:${branch}`),
+    },
+    pr: {
+      create: async (a) => { hit("create"); assert.deepEqual(a, { branch: w.ticket.branchName, title: "Title", body: "Body" }); return PR_URL; },
+      update: async (n, a) => { hit("update", `update:${n}`); assert.equal(a.title, "Title"); return PR_URL; },
+    },
+    runAgent: async ({ signal, ...input }) => { w.agentSignal = signal; w.agentInput = input; hit("agent"); return w.agent(); },
+    state: { write: (s) => { saved.push({ ...s }); calls.push(`save:${s.reported}`); } },
+    setup: "the setup",
+    repo: "acme/app",
+    runUrl: RUN_URL,
+    now: () => w.time,
+    every: (ms, fn) => { const t = { ms, next: w.time + ms, fn }; timers.add(t); return () => { timers.delete(t); }; },
+    log: () => {},
+  };
+  return { ...w, w, deps, run: () => runTicket(payload, deps), last: () => activities.at(-1)! };
+}
+
+const START = ["save:false", "eyes", "state:prog", "link", "thought", "prepare", "agent"];
+const BRANCH = "amy/abc-1-add-it";
+
+// --- starting ---
+
+test("conditions unmet at start: skipped, no writes", async () => {
+  const t = world();
+  t.w.ticket.state = IN_PROGRESS;
+  assert.equal(await t.run(), "skipped");
+  assert.deepEqual(t.calls, []);
+});
+
+test("label names another repo: skipped, no writes", async () => {
+  const t = world();
+  t.w.ticket.labels[1].name = "acme/other";
+  assert.equal(await t.run(), "skipped");
+  assert.deepEqual(t.calls, []);
+});
+
+test("repo:Acme/App in acme/app runs", async () => {
+  const t = world();
+  t.w.ticket.labels[1] = { name: "repo:Acme/App", parent: null };
+  assert.equal(await t.run(), "done");
+});
+
+test("a run queued behind one that ended: skipped, no writes", async () => {
+  const t = world();
+  t.w.left = true;
+  assert.equal(await t.run(), "skipped");
+  assert.deepEqual(t.calls, []);
+});
+
+test("stopped while queued: says so and starts nothing", async () => {
+  const t = world();
+  t.w.session.stopRequestedAt = "2026-12-01T09:59:30.000Z";
+  assert.equal(await t.run(), "stopped");
+  assert.deepEqual(t.calls, ["response"]);
+});
+
+test("a stop from before this request does not count", async () => {
+  const t = world();
+  t.w.session.stopRequestedAt = "2026-12-01T09:58:59.000Z";
+  assert.equal(await t.run(), "done");
+});
+
+test("👀, link and first thought are best-effort", async () => {
+  const t = world();
+  for (const f of ["eyes", "link", "thought"]) t.w.fail.add(f);
+  assert.equal(await t.run(), "done");
+});
+
+test("moving to In Progress is not best-effort", async () => {
+  const t = world();
+  t.w.fail.add("setState");
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, ["save:false", "eyes", "state:prog", "error", "save:true"]);
+});
+
+test("a team with no started state: no state changes, run continues", async () => {
+  const t = world();
+  t.w.ticket.teamStates = [TODO, DONE];
+  assert.equal(await t.run(), "done");
+  assert.equal(t.calls.some((c) => c.startsWith("state:")), false);
+  assert.equal(t.saved[0].inProgressStateId, null);
+});
+
+// --- done ---
+
+test("done: push, PR, In Review, response with the PR URL", async () => {
+  const t = world();
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
+  assert.equal(t.last().body, `Summary.\n\n${PR_URL}`);
+  assert.deepEqual(t.saved[0], {
+    issueId: payload.issueId, sessionId: payload.sessionId,
+    todoStateId: "todo", inProgressStateId: "prog", reported: false,
+  });
+  assert.equal(t.timers.size, 0);
+  assert.equal(t.w.agentInput?.branch, BRANCH);
+  assert.equal(t.w.agentInput?.setup, "the setup");
+  assert.match(t.w.agentInput!.prompt, /^\/implement\n[^]*Please `!id` \$\(id\)/);
+});
+
+test("done with no In Review state: no second state change", async () => {
+  const t = world();
+  t.w.ticket.teamStates = [TODO, IN_PROGRESS, DONE];
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "create", "response", "save:true"]);
+});
+
+test("done with an open PR: update, not create", async () => {
+  const t = world();
+  t.w.pr = { number: 5, state: "OPEN" };
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "update:5", "state:rev", "response", "save:true"]);
+});
+
+// --- not done ---
+
+test("blocked: push, no PR, Todo, elicitation with the question", async () => {
+  const t = world();
+  t.w.agent = async () => ({ status: "blocked", question: "Which one?" });
+  assert.equal(await t.run(), "blocked");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "elicitation", "save:true"]);
+  assert.equal(t.last().body, "Which one?");
+});
+
+test("blocked with a failing push still asks the question and says so", async () => {
+  const t = world();
+  t.w.agent = async () => ({ status: "blocked", question: "Which one?" });
+  t.w.fail.add("push");
+  assert.equal(await t.run(), "blocked");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "elicitation", "save:true"]);
+  assert.equal(t.last().body, "Which one?\n\nThe partial work could not be pushed.");
+});
+
+test("agent rejects: push, no PR, Todo, error with the run URL and no text from the error", async () => {
+  const t = world();
+  t.w.agent = async () => { throw new Error("secret agent text"); };
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
+  assert.match(t.last().body, /actions\/runs\/1/);
+  assert.doesNotMatch(t.last().body, /secret/);
+});
+
+test("agent rejects and the push fails: still reported", async () => {
+  const t = world();
+  t.w.agent = async () => { throw new Error("secret agent text"); };
+  t.w.fail.add("push");
+  assert.equal(await t.run(), "failed");
+  assert.match(t.last().body, /The partial work could not be pushed\./);
+  assert.doesNotMatch(t.last().body, /secret/);
+});
+
+test("no new commits: no push, Todo, error", async () => {
+  const t = world();
+  t.w.newCommits = 0;
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...START, "state:todo", "error", "save:true"]);
+});
+
+test("preparing the branch fails: no agent, no push, Todo, error", async () => {
+  const t = world();
+  t.w.fail.add("prepare");
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...START.slice(0, -1), "state:todo", "error", "save:true"]);
+});
+
+test("push throws on done: Todo, error, failed", async () => {
+  const t = world();
+  t.w.fail.add("push");
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
+  assert.doesNotMatch(t.last().body, /secret/);
+});
+
+test("opening the PR throws: Todo, error, failed", async () => {
+  const t = world();
+  t.w.fail.add("create");
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "create", "state:todo", "error", "save:true"]);
+  assert.doesNotMatch(t.last().body, /secret/);
+});
+
+// --- stopping and watching ---
+
+for (const [name, change] of [
+  ["stop request", (w: ReturnType<typeof world>["w"]) => { w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; }],
+  ["dismissal", (w: ReturnType<typeof world>["w"]) => { w.session.dismissed = true; }],
+  ["removed delegate", (w: ReturnType<typeof world>["w"]) => { w.ticket.delegateId = null; }],
+] as const) {
+  test(`stopped by ${name}: aborted, push, no PR, Todo, "Stopped."`, async () => {
+    const t = world();
+    t.w.agent = async () => { change(t.w); return t.w.untilAborted(MIN); };
+    assert.equal(await t.run(), "stopped");
+    assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "response", "save:true"]);
+    assert.equal(t.last().body, "Stopped.");
+  });
+
+  test(`${name} just as the agent finishes: no PR`, async () => {
+    const t = world();
+    t.w.agent = async () => { change(t.w); return doneResult; };
+    assert.equal(await t.run(), "stopped");
+    assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "response", "save:true"]);
+  });
+}
+
+test("stopped with a failing push: still says stopped", async () => {
+  const t = world();
+  t.w.agent = async () => { t.w.session.dismissed = true; return t.w.untilAborted(MIN); };
+  t.w.fail.add("push");
+  assert.equal(await t.run(), "stopped");
+  assert.equal(t.last().body, "Stopped. The partial work could not be pushed.");
+});
+
+test("a person moved the ticket to Done mid-run: aborted, state not changed", async () => {
+  const t = world();
+  t.w.agent = async () => { t.w.ticket.state = DONE; return t.w.untilAborted(MIN); };
+  assert.equal(await t.run(), "stopped");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "response", "save:true"]);
+  assert.equal(t.w.ticket.state, DONE);
+});
+
+test("a stop the watch saw counts even if it is undone before the final check", async () => {
+  const t = world();
+  t.w.agent = async () => {
+    t.w.ticket.delegateId = null;
+    await t.advance(MIN);
+    t.w.ticket.delegateId = ME;
+    throw new Error("aborted");
+  };
+  assert.equal(await t.run(), "stopped");
+});
+
+test("a person moved the ticket while the PR was opening: not moved to In Review", async () => {
+  const t = world();
+  t.deps.pr.create = async () => { t.w.ticket.state = DONE; return PR_URL; };
+  assert.equal(await t.run(), "done");
+  assert.equal(t.w.ticket.state, DONE);
+});
+
+test("120 minutes pass: aborted, failed", async () => {
+  const t = world();
+  t.w.agent = async () => {
+    await t.advance(119 * MIN);
+    assert.equal(t.w.agentSignal?.aborted, false);
+    return t.w.untilAborted(MIN);
+  };
+  assert.equal(await t.run(), "failed");
+  assert.equal(t.last().type, "error");
+  assert.deepEqual(t.calls.slice(-4), [`push:${BRANCH}`, "state:todo", "error", "save:true"]);
+});
+
+test("the timeout does not depend on Linear answering", async () => {
+  const t = world();
+  t.w.agent = async () => {
+    t.w.fail.add("getTicket");
+    try { return await t.w.untilAborted(120 * MIN); } finally { t.w.fail.clear(); }
+  };
+  assert.equal(await t.run(), "failed");
+});
+
+test("a result that arrives after the timeout still fails", async () => {
+  const t = world();
+  t.w.agent = async () => { await t.advance(121 * MIN); return doneResult; };
+  assert.equal(await t.run(), "failed");
+  assert.equal(t.calls.includes("create"), false);
+});
+
+test("a thought at least every 10 minutes, ephemeral, with minutes only", async () => {
+  const t = world();
+  t.w.agent = async () => { await t.advance(60 * MIN); return doneResult; };
+  assert.equal(await t.run(), "done");
+  const thoughts = t.activities.filter((a) => a.type === "thought");
+  const times = [...thoughts.map((a) => a.at), T0 + 60 * MIN];
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] <= 10 * MIN);
+  for (const a of thoughts.slice(1)) {
+    assert.equal(a.ephemeral, true);
+    assert.match(a.body, /^Still working \(\d+ minutes\)\.$/);
+  }
+});
+
+test("a failing progress thought does not stop the run", async () => {
+  const t = world();
+  t.w.agent = async () => { t.w.fail.add("thought"); await t.advance(30 * MIN); return doneResult; };
+  assert.equal(await t.run(), "done");
+});
+
+test("one failed watch poll does not stop the run", async () => {
+  const t = world();
+  t.w.agent = async () => {
+    t.w.fail.add("getTicket");
+    await t.advance(MIN);
+    t.w.fail.clear();
+    await t.advance(MIN);
+    return doneResult;
+  };
+  assert.equal(await t.run(), "done");
+});
+
+test("the final check cannot be made: no PR, failed", async () => {
+  const t = world();
+  t.deps.git.countCommits = async () => { t.w.fail.delete("getTicket"); return 1; };
+  t.w.agent = async () => { t.w.fail.add("getTicket"); return doneResult; };
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
+});
+
+// --- reporting ---
+
+for (const fail of ["response", "setState"]) {
+  test(`final report throws (${fail}): failed, state file still has reported: false`, async () => {
+    const t = world();
+    t.w.agent = async () => { t.w.fail.add(fail); return doneResult; };
+    assert.equal(await t.run(), "failed");
+    assert.deepEqual(t.saved.map((s) => s.reported), [false]);
+  });
+}
+
+test("payload: UUIDs and an ISO date", () => {
+  assert.equal(payloadSchema.safeParse(payload).success, true);
+  for (const bad of [{ issueId: "../x" }, { sessionId: "1" }, { requestedAt: "yesterday" }])
+    assert.equal(payloadSchema.safeParse({ ...payload, ...bad }).success, false);
+});
