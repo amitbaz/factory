@@ -318,6 +318,29 @@ test("a stop the watch saw counts even if it is undone before the final check", 
   assert.equal(await t.run(), "stopped");
 });
 
+test("a stop from a poll still in flight at the end counts, even if the final check says no", async () => {
+  const t = world();
+  const real = t.deps.linear.getTicket;
+  let releasePoll = () => {};
+  t.w.agent = async () => {
+    t.deps.linear.getTicket = async (id) => {
+      const seen = { ...(await real(id)), delegateId: null };
+      await new Promise<void>((r) => { releasePoll = r; });
+      return seen;
+    };
+    await t.advance(MIN);
+    t.deps.linear.getTicket = async (id) => {
+      releasePoll();
+      await new Promise((r) => setImmediate(r));
+      t.deps.linear.getTicket = real;
+      return real(id);
+    };
+    return doneResult;
+  };
+  assert.equal(await t.run(), "stopped");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "response", "save:true"]);
+});
+
 test("a person moved the ticket while the PR was opening: not moved to In Review", async () => {
   const t = world();
   t.deps.pr.create = async () => { t.w.ticket.state = DONE; return PR_URL; };

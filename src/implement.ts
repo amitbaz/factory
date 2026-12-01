@@ -9,7 +9,7 @@ import { createLinear } from "./linear.ts";
 import { muted } from "./mute.ts";
 import { resultSchema } from "./outcome.ts";
 import { setupCommand } from "./prompt.ts";
-import { bindLinear, payloadSchema, runTicket } from "./run.ts";
+import { AGENT_TIMEOUT_MS, bindLinear, payloadSchema, runTicket } from "./run.ts";
 import { describeError } from "./safe-error.ts";
 
 // Step names and error classes only: this log is public on public repositories.
@@ -48,13 +48,15 @@ async function main() {
     pr: createPr(config, gh),
     runAgent: ({ branch, prompt, setup, signal }) => muted(async () => (await run({
       cwd: env.TARGET_DIR,
-      agent: claudeCode("claude-opus-5-5"),
+      // Capture follows symlinks out of the sandbox and a retry copies the file back in, so a hostile agent could read host files.
+      agent: claudeCode("claude-opus-5-5", { captureSessions: false }),
       sandbox: bwrap({ env: { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } }),
       branchStrategy: { type: "branch", branch },
       prompt,
       hooks: { sandbox: { onSandboxReady: [{ command: setup, timeoutMs: 900_000 }] } },
-      output: Output.object({ tag: "result", schema: resultSchema, maxRetries: 2 }),
+      output: Output.object({ tag: "result", schema: resultSchema }),
       logging: { type: "file", path: join(env.RUNNER_TEMP, "agent.log") },
+      idleTimeoutSeconds: AGENT_TIMEOUT_MS / 1000,
       signal,
     })).output),
     state: {

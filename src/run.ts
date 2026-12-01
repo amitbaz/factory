@@ -7,7 +7,7 @@ import { chooseBranch, decideOutcome, type Outcome, type resultSchema } from "./
 import { buildPrompt } from "./prompt.ts";
 
 const MINUTE = 60_000;
-const AGENT_TIMEOUT_MS = 120 * MINUTE;
+export const AGENT_TIMEOUT_MS = 120 * MINUTE;
 const WATCH_MS = MINUTE;
 const PROGRESS_MS = 9 * MINUTE; // Linear needs one at least every 10.
 
@@ -152,7 +152,7 @@ export async function runTicket(
   }
   if (start !== undefined && choice) {
     // Without this answer a PR could be opened against the person's wish, so it counts as an error.
-    try { stopped ||= await isStopped(); } catch (err) { error = true; deps.log("checking Linear", err); }
+    try { if (await isStopped()) stopped = true; } catch (err) { error = true; deps.log("checking Linear", err); }
     try { newCommits = await git.countCommits(start, choice.branch); } catch (err) { error = true; deps.log("counting commits", err); }
   }
 
