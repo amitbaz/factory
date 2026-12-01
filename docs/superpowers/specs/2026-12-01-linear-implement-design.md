@@ -1,6 +1,6 @@
 # Factory: delegate a Linear ticket, get a pull request
 
-Status: draft for approval. Items marked **[call]** are Claude's proposals; everything else was decided by Amit Baz or is a documented fact.
+Status: approved by Amit Baz on 2026-12-01. Items marked **[call]** are Claude's proposals; everything else was decided by Amit Baz or is a documented fact.
 
 ## Intent
 
