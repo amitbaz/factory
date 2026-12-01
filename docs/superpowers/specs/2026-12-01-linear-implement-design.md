@@ -91,11 +91,11 @@ A `created` event and a `prompted` event (a reply) get the same check. A mention
 
 **[call]** "In Progress" is the team's first `started` state by position. "In Review" is the `started` state with that name; a team without one stays In Progress. "→ Todo" restores the state the ticket had when the run began.
 
-**[call]** A run queued behind another must not start by itself when the first ends and the ticket returns to Todo. The script exits if the app moved the ticket out of In Progress after `requestedAt`.
+**[call]** A run queued behind another must not start by itself when the first ends and the ticket returns to Todo. The script exits if the ticket was moved out of In Progress to Todo after `requestedAt`, by anyone. *(Changed while building: was "if the app moved"; whether Linear names the app as actor is unproven.)*
 
 **[call] Stopping a run.** The script checks Linear every minute. If the ticket is no longer delegated to the app, has left In Progress, or the session was stopped or dismissed, it aborts the agent, pushes partial commits, opens no PR, leaves the ticket's state as the person set it (or restores Todo if it is still In Progress), and says so in the session. A stop signal reaching the worker is never treated as a reply. This needs no extra GitHub permission.
 
-**Reruns.** A branch with an open PR: the run continues on it and updates the PR. A branch whose PR was closed or merged: a fresh branch from the default branch, named with the next free suffix (`-2`, `-3`) **[call]**. A branch with no PR (an earlier failed or blocked run): the run continues from it **[call]**. "No commits" means none added by this run.
+**Reruns.** A branch with an open PR: the run continues on it and updates the PR. A branch whose PR was closed or merged: a fresh branch from the default branch, named with the next free suffix (`-2`, `-3`) **[call]**. A branch with no PR (an earlier failed or blocked run): the run continues from it **[call]**. "No commits" means none added by this run; when continuing a branch that has no PR, it means none ahead of the default branch, so earlier work can still get its PR. *(Second half added while building.)*
 
 ## Worker
 
@@ -154,7 +154,7 @@ Takes the four payload fields; reads everything else from Linear.
 - The sandbox env holds only `CLAUDE_CODE_OAUTH_TOKEN`.
 - The prompt starts with `/implement` (the skill disables model invocation, so it must be typed) and carries the ticket's title, description, comments and earlier session messages. It says Linear, pushing and the PR are handled outside, so a target repo's rules about its own Linear tools do not apply; and that the PR body must follow `/pr`.
 - Inline prompt, never a prompt file: prompt files run `` !`command` `` expressions, and ticket text is untrusted.
-- Returns structured output, validated with a schema: `done` (PR title, PR body, summary) or `blocked` (question). Two retries on malformed output.
+- Returns structured output, validated with a schema: `done` (PR title, PR body, summary) or `blocked` (question). Malformed output fails the run; a reply retries it. *(Changed while building: was two retries. Sandcastle's retry copies a file out of the sandbox following symlinks, which a malicious ticket could abuse.)*
 - Posts a progress message at least every 10 minutes, since Linear marks a session stale after 30.
 - **[call]** Agent output and ticket text never go to the Actions log, which is public on public repos; the log has only the script's own steps. Sandcastle's log file is uploaded as an artifact only when the target repo is private.
 - Pushes and opens the PR with `GITHUB_TOKEN`, which the sandbox never sees, with git hooks disabled.
