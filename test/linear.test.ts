@@ -1,0 +1,261 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, clearDelegate, addEyes,
+  leftStartedAfter, pickStates, type Gql,
+} from "../src/linear.ts";
+import { SafeError } from "../src/safe-error.ts";
+import { postActivity, addLink, getSession } from "../src/agent-session.ts";
+
+type Req = { url: string; init: RequestInit };
+type Reply = { status?: number; body?: unknown };
+
+// Fake fetch: records requests, replays canned replies in order (the last one repeats).
+function fakeFetch(...replies: Reply[]) {
+  const reqs: Req[] = [];
+  const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+    reqs.push({ url: String(url), init: init ?? {} });
+    const r = replies[Math.min(reqs.length - 1, replies.length - 1)];
+    return new Response(JSON.stringify(r.body ?? {}), { status: r.status ?? 200 });
+  }) as typeof fetch;
+  return { reqs, fetchFn };
+}
+
+const tok = (t = "tok", expires_in = 3600): Reply => ({ body: { access_token: t, expires_in } });
+const data = (d: unknown): Reply => ({ body: { data: d } });
+const creds = { clientId: "id", clientSecret: "secret" };
+const isToken = (r: Req) => r.url === "https://api.linear.app/oauth/token";
+
+// Fake Gql: records calls, returns canned data.
+function fakeGql(...results: unknown[]) {
+  const calls: { query: string; variables?: object }[] = [];
+  const gql: Gql = async <T>(query: string, variables?: object) => {
+    calls.push({ query, variables });
+    return results[Math.min(calls.length - 1, results.length - 1)] as T;
+  };
+  return { calls, gql };
+}
+
+test("token request uses client_credentials and the shared scopes", async () => {
+  const { reqs, fetchFn } = fakeFetch(tok("abc"), data({ viewer: { id: "u" } }));
+  await createLinear(creds, fetchFn)("query{viewer{id}}");
+  const form = new URLSearchParams(String(reqs[0].init.body));
+  assert.equal(reqs[0].url, "https://api.linear.app/oauth/token");
+  assert.equal(reqs[0].init.method, "POST");
+  assert.equal(form.get("grant_type"), "client_credentials");
+  assert.equal(form.get("scope"), LINEAR_SCOPES);
+  assert.equal(form.get("client_id"), "id");
+  assert.equal(form.get("client_secret"), "secret");
+  assert.equal(reqs[1].url, "https://api.linear.app/graphql");
+  assert.equal((reqs[1].init.headers as Record<string, string>).Authorization, "Bearer abc");
+});
+
+test("the token is cached across calls and shared by concurrent first calls", async () => {
+  const { reqs, fetchFn } = fakeFetch(tok(), data({ ok: 1 }));
+  const gql = createLinear(creds, fetchFn);
+  await Promise.all([gql("query{a}"), gql("query{b}")]);
+  await gql("query{c}");
+  assert.equal(reqs.filter(isToken).length, 1);
+  assert.equal(reqs.length, 4);
+});
+
+test("an expired token is fetched again", async () => {
+  const { reqs, fetchFn } = fakeFetch(tok("t", 0), data({}), tok("t", 0), data({}));
+  const gql = createLinear(creds, fetchFn);
+  await gql("query{a}");
+  await gql("query{b}");
+  assert.equal(reqs.filter(isToken).length, 2);
+});
+
+test("HTTP 200 with errors rejects with the first message", () => {
+  const { fetchFn } = fakeFetch(tok(), { body: { errors: [{ message: "nope" }, { message: "later" }] } });
+  return assert.rejects(createLinear(creds, fetchFn)("query{viewer{id}}"), /nope/);
+});
+
+test("a non-2xx response rejects with the status only", async () => {
+  const { fetchFn } = fakeFetch(tok("sekret"), { status: 500, body: { leak: "body-text" } });
+  await assert.rejects(createLinear(creds, fetchFn)("query{x}"), (e: Error) => {
+    assert.match(e.message, /500/);
+    assert.doesNotMatch(e.message, /body-text|sekret|secret/);
+    return true;
+  });
+});
+
+test("a failed token request rejects with the status only", async () => {
+  const { fetchFn } = fakeFetch({ status: 400, body: { error: "bad-client-secret" } });
+  await assert.rejects(createLinear(creds, fetchFn)("query{x}"), (e: Error) => {
+    assert.match(e.message, /400/);
+    assert.doesNotMatch(e.message, /bad-client-secret/);
+    return true;
+  });
+});
+
+test("401 fetches a new token and retries once", async () => {
+  const { reqs, fetchFn } = fakeFetch(tok("old"), { status: 401 }, tok("new"), data({ ok: 1 }));
+  const out = await createLinear(creds, fetchFn)<{ ok: number }>("query{x}");
+  assert.deepEqual(out, { ok: 1 });
+  assert.equal((reqs[3].init.headers as Record<string, string>).Authorization, "Bearer new");
+});
+
+test("401 fetches a new token once, then gives up", async () => {
+  const { reqs, fetchFn } = fakeFetch(tok(), { status: 401 }, tok(), { status: 401 });
+  await assert.rejects(createLinear(creds, fetchFn)("query{x}"), /401/);
+  assert.equal(reqs.filter(isToken).length, 2);
+  assert.equal(reqs.length, 4);
+});
+
+test("pickStates: first started by position, In Review by name", () =>
+  assert.deepEqual(pickStates([
+    { id: "r", name: "In Review", type: "started", position: 3 },
+    { id: "p", name: "Doing", type: "started", position: 2 },
+    { id: "t", name: "Todo", type: "unstarted", position: 1 },
+  ]), { inProgress: { id: "p", name: "Doing", type: "started", position: 2 }, inReview: { id: "r", name: "In Review", type: "started", position: 3 } }));
+
+test("pickStates ignores an In Review state that is not started", () => {
+  const states = [
+    { id: "u", name: "In Review", type: "unstarted", position: 1 },
+    { id: "c", name: "in review", type: "completed", position: 2 },
+  ];
+  assert.equal(pickStates(states).inReview, undefined);
+});
+
+test("pickStates without In Review leaves it undefined", () => assert.equal(pickStates([]).inReview, undefined));
+
+test("leftStartedAfter counts anyone's later move from started to unstarted", async () => {
+  const move = (createdAt: string) =>
+    ({ createdAt, fromState: { type: "started" }, toState: { type: "unstarted" } });
+  const since = "2026-12-01T10:00:00.000Z";
+  const before = move("2026-12-01T09:00:00.000Z");
+  const after = move("2026-12-01T12:00:00.000Z");
+  const ask = (...nodes: unknown[]) =>
+    leftStartedAfter(fakeGql({ issue: { history: { nodes } } }).gql, "i", since);
+  assert.equal(await ask(before), false);
+  assert.equal(await ask(before, after), true);
+  // other transitions do not count
+  assert.equal(await ask({ ...after, toState: { type: "completed" } }), false);
+  assert.equal(await ask({ ...after, fromState: null }), false);
+});
+
+const issue = {
+  id: "i1", identifier: "ENG-1", title: "T", description: "D", url: "u", branchName: "b",
+  delegate: { id: "app" },
+  state: { id: "s1", name: "Todo", type: "unstarted", position: 1 },
+  team: { states: { nodes: [{ id: "s1", name: "Todo", type: "unstarted", position: 1 }] } },
+  labels: { nodes: [{ name: "repo:a/b", parent: null }, { name: "ready", parent: { name: "Role" } }] },
+  comments: { nodes: [
+    { body: "second", createdAt: "2026-12-01T02:00:00Z", user: { name: "Ann" } },
+    { body: "first", createdAt: "2026-12-01T01:00:00Z", user: null },
+  ] },
+};
+
+test("getTicket maps the issue, flattens label parents and sorts comments oldest first", async () => {
+  const { gql, calls } = fakeGql({ issue });
+  const t = await getTicket(gql, "i1");
+  assert.deepEqual(calls[0].variables, { id: "i1" });
+  assert.equal(t.delegateId, "app");
+  assert.deepEqual(t.teamStates, issue.team.states.nodes);
+  assert.deepEqual(t.labels, [{ name: "repo:a/b", parent: null }, { name: "ready", parent: "Role" }]);
+  assert.deepEqual(t.comments, [
+    { author: "unknown", body: "first", createdAt: "2026-12-01T01:00:00Z" },
+    { author: "Ann", body: "second", createdAt: "2026-12-01T02:00:00Z" },
+  ]);
+});
+
+test("getTicket turns a null description into '' and a null delegate into null", async () => {
+  const t = await getTicket(fakeGql({ issue: { ...issue, description: null, delegate: null } }).gql, "i1");
+  assert.equal(t.description, "");
+  assert.equal(t.delegateId, null);
+});
+
+test("appUserId returns viewer.id", async () =>
+  assert.equal(await appUserId(fakeGql({ viewer: { id: "app" } }).gql), "app"));
+
+test("setState and addEyes send the right mutations", async () => {
+  const a = fakeGql({ issueUpdate: { success: true } });
+  await setState(a.gql, "i1", "s2");
+  assert.match(a.calls[0].query, /issueUpdate/);
+  assert.deepEqual(a.calls[0].variables, { id: "i1", stateId: "s2" });
+  const b = fakeGql({ reactionCreate: { success: true } });
+  await addEyes(b.gql, "i1");
+  assert.match(b.calls[0].query, /reactionCreate/);
+  assert.deepEqual(b.calls[0].variables, { issueId: "i1", emoji: "eyes" });
+});
+
+test("clearDelegate sends delegateId null", async () => {
+  const { gql, calls } = fakeGql({ issueUpdate: { success: true } });
+  await clearDelegate(gql, "i1");
+  assert.match(calls[0].query, /issueUpdate\(id: \$id, input: \{ delegateId: \$delegateId \}\)/);
+  assert.deepEqual(calls[0].variables, { id: "i1", delegateId: null });
+});
+
+test("success:false rejects", async () => {
+  await assert.rejects(clearDelegate(fakeGql({ issueUpdate: { success: false } }).gql, "i"));
+  await assert.rejects(setState(fakeGql({ issueUpdate: { success: false } }).gql, "i", "s"));
+  await assert.rejects(addEyes(fakeGql({ reactionCreate: { success: false } }).gql, "i"));
+  await assert.rejects(postActivity(fakeGql({ agentActivityCreate: { success: false } }).gql, "s", { type: "thought", body: "b" }));
+  await assert.rejects(addLink(fakeGql({ agentSessionUpdate: { success: false } }).gql, "s", "l", "u"));
+});
+
+test("postActivity sends the content and ephemeral flag", async () => {
+  const { gql, calls } = fakeGql({ agentActivityCreate: { success: true } });
+  await postActivity(gql, "sess", { type: "thought", body: "hi", ephemeral: true });
+  assert.match(calls[0].query, /agentActivityCreate/);
+  assert.deepEqual(calls[0].variables, { input: { agentSessionId: "sess", content: { type: "thought", body: "hi" }, ephemeral: true } });
+});
+
+test("addLink sends addedExternalUrls", async () => {
+  const { gql, calls } = fakeGql({ agentSessionUpdate: { success: true } });
+  await addLink(gql, "sess", "PR", "https://x/pr/1");
+  assert.match(calls[0].query, /agentSessionUpdate/);
+  assert.deepEqual(calls[0].variables, { id: "sess", input: { addedExternalUrls: [{ label: "PR", url: "https://x/pr/1" }] } });
+});
+
+const act = (createdAt: string, __typename: string, body?: string, signal?: string) =>
+  ({ createdAt, signal: signal ?? null, content: body === undefined ? { __typename } : { __typename, body } });
+const session = (nodes: unknown[], dismissedAt?: string | null) =>
+  ({ agentSession: { dismissedAt, activities: { nodes } } });
+
+test("getSession maps messages oldest first and skips thoughts and actions", async () => {
+  // Linear returns newest first
+  const s = await getSession(fakeGql(session([
+    act("2026-12-01T04:00:00Z", "AgentActivityErrorContent", "boom"),
+    act("2026-12-01T03:00:00Z", "AgentActivityActionContent"),
+    act("2026-12-01T02:00:00Z", "AgentActivityThoughtContent", "hmm"),
+    act("2026-12-01T01:30:00Z", "AgentActivityElicitationContent", "which?"),
+    act("2026-12-01T01:20:00Z", "AgentActivityResponseContent", "done"),
+    act("2026-12-01T01:00:00Z", "AgentActivityPromptContent", "please"),
+  ])).gql, "sess");
+  assert.deepEqual(s.messages, [
+    { from: "person", body: "please" },
+    { from: "agent", body: "done" },
+    { from: "agent", body: "which?" },
+    { from: "agent", body: "boom" },
+  ]);
+  assert.equal(s.stopRequestedAt, null);
+  assert.equal(s.dismissedAt, null);
+});
+
+test("getSession reports the newest stop and leaves stop prompts out of messages", async () => {
+  const s = await getSession(fakeGql(session([
+    act("2026-12-01T05:00:00Z", "AgentActivityPromptContent", "Stop", "stop"),
+    act("2026-12-01T03:00:00Z", "AgentActivityPromptContent", "older stop", "stop"),
+    act("2026-12-01T01:00:00Z", "AgentActivityPromptContent", "go"),
+  ])).gql, "sess");
+  assert.equal(s.stopRequestedAt, "2026-12-01T05:00:00Z");
+  assert.deepEqual(s.messages, [{ from: "person", body: "go" }]);
+});
+
+test("getSession reports when it was dismissed, null or missing as null", async () => {
+  const s = await getSession(fakeGql(session([], "2026-12-01T00:00:00Z")).gql, "sess");
+  assert.equal(s.dismissedAt, "2026-12-01T00:00:00Z");
+  assert.equal((await getSession(fakeGql(session([], null)).gql, "sess")).dismissedAt, null);
+  assert.equal((await getSession(fakeGql(session([])).gql, "sess")).dismissedAt, null);
+});
+
+test("only this code's own status-only errors are SafeErrors; GraphQL messages are not", async () => {
+  await assert.rejects(createLinear(creds, fakeFetch(tok(), { status: 500 }).fetchFn)("query{x}"), (e) => e instanceof SafeError);
+  await assert.rejects(createLinear(creds, fakeFetch({ status: 401 }).fetchFn)("query{x}"), (e) => e instanceof SafeError);
+  await assert.rejects(setState(fakeGql({ issueUpdate: { success: false } }).gql, "i", "s"), (e) => e instanceof SafeError);
+  await assert.rejects(createLinear(creds, fakeFetch(tok(), { body: { errors: [{ message: "nope" }] } }).fetchFn)("query{x}"),
+    (e) => e instanceof Error && !(e instanceof SafeError));
+});
