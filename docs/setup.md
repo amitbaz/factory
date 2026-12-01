@@ -2,17 +2,21 @@
 
 You need a GitHub account, a Cloudflare account (free is enough), a Linear workspace where you can create apps, and Claude Code with a Pro or Max plan. Do the steps in order. Replace `YOURNAME`, `YOURSUBDOMAIN` and `owner/name` where they appear; nothing else in the links needs changing.
 
-You will need `node`, `npm`, `openssl` and the GitHub CLI (`gh`, signed in) on your computer.
+You will need `node`, `npm`, `openssl` and the GitHub CLI (`gh`, signed in) on your computer. Node must be version 24 or newer.
 
 ## 1. Create the GitHub App
 
-The worker uses this App to tell your repository that a ticket was delegated. It is the only thing that can do that, so the App is also the list of repositories the factory may work on.
+The worker uses this App to tell your repository that a ticket was delegated. The worker can only start runs in repositories the App is installed on, so the App is also the list of repositories the factory may work on.
 
 1. Open this link and click **Create GitHub App**:
 
    https://github.com/settings/apps/new?name=factory-YOURNAME&url=https://github.com/amitbaz/factory&public=false&webhook_active=false&contents=write
 
    (App names are unique across GitHub, so put your own name in place of `YOURNAME`. The link sets the webhook off and the Contents permission to Read and write. Leave everything else.)
+
+   This creates an App owned by your personal account, which cannot be installed on an organization's repositories. For an organization, use this link instead, with the organization's name in place of `ORG`:
+
+   https://github.com/organizations/ORG/settings/apps/new?name=factory-YOURNAME&url=https://github.com/amitbaz/factory&public=false&webhook_active=false&contents=write
 2. On the App's page, write down the **App ID**.
 3. Scroll to **Private keys**, click **Generate a private key**, and keep the downloaded `.pem` file for step 4.
 4. Click **Install App** in the left menu, install it on your account, choose **Only select repositories**, and pick the repositories you want the factory to work on. Only those can ever receive a run.
@@ -38,13 +42,35 @@ A subdomain you have only just created or changed can take a few minutes before 
 
 ## 4. Give the worker its five secrets
 
-Run each command from the repository folder. Each asks you to paste the value.
+Run each command on its own, from the repository folder, and paste the value when it asks. Do not paste several commands at once: the next command would be taken as the value.
+
+The Linear webhook signing secret:
 
 ```
-npx wrangler secret put LINEAR_WEBHOOK_SECRET     # Linear webhook signing secret
-npx wrangler secret put LINEAR_CLIENT_ID          # Linear client ID
-npx wrangler secret put LINEAR_CLIENT_SECRET      # Linear client secret
-npx wrangler secret put FACTORY_APP_ID            # GitHub App ID
+npx wrangler secret put LINEAR_WEBHOOK_SECRET
+```
+
+The Linear client ID:
+
+```
+npx wrangler secret put LINEAR_CLIENT_ID
+```
+
+The Linear client secret:
+
+```
+npx wrangler secret put LINEAR_CLIENT_SECRET
+```
+
+The GitHub App ID:
+
+```
+npx wrangler secret put FACTORY_APP_ID
+```
+
+The GitHub App private key:
+
+```
 openssl pkcs8 -topk8 -nocrypt -in KEY.pem | npx wrangler secret put FACTORY_APP_PRIVATE_KEY
 ```
 
@@ -75,17 +101,27 @@ Do not request a token with a different list of scopes later: Linear then cancel
 Do this once for every repository you installed the GitHub App on. In a clone of it:
 
 1. Copy [`examples/implement-ticket.yml`](../examples/implement-ticket.yml) to `.github/workflows/implement-ticket.yml` in the repository and commit it **to the default branch**. A workflow that is not on the default branch is not started.
-2. Add three secrets. Each command asks for the value:
+2. Add three secrets. Run each command on its own and paste the value when it asks. Do not paste several at once: the next command would be taken as the value.
+
+   The Linear client ID from step 3:
 
    ```
    gh secret set LINEAR_CLIENT_ID
-   gh secret set LINEAR_CLIENT_SECRET
-   gh secret set CLAUDE_CODE_OAUTH_TOKEN
    ```
 
-   The first two are the values from step 3. For the third, run `claude setup-token`, sign in, and copy the token it prints as **one line**. A token pasted across two lines does not work.
+   The Linear client secret from step 3:
+
+   ```
+   gh secret set LINEAR_CLIENT_SECRET
+   ```
+
+   The Claude token. Run `claude setup-token`, sign in, and copy the token it prints as **one line**. A token pasted across two lines does not work. Then:
+
+   ```
+   gh secret set CLAUDE_CODE_OAUTH_TOKEN
+   ```
 3. On GitHub open the repository's **Settings > Actions > General**, scroll to **Workflow permissions**, and tick **Allow GitHub Actions to create and approve pull requests**. Save.
-4. The caller points at `amitbaz/factory/.github/workflows/implement.yml@main`. Change `@main` to a release tag (for example `@v1.0.0`) so a later change to this repository cannot alter what runs in yours.
+4. The caller points at `amitbaz/factory/.github/workflows/implement.yml@main`, which follows every later change to this repository. Change `@main` to a release tag once one exists, or to a full commit SHA, which cannot be moved. A tag can be moved by the repository's owner. Even then, Claude Code, pnpm and the skills are installed at their latest versions on each run.
 
 ## 7. Create the labels in Linear
 
@@ -121,6 +157,6 @@ Make one `repo:` label for each repository.
 - **The agent's network is open.** The sandbox hides your other files and every secret except the Claude token, but an agent following instructions planted in a ticket could still send the repository's code, or that token, to the internet. This is a known, accepted risk. Delegate only tickets you trust, and remember that anyone in the Linear workspace who can delegate can start a run.
 - **A malformed result fails the run.** If the agent's final answer cannot be read, the run is reported as failed. Reply in the session to try again.
 - **Changes to `.github/workflows` fail.** The workflow's token may not push them, so such a run ends as an error.
-- **Pin a release tag** in the caller instead of `main` (step 6.4).
+- **Pin the caller** to a release tag or a full commit SHA instead of `main` (step 6.4).
 
 The design is in [docs/superpowers/specs/2026-12-01-linear-implement-design.md](superpowers/specs/2026-12-01-linear-implement-design.md).

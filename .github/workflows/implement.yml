@@ -55,7 +55,7 @@ jobs:
       - name: Install Claude Code and pnpm
         run: npm install -g @anthropic-ai/claude-code pnpm
 
-      # Later on PATH than the factory's Node, so the target's tools use its version.
+      # Installed later, so first on PATH: the target's tools use its version.
       - name: Use the target's Node
         if: hashFiles('target/.nvmrc') != ''
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -75,7 +75,7 @@ jobs:
       - name: Set git identity
         run: |
           git config --global user.name factory
-          git config --global user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Implement the ticket
         working-directory: factory
@@ -87,7 +87,7 @@ jobs:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
           TARGET_DIR: ${{ github.workspace }}/target
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: '"$FACTORY_NODE_BIN/node" --import tsx src/implement.ts'
+        run: 'exec "$FACTORY_NODE_BIN/node" --import tsx src/implement.ts'
 
       - name: Report a failed run
         if: failure() || cancelled()
@@ -96,7 +96,7 @@ jobs:
           LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
           LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
-        run: '"$FACTORY_NODE_BIN/node" --import tsx src/cleanup.ts'
+        run: 'exec "$FACTORY_NODE_BIN/node" --import tsx src/cleanup.ts'
 
       # The log can hold agent output, so keep it off public repos.
       - name: Upload agent log (private repos only)
