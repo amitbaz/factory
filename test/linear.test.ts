@@ -110,6 +110,14 @@ test("pickStates: first started by position, In Review by name", () =>
     { id: "t", name: "Todo", type: "unstarted", position: 1 },
   ]), { inProgress: { id: "p", name: "Doing", type: "started", position: 2 }, inReview: { id: "r", name: "In Review", type: "started", position: 3 } }));
 
+test("pickStates ignores an In Review state that is not started", () => {
+  const states = [
+    { id: "u", name: "In Review", type: "unstarted", position: 1 },
+    { id: "c", name: "in review", type: "completed", position: 2 },
+  ];
+  assert.equal(pickStates(states).inReview, undefined);
+});
+
 test("pickStates without In Review leaves it undefined", () => assert.equal(pickStates([]).inReview, undefined));
 
 test("appLeftStartedAfter ignores people's moves and earlier moves", async () => {

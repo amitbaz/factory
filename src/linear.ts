@@ -162,6 +162,6 @@ export function pickStates(states: State[]): { inProgress?: State; inReview?: St
   const started = states.filter((s) => s.type === "started").sort((a, b) => a.position - b.position);
   return {
     inProgress: started[0],
-    inReview: states.find((s) => s.name.toLowerCase() === "in review"),
+    inReview: started.find((s) => s.name.toLowerCase() === "in review"),
   };
 }
