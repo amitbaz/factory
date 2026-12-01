@@ -23,4 +23,8 @@ test("two repo labels are unmet", () =>
 for (const name of ["repo:acme", "repo:../x", "repo:a/b/c", "repo:a/b?x=1", "repo:a/.."])
   test(`malformed ${name} is unmet`, () =>
     assert.equal(checkConditions(withRepo({ name, parent: null }), "app").ok, false));
+test("a parent of repo:acme and a child of .. is unmet", () =>
+  assert.equal(checkConditions(withRepo({ name: "..", parent: "repo:acme" }), "app").ok, false));
+test("a trailing newline in the label is unmet", () =>
+  assert.equal(checkConditions(withRepo({ name: "repo:a/b\n", parent: null }), "app").ok, false));
 test("repo comparison ignores case", () => assert.ok(sameRepo("Acme/App", "acme/app")));

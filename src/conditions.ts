@@ -21,8 +21,8 @@ function repoOf(label: Label): string | null {
 
 export function checkConditions(ticket: Checkable, appUserId: string): Check {
   const missing: string[] = [];
-  if (ticket.delegateId !== appUserId) missing.push("Delegate the ticket to the app user.");
-  if (ticket.stateType !== "unstarted") missing.push("Move the ticket to the Unstarted state.");
+  if (ticket.delegateId !== appUserId) missing.push("Delegate the ticket to this app.");
+  if (ticket.stateType !== "unstarted") missing.push("Move the ticket to Todo (an unstarted state).");
   if (!ticket.labels.some((l) => l.name === "ready-for-agent"))
     missing.push('Add the "ready-for-agent" label.');
   const repos = ticket.labels.map(repoOf).filter((r): r is string => r !== null);
