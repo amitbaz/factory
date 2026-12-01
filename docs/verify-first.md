@@ -26,7 +26,7 @@ A label typed as `repo:owner/name` is stored as a group: `{ name: "owner/name", 
 | Stop mid-run | **partly** — [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46766395373) aborted 17 s after the request, 3 partial commits pushed, no PR. But a reply queued during the run started [another run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46766654547) when the first ended |
 | Undelegated mid-run, crash or timeout, merged PR, dismissal, another Node version | **not tested** |
 
-The worker answered 8 logged events in 0.5 to 3.1 s. In the first and the answered run, the public log was searched for ticket text and had none.
+The worker handled 7 events in 0.5 to 3.1 s, plus 2 stop events it ignores on purpose. In the first and the answered run, the public log was searched for ticket text and had none.
 
 ## Known issue
 
