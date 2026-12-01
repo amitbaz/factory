@@ -31,3 +31,5 @@ The worker handled 7 events in 0.5 to 3.1 s, plus 2 stop events it ignores on pu
 ## Known issue, fixed but not retried
 
 Linear holds a reply while a run is going and delivers it when the run ends. After a stop the ticket is back in Todo, so that reply started a new run. Fixed in code by removing the delegate on stop, before the closing message; not yet retried with a real ticket.
+
+Not covered: if removing the delegate fails, or the GitHub job is cancelled, cleanup's error message can still release the reply.
