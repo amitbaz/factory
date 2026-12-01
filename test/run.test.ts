@@ -81,6 +81,7 @@ function world() {
         hit("setState", `state:${stateId}`);
         w.ticket.state = ALL.find((s) => s.id === stateId)!;
       },
+      clearDelegate: async () => { hit("clearDelegate"); w.ticket.delegateId = null; },
       addEyes: async () => hit("eyes"),
       addLink: async (_s, _label, url) => { assert.equal(url, RUN_URL); hit("link"); },
       postActivity: async (_s, a) => { hit(a.type); activities.push({ ...a, at: w.time }); },
@@ -109,6 +110,7 @@ function world() {
 
 const START = ["save:false", "eyes", "state:prog", "link", "thought", "prepare", "agent"];
 const BRANCH = "amy/abc-1-add-it";
+const STOPPED = "Stopped. To start again, delegate this ticket to me again.";
 const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
 
 // --- starting ---
@@ -144,11 +146,32 @@ test("a run queued behind one that ended: skipped, no writes", async () => {
   assert.deepEqual(t.logs, ["skipped: this request is older than the last run's end"]);
 });
 
-test("stopped while queued: says so and starts nothing", async () => {
+for (const key of ["stopRequestedAt", "dismissedAt"] as const) {
+  test(`${key} while queued: removes the delegate, says so and starts nothing`, async () => {
+    const t = world();
+    t.w.session[key] = "2026-12-01T09:59:30.000Z";
+    assert.equal(await t.run(), "stopped");
+    assert.deepEqual(t.calls, ["clearDelegate", "response"]);
+    assert.equal(t.last().body, STOPPED);
+  });
+}
+
+test("stopped while queued, delegated to someone else since the first read: delegate kept", async () => {
   const t = world();
   t.w.session.stopRequestedAt = "2026-12-01T09:59:30.000Z";
+  const real = t.deps.linear.getTicket;
+  t.deps.linear.getTicket = async (id) => { const seen = await real(id); t.w.ticket.delegateId = "other"; return seen; };
   assert.equal(await t.run(), "stopped");
   assert.deepEqual(t.calls, ["response"]);
+});
+
+test("stopped while queued, removing the delegate fails: no closing message, failed, not reported", async () => {
+  const t = world();
+  t.w.session.stopRequestedAt = "2026-12-01T09:59:30.000Z";
+  t.w.fail.add("clearDelegate");
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, ["clearDelegate"]);
+  assert.equal(t.saved.some((s) => s.reported), false);
 });
 
 test("a stop from before this request does not count", async () => {
@@ -161,13 +184,6 @@ test("a dismissal from before this request does not count", async () => {
   const t = world();
   t.w.session.dismissedAt = "2026-12-01T09:58:59.000Z";
   assert.equal(await t.run(), "done");
-});
-
-test("dismissed while queued: says so and starts nothing", async () => {
-  const t = world();
-  t.w.session.dismissedAt = "2026-12-01T09:59:30.000Z";
-  assert.equal(await t.run(), "stopped");
-  assert.deepEqual(t.calls, ["response"]);
 });
 
 test("👀, link and first thought are best-effort", async () => {
@@ -331,40 +347,59 @@ test("updating the PR throws: the error does not mention the setting for creatin
 
 // --- stopping and watching ---
 
-for (const [name, change] of [
-  ["stop request", (w: ReturnType<typeof world>["w"]) => { w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; }],
-  ["dismissal", (w: ReturnType<typeof world>["w"]) => { w.session.dismissedAt = "2026-12-01T10:00:30.000Z"; }],
-  ["removed delegate", (w: ReturnType<typeof world>["w"]) => { w.ticket.delegateId = null; }],
+for (const [name, cleared, change] of [
+  ["stop request", ["clearDelegate"], (w: ReturnType<typeof world>["w"]) => { w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; }],
+  ["dismissal", ["clearDelegate"], (w: ReturnType<typeof world>["w"]) => { w.session.dismissedAt = "2026-12-01T10:00:30.000Z"; }],
+  ["removed delegate", [], (w: ReturnType<typeof world>["w"]) => { w.ticket.delegateId = null; }],
+  ["another delegate", [], (w: ReturnType<typeof world>["w"]) => { w.ticket.delegateId = "other"; }],
 ] as const) {
-  test(`stopped by ${name}: aborted, push, no PR, Todo, "Stopped."`, async () => {
+  test(`stopped by ${name}: aborted, push, no PR, Todo, ${cleared.length ? "delegate removed" : "delegate kept as it is"}, message`, async () => {
     const t = world();
     t.w.agent = async () => { change(t.w); return t.w.untilAborted(MIN); };
     assert.equal(await t.run(), "stopped");
-    assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "response", "save:true"]);
-    assert.equal(t.last().body, "Stopped.");
+    assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", ...cleared, "response", "save:true"]);
+    assert.equal(t.last().body, STOPPED);
   });
 
   test(`${name} just as the agent finishes: no PR`, async () => {
     const t = world();
     t.w.agent = async () => { change(t.w); return doneResult; };
     assert.equal(await t.run(), "stopped");
-    assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "response", "save:true"]);
+    assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", ...cleared, "response", "save:true"]);
   });
 }
+
+test("stopped, then delegated to someone else before the end: delegate kept", async () => {
+  const t = world();
+  t.w.agent = async () => { t.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; return t.w.untilAborted(MIN); };
+  t.deps.git.push = async () => { t.w.ticket.delegateId = "other"; };
+  assert.equal(await t.run(), "stopped");
+  assert.deepEqual(t.calls, [...START, "state:todo", "response", "save:true"]);
+  assert.equal(t.w.ticket.delegateId, "other");
+});
+
+test("stopped, removing the delegate fails: no closing message, failed, reported: false", async () => {
+  const t = world();
+  t.w.agent = async () => { t.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; return t.w.untilAborted(MIN); };
+  t.w.fail.add("clearDelegate");
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "clearDelegate"]);
+  assert.deepEqual(t.saved.map((s) => s.reported), [false]);
+});
 
 test("stopped with a failing push: still says stopped", async () => {
   const t = world();
   t.w.agent = async () => { t.w.session.dismissedAt = "2026-12-01T10:00:30.000Z"; return t.w.untilAborted(MIN); };
   t.w.fail.add("push");
   assert.equal(await t.run(), "stopped");
-  assert.equal(t.last().body, "Stopped. The partial work could not be pushed.");
+  assert.equal(t.last().body, `${STOPPED} The partial work could not be pushed.`);
 });
 
-test("a person moved the ticket to Done mid-run: aborted, state not changed", async () => {
+test("a person moved the ticket to Done mid-run: aborted, state not changed, delegate removed", async () => {
   const t = world();
   t.w.agent = async () => { t.w.ticket.state = DONE; return t.w.untilAborted(MIN); };
   assert.equal(await t.run(), "stopped");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "response", "save:true"]);
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "clearDelegate", "response", "save:true"]);
   assert.equal(t.w.ticket.state, DONE);
 });
 
@@ -399,7 +434,7 @@ test("a stop from a poll still in flight at the end counts, even if the final ch
     return doneResult;
   };
   assert.equal(await t.run(), "stopped");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "clearDelegate", "response", "save:true"]);
 });
 
 test("a person moved the ticket while the PR was opening: not moved to In Review", async () => {

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { addLink, getSession, postActivity } from "./agent-session.ts";
 import { checkConditions, sameRepo } from "./conditions.ts";
 import type { DispatchPayload } from "./github-app.ts";
-import { addEyes, appUserId, getTicket, leftStartedAfter, pickStates, setState, type Gql } from "./linear.ts";
+import { addEyes, appUserId, clearDelegate, getTicket, leftStartedAfter, pickStates, setState, type Gql } from "./linear.ts";
 import { chooseBranch, decideOutcome, type Outcome, type resultSchema } from "./outcome.ts";
 import { buildPrompt } from "./prompt.ts";
 
@@ -37,6 +37,7 @@ export const bindLinear = (gql: Gql) => ({
   getSession: (sessionId: string) => getSession(gql, sessionId),
   leftStartedAfter: (issueId: string, since: string) => leftStartedAfter(gql, issueId, since),
   setState: (issueId: string, stateId: string) => setState(gql, issueId, stateId),
+  clearDelegate: (issueId: string) => clearDelegate(gql, issueId),
   addEyes: (issueId: string) => addEyes(gql, issueId),
   addLink: (sessionId: string, label: string, url: string) => addLink(gql, sessionId, label, url),
   postActivity: (sessionId: string, a: Parameters<typeof postActivity>[2]) => postActivity(gql, sessionId, a),
@@ -88,6 +89,12 @@ export async function runTicket(
   const sessionStopped = (s: Awaited<ReturnType<Linear["getSession"]>>) =>
     afterRequest(s.dismissedAt) || afterRequest(s.stopRequestedAt);
 
+  // Linear holds replies written during a run and delivers them after the closing message.
+  // Without the delegate, such a reply cannot restart a stopped run.
+  const removeDelegate = async () => {
+    if ((await linear.getTicket(issueId)).delegateId === me) await linear.clearDelegate(issueId);
+  };
+
   const [me, ticket, session] = await Promise.all([
     linear.appUserId(), linear.getTicket(issueId), linear.getSession(sessionId),
   ]);
@@ -98,7 +105,13 @@ export async function runTicket(
   if (!sameRepo(check.repo, deps.repo)) return skip("the repo label names another repository");
   if (await linear.leftStartedAfter(issueId, requestedAt)) return skip("this request is older than the last run's end");
   if (sessionStopped(session)) {
-    await linear.postActivity(sessionId, { type: "response", body: "Stopped." });
+    try {
+      await removeDelegate();
+      await linear.postActivity(sessionId, closing({ kind: "stopped" }, "", "", deps.runUrl));
+    } catch (err) {
+      deps.log("reporting", err);
+      return "failed"; // nothing was reported, so cleanup tries.
+    }
     return "stopped";
   }
 
@@ -197,6 +210,7 @@ export async function runTicket(
   try {
     const to = outcome.kind === "done" ? inReview?.id : state.todoStateId;
     if (to) await leaveInProgress(linear, state, to);
+    if (outcome.kind === "stopped") await removeDelegate();
     await linear.postActivity(sessionId, closing(outcome, note, prUrl, deps.runUrl));
     deps.state.write({ ...state, reported: true });
   } catch (err) {
@@ -210,7 +224,7 @@ function closing(outcome: Outcome, note: string, prUrl: string, runUrl: string):
   switch (outcome.kind) {
     case "done": return { type: "response", body: `${outcome.summary}\n\n${prUrl}` };
     case "blocked": return { type: "elicitation", body: [outcome.question, note].filter(Boolean).join("\n\n") };
-    case "stopped": return { type: "response", body: ["Stopped.", note].filter(Boolean).join(" ") };
+    case "stopped": return { type: "response", body: ["Stopped. To start again, delegate this ticket to me again.", note].filter(Boolean).join(" ") };
     case "failed": return {
       type: "error", body: [outcome.reason, note, `Run: ${runUrl}`, "Reply to try again."].filter(Boolean).join("\n\n"),
     };

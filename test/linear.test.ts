@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, addEyes,
+  LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, clearDelegate, addEyes,
   leftStartedAfter, pickStates, type Gql,
 } from "../src/linear.ts";
 import { SafeError } from "../src/safe-error.ts";
@@ -181,7 +181,15 @@ test("setState and addEyes send the right mutations", async () => {
   assert.deepEqual(b.calls[0].variables, { issueId: "i1", emoji: "eyes" });
 });
 
+test("clearDelegate sends delegateId null", async () => {
+  const { gql, calls } = fakeGql({ issueUpdate: { success: true } });
+  await clearDelegate(gql, "i1");
+  assert.match(calls[0].query, /issueUpdate\(id: \$id, input: \{ delegateId: \$delegateId \}\)/);
+  assert.deepEqual(calls[0].variables, { id: "i1", delegateId: null });
+});
+
 test("success:false rejects", async () => {
+  await assert.rejects(clearDelegate(fakeGql({ issueUpdate: { success: false } }).gql, "i"));
   await assert.rejects(setState(fakeGql({ issueUpdate: { success: false } }).gql, "i", "s"));
   await assert.rejects(addEyes(fakeGql({ reactionCreate: { success: false } }).gql, "i"));
   await assert.rejects(postActivity(fakeGql({ agentActivityCreate: { success: false } }).gql, "s", { type: "thought", body: "b" }));

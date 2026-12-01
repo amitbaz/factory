@@ -135,6 +135,12 @@ export function setState(gql: Gql, issueId: string, stateId: string): Promise<vo
     { id: issueId, stateId });
 }
 
+export function clearDelegate(gql: Gql, issueId: string): Promise<void> {
+  return mutate(gql, "issueUpdate",
+    `mutation($id: String!, $delegateId: String) { issueUpdate(id: $id, input: { delegateId: $delegateId }) { success } }`,
+    { id: issueId, delegateId: null });
+}
+
 export function addEyes(gql: Gql, issueId: string): Promise<void> {
   return mutate(gql, "reactionCreate",
     `mutation($issueId: String!, $emoji: String!) { reactionCreate(input: { issueId: $issueId, emoji: $emoji }) { success } }`,

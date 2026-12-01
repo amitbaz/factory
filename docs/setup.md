@@ -149,7 +149,7 @@ Make one `repo:` label for each repository.
 | The run crashed or timed out, or made no commits | The session shows an error with the run link, and the ticket returns to Todo. Commits made so far are pushed to the branch. Reply in the session to try again. |
 | You reply or delegate again while the ticket is In Progress | No new run, and nothing is queued. The session says that a run that is going did not get the message. |
 | You want changes on the open pull request | Write on the ticket what to change, move it to Todo, then reply in the session. The new run continues on the same pull request. |
-| You stop the session, take the ticket off `factory` or move it away from In Progress | The run stops within about a minute, no PR is opened, and the session says so. |
+| You stop the session, take the ticket off `factory` or move it away from In Progress | The run stops within about a minute, no PR is opened, `factory` is taken off the ticket, and the session says so. Replies do not restart it: delegate the ticket to `factory` again. |
 
 ## If something goes wrong
 
