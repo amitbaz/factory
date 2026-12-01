@@ -14,3 +14,20 @@ Each item could change the design, so each is proven before the rest is built (s
 Also seen: `job.workflow_repository` / `job.workflow_sha` check out the factory itself; an invalid Claude token fails the run within seconds with a 401.
 
 A label typed as `repo:owner/name` is stored as a group: `{ name: "owner/name", parent: { name: "repo" } }`.
+
+## End to end, with real tickets
+
+| Situation | Result |
+|---|---|
+| Missing `ready-for-agent`, then added and replied | **pass** — the session asked for the label; the reply started a run |
+| Finished | **pass** — [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46764448071), [PR 2](https://github.com/amitbaz/sandcastle-dummy/pull/2) by `github-actions[bot]`, ticket In Review, 👀, closing message |
+| Changes asked for on an open PR | **pass** — [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46765166321) added a commit to PR 2, no new PR |
+| Blocking question, then answered | **pass** — [blocked](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46765618567), then [answered](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46765853512) with PR 3 |
+| Stop mid-run | **partly** — [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46766395373) aborted 17 s after the request, 3 partial commits pushed, no PR. But a reply queued during the run started [another run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46766654547) when the first ended |
+| Undelegated mid-run, crash or timeout, merged PR, dismissal, another Node version | **not tested** |
+
+The worker answered 8 logged events in 0.5 to 3.1 s. In the first and the answered run, the public log was searched for ticket text and had none.
+
+## Known issue
+
+Linear holds a reply while a run is going and delivers it when the run ends. After a stop the ticket is back in Todo, so that reply starts a new run.
