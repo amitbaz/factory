@@ -1,0 +1,88 @@
+# Throwaway probe for Verify first 2, 3 and 5. Deleted after the results are recorded.
+name: Probe
+
+on:
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # The target repo. Credentials are not kept: the agent can read .git/config.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .factory
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # bwrap exposes the PATH directories read-only, so Claude Code (and the
+      # target's tools) must be installed onto PATH before the run.
+      - name: Install bubblewrap and Claude Code
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          npm install -g @anthropic-ai/claude-code
+          claude --version
+
+      # ubuntu-latest is Ubuntu 26.04, which blocks bwrap's user namespaces without this.
+      - name: Allow bwrap user namespaces (AppArmor)
+        run: |
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap %s flags=(unconfined) {\n  userns,\n}\n' "$(command -v bwrap)" | sudo tee /etc/apparmor.d/bwrap >/dev/null && sudo apparmor_parser -r /etc/apparmor.d/bwrap
+
+      - name: Install probe dependencies
+        working-directory: .factory
+        run: npm ci
+
+      - name: Run probe
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          git config user.name factory
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          .factory/node_modules/.bin/tsx .factory/probe/sandbox.ts
+
+      - name: Push branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git -c core.hooksPath=/dev/null push --force origin probe/run
+
+      - name: Open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr create --head probe/run \
+            --title "Probe: hello.txt" \
+            --body "Opened by the factory probe with GITHUB_TOKEN. Check that its CI waits for approval."
+
+      # The log can hold agent output, so keep it off public repos.
+      - name: Upload sandcastle log (private repos only)
+        if: always() && github.event.repository.private
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-sandcastle-log
+          path: ${{ runner.temp }}/probe-sandcastle.log
+          if-no-files-found: ignore
