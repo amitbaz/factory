@@ -9,7 +9,7 @@ import { SafeError } from "./safe-error.ts";
 export type GitConfig = {
   targetDir: string; tempDir: string; repo: string; serverUrl: string; defaultBranch: string; token: string;
 };
-type Gh = (args: string[], input?: object) => string;
+type Gh = (args: string[], input?: object, token?: string) => string;
 
 // stdio is piped so a child's output never reaches the Actions log.
 function exec(file: string, args: string[], o: { cwd: string; env?: Record<string, string>; input?: string }): string {
@@ -45,10 +45,15 @@ export function choosePr(rows: PrRow[], repo: string): Pr | null {
   return { number: row.number, state: row.state === "open" ? "OPEN" : row.merged_at ? "MERGED" : "CLOSED" };
 }
 
+// The commit author for the App's commits: its bot account, by its no-reply address.
+export function botIdentity(slug: string, id: number): { name: string; email: string } {
+  return { name: `${slug}[bot]`, email: `${id}+${slug}[bot]@users.noreply.github.com` };
+}
+
 export function createGh(c: GitConfig): Gh {
-  return (args, input) =>
+  return (args, input, token) =>
     exec("gh", ["api", ...args, ...(input ? ["--input", "-"] : [])], {
-      cwd: c.tempDir, env: { GH_TOKEN: c.token }, input: input && JSON.stringify(input),
+      cwd: c.tempDir, env: { GH_TOKEN: token ?? c.token }, input: input && JSON.stringify(input),
     });
 }
 
@@ -85,8 +90,8 @@ export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
     async countCommits(start, branch) {
       return Number(git(["rev-list", "--count", `${start ?? `refs/remotes/origin/${c.defaultBranch}`}..refs/heads/${branch}`]));
     },
-    async push(branch) {
-      const { args, env } = pushCommand(c.serverUrl, c.repo, c.token, branch);
+    async push(branch: string, token?: string) {
+      const { args, env } = pushCommand(c.serverUrl, c.repo, token ?? c.token, branch);
       git(args, env);
     },
   };
@@ -94,12 +99,12 @@ export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
 
 export function createPr(c: GitConfig, gh: Gh): RunDeps["pr"] {
   return {
-    async create({ branch, title, body }) {
+    async create({ branch, title, body }: { branch: string; title: string; body: string }, token?: string) {
       return gh(["--method", "POST", `repos/${c.repo}/pulls`, "--jq", ".html_url"],
-        { title, body, head: branch, base: c.defaultBranch });
+        { title, body, head: branch, base: c.defaultBranch }, token);
     },
-    async update(n, { title, body }) {
-      return gh(["--method", "PATCH", `repos/${c.repo}/pulls/${n}`, "--jq", ".html_url"], { title, body });
+    async update(n: number, { title, body }: { title: string; body: string }, token?: string) {
+      return gh(["--method", "PATCH", `repos/${c.repo}/pulls/${n}`, "--jq", ".html_url"], { title, body }, token);
     },
   };
 }
