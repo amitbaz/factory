@@ -143,6 +143,35 @@ test("git: push moves origin's tracking ref too", async () => {
   } finally { rmSync(dir, { recursive: true }); }
 });
 
+test("git: workflowPatch is the unpushed work as one patch, only when it touches .github/workflows", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-git-"));
+  try {
+    const sh = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, stdio: "pipe" }).toString().trim();
+    sh("init", "-q", "-b", "main");
+    sh("commit", "-q", "--allow-empty", "-m", "1");
+    sh("update-ref", "refs/remotes/origin/main", "HEAD");
+    sh("checkout", "-q", "-b", "amy/abc-1");
+    writeFileSync(join(dir, "a.txt"), "code\n");
+    sh("add", "a.txt");
+    sh("commit", "-q", "-m", "code");
+    const git = createGit({ targetDir: dir, tempDir: dir, repo: "acme/app", serverUrl: "https://github.com", defaultBranch: "main", token: "t" }, () => "[]");
+    assert.equal(await git.workflowPatch("amy/abc-1"), null);
+
+    sh("update-ref", "refs/remotes/origin/amy/abc-1", "HEAD"); // pushed; the next commits are not
+    execFileSync("mkdir", ["-p", join(dir, ".github", "workflows")]);
+    writeFileSync(join(dir, ".github", "workflows", "ci.yml"), "on: push\n");
+    sh("add", ".");
+    sh("commit", "-q", "-m", "ci");
+    writeFileSync(join(dir, "b.txt"), "more\n");
+    sh("add", ".");
+    sh("commit", "-q", "-m", "more");
+    const patch = (await git.workflowPatch("amy/abc-1"))!;
+    assert.match(patch, /\+\+\+ b\/\.github\/workflows\/ci\.yml/);
+    assert.match(patch, /\+\+\+ b\/b\.txt/);
+    assert.doesNotMatch(patch, /a\.txt/);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
 test("git: deleteRemote pushes an empty source with the push's auth; dispatch posts through gh", async () => {
   const del = pushCommand("https://github.com", "acme/app", "tok", "b", true);
   assert.deepEqual(del.args, ["push", "https://github.com/acme/app.git", ":refs/heads/b"]);

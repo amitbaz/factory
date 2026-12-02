@@ -220,7 +220,7 @@ A spec run needs no change to setup: the same caller workflow, secrets and label
 - **With the App secrets, a finished run's push also starts your `push` workflows,** not just the pull request ones. Blocked, stopped and failed runs push with the workflow's token and start nothing.
 - **The agent's network is open.** The sandbox hides your other files and every secret except the Claude token, but an agent following instructions planted in a ticket could still send the repository's code, or that token, to the internet. This is a known, accepted risk. Delegate only tickets you trust, and remember that anyone in the Linear workspace who can delegate can start a run.
 - **A malformed result fails the run.** If the agent's final answer cannot be read, the run is reported as failed. Reply in the session to try again.
-- **Changes to `.github/workflows` fail.** Neither the workflow's token nor the App's token may push them (the App has no Workflows permission on purpose), so such a run ends as an error.
+- **Changes to `.github/workflows` fail.** Neither the workflow's token nor the App's token may push them (the App has no Workflows permission on purpose), so such a run ends as an error. Its closing message says so and carries the change as a patch to apply by hand (unless it is too large to show), or reply asking for the change without those files. Triage hands such a ticket to a person up front when it can tell.
 - **A spec's pull request holds every ticket's changes.** It is one diff for the whole spec, merged ticket by ticket, so read it by merge commit. Each ticket's summary is in the PR body.
 - **Pin the caller** to a release tag or a full commit SHA instead of `main` (step 6.4).
 

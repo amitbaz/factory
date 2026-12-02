@@ -11,6 +11,19 @@ import { createWatch } from "./watch.ts";
 export const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
 export const CI_NOTE = "CI on this pull request waits for approval: the GitHub App token could not be made. Check the repository's FACTORY_APP_ID and FACTORY_APP_PRIVATE_KEY secrets, and that the App has the Pull requests (Read and write) permission, accepted on its installation. The run's log shows which failed.";
 
+const WORKFLOW_NOTE = "They change files in .github/workflows, which I am not allowed to push: a ticket must not be able to change what runs with the repository's secrets. Apply this patch by hand, or reply asking me to do it without changing those files.";
+const PATCH_LIMIT = 30_000;
+
+// After a failed push: why, when the cause is a workflow file, with the patch for a person to apply.
+export async function workflowNote(git: Pick<RunDeps["git"], "workflowPatch">, branch: string, log: RunDeps["log"]) {
+  let patch: string | null;
+  try { patch = await git.workflowPatch(branch); } catch (err) { log("reading the commits", err); return ""; }
+  if (patch === null) return "";
+  if (patch.length > PATCH_LIMIT) return WORKFLOW_NOTE.replace("Apply this patch by hand", "The patch is too large to show here; make the change by hand");
+  const fence = "`".repeat(Math.max(3, ...[...patch.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  return `${WORKFLOW_NOTE}\n\n${fence}diff\n${patch}\n${fence}`;
+}
+
 export const payloadSchema = z.object({
   issueId: z.uuid(),
   issueIdentifier: z.string(),
@@ -67,6 +80,7 @@ export type RunDeps = {
     // A null start counts from the default branch.
     countCommits(start: string | null, branch: string): Promise<number>;
     push(branch: string, token?: string): Promise<void>;
+    workflowPatch(branch: string): Promise<string | null>;
     track(branch: string): Promise<void>;
     // Merges `from` into the local branch `into`; false, with nothing changed, on a conflict.
     merge(into: string, from: string, message: string): Promise<boolean>;
@@ -228,6 +242,7 @@ export async function runTicket(
       deps.log("pushing", err);
       if (outcome.kind === "done") outcome = { kind: "failed", reason: "The commits could not be pushed." };
       else note = "The partial work could not be pushed.";
+      note = [note, await workflowNote(git, choice!.branch, deps.log)].filter(Boolean).join("\n\n");
     }
   }
   let prUrl = "";
