@@ -134,7 +134,7 @@ export async function leaveInProgress(
 
 export async function runTicket(
   payload: DispatchPayload, deps: RunDeps,
-): Promise<"done" | "skipped" | "blocked" | "stopped" | "failed" | "needs-info" | "human" | "wontfix"> {
+): Promise<"done" | "skipped" | "blocked" | "stopped" | "failed" | "propose" | "needs-info" | "human" | "wontfix"> {
   const { linear, git, pr } = deps;
   const { issueId, sessionId, requestedAt } = payload;
 
@@ -281,6 +281,9 @@ function closing(outcome: Outcome, note: string, prUrl: string, runUrl: string, 
     case "stopped": return { type: "response", body: ["Stopped. To start again, delegate this ticket to me again.", note].filter(Boolean).join(" ") };
     case "failed": return {
       type: "error", body: [outcome.reason, note, `Run: ${runUrl}`, "Reply to try again."].filter(Boolean).join("\n\n"),
+    };
+    case "propose": return {
+      type: "elicitation", body: `${outcome.proposal}\n\nThe full proposal is on the ticket. Reply to approve or ask for changes.`,
     };
     case "needs-info": return {
       type: "elicitation", body: `${outcome.questions}\n\nMy triage notes are on the ticket. Reply to triage again.`,
