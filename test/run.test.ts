@@ -794,6 +794,37 @@ for (const [status, result] of [
   });
 }
 
+test("triage ready, stop arrives while the brief and label are written: stopped, no implement", async () => {
+  const t = world(); untriaged(t);
+  const realLabel = t.deps.linear.addLabel;
+  t.deps.linear.addLabel = async (id, name) => {
+    t.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z";
+    return realLabel(id, name);
+  };
+  assert.equal(await t.run(), "stopped");
+  assert.equal(t.last().body, STOPPED);
+  assert.ok(t.calls.includes("clearDelegate"));
+  for (const c of ["agent", `prepare:${BRANCH}`]) assert.ok(!t.calls.includes(c), c);
+  assert.ok(!t.calls.some((c) => c.startsWith("push:")));
+  fixedLogs(t);
+});
+
+test("triage ready, checking Linear for a stop fails: failed, no implement", async () => {
+  const t = world(); untriaged(t);
+  const realLabel = t.deps.linear.addLabel;
+  t.deps.linear.addLabel = async (id, name) => {
+    const r = await realLabel(id, name);
+    t.deps.linear.getSession = async () => { throw new Error("secret detail"); };
+    return r;
+  };
+  const lines: string[] = [];
+  t.deps.log = (step) => { lines.push(step); };
+  assert.equal(await t.run(), "failed");
+  assert.ok(lines.includes("checking Linear"));
+  for (const c of ["agent", `prepare:${BRANCH}`]) assert.ok(!t.calls.includes(c), c);
+  assert.doesNotMatch(t.last().body, /secret/);
+});
+
 test("rerun after ready-then-blocked skips triage and carries the brief", async () => {
   const t = world();
   t.w.ticket.comments = [{ author: "factory", authorId: ME, body: `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nCarry this.`, createdAt: "2026-12-01T09:00:00.000Z" }];

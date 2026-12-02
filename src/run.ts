@@ -201,9 +201,13 @@ export async function runTicket(
     if (!check.ready) {
       const t = await triagePass();
       if ("kind" in t) triageEnd = t;
-      else toImplement = t;
+      else {
+        toImplement = t;
+        // A stop that arrived while the brief and label were written must skip the implement sandbox.
+        try { if (await isStopped()) stopped = true; } catch (err) { error = true; deps.log("checking Linear", err); }
+      }
     }
-    if (!triageEnd && !stopped) {
+    if (!triageEnd && !stopped && !error) {
       choice = chooseBranch(ticket.branchName, git.lookBranch);
       start = await git.prepareBranch(choice);
       deps.log("running the agent");
