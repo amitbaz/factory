@@ -87,7 +87,11 @@ export async function handle(request: Request, env: Env, deps: Deps = {}): Promi
   try { body = JSON.parse(raw); } catch { return new Response("ignored"); }
   const event = parseEvent(body, (deps.now ?? Date.now)());
   // A stop is never a reply: nothing runs here, and the script watches Linear itself.
-  if ("ignore" in event || event.stop) return new Response("ignored");
+  if ("ignore" in event) {
+    console.log(`factory: ignored: ${event.ignore}`);
+    return new Response("ignored");
+  }
+  if (event.stop) return new Response("ignored");
 
   const gql = deps.gql ?? linearFor(env);
   const { say, dispatched } = await decide(event, gql, env, deps);
