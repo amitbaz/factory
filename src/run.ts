@@ -6,12 +6,10 @@ import { addEyes, addLabel, appUserId, clearDelegate, getChildren, getComment, g
 import { chooseBranch, decideOutcome, type Outcome, type resultSchema } from "./outcome.ts";
 import { implement, type Work } from "./implement.ts";
 import { triage, type TriageResult } from "./triage.ts";
+import { createWatch } from "./watch.ts";
 
-const MINUTE = 60_000;
-const WATCH_MS = MINUTE;
 const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
 const CI_NOTE = "CI on this pull request waits for approval: the GitHub App token could not be made. Check the repository's FACTORY_APP_ID and FACTORY_APP_PRIVATE_KEY secrets, and that the App has the Pull requests (Read and write) permission, accepted on its installation. The run's log shows which failed.";
-const PROGRESS_MS = 9 * MINUTE; // Linear needs one at least every 10.
 
 export const payloadSchema = z.object({
   issueId: z.uuid(),
@@ -54,10 +52,18 @@ export type RunDeps = {
   linear: Linear;
   git: {
     lookBranch: Parameters<typeof chooseBranch>[1];
-    prepareBranch(choice: ReturnType<typeof chooseBranch>): Promise<string>;
+    // A new branch starts from origin's `base`, or its default branch.
+    prepareBranch(choice: ReturnType<typeof chooseBranch>, base?: string): Promise<string>;
     // A null start counts from the default branch.
     countCommits(start: string | null, branch: string): Promise<number>;
     push(branch: string, token?: string): Promise<void>;
+    track(branch: string): Promise<void>;
+    // Merges `from` into the local branch `into`; false, with nothing changed, on a conflict.
+    merge(into: string, from: string, message: string): Promise<boolean>;
+    trailers(branch: string): Promise<string[]>;
+    contains(branch: string, ref: string): Promise<boolean>;
+    deleteRemote(branch: string, token?: string): Promise<void>;
+    dispatch(payload: object): Promise<void>;
   };
   pr: {
     create(a: { branch: string; title: string; body: string }, token?: string): Promise<string>;
@@ -145,31 +151,8 @@ export async function runTicket(
   };
 
   let stopped = false;
-  async function watchAgent<T>(
-    branch: string, prompt: string, limitMs: number, agent: (a: AgentInput) => Promise<T>,
-  ): Promise<T> {
-    const abort = new AbortController();
-    const startedAt = deps.now();
-    const stopWatch = deps.every(WATCH_MS, () => {
-      if (deps.now() - startedAt >= limitMs) abort.abort();
-      isStopped().then((stop) => { if (stop) { stopped = true; abort.abort(); } }, (err) => deps.log("checking Linear", err));
-    });
-    const stopProgress = deps.every(PROGRESS_MS, () => {
-      const minutes = Math.floor((deps.now() - startedAt) / MINUTE);
-      void bestEffort("posting progress", linear.postActivity(sessionId,
-        { type: "thought", body: `Still working (${minutes} minutes).`, ephemeral: true }));
-    });
-    try {
-      const result = await agent({ branch, prompt, setup: deps.setup, signal: abort.signal });
-      abort.signal.throwIfAborted();
-      return result;
-    } finally {
-      stopWatch();
-      stopProgress();
-    }
-  }
-
-  const kit: Kit = { me, messages: session.messages, log: deps.log, watch: watchAgent };
+  const watch = createWatch({ linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log, setup: deps.setup });
+  const kit: Kit = { me, messages: session.messages, log: deps.log, watch: watch.watch };
   // Each station is one collapsible section of the Actions log.
   const section = async <T>(name: string, station: () => Promise<T>): Promise<T> => {
     deps.log(`::group::${name}`);
@@ -196,12 +179,14 @@ export async function runTicket(
         try { if (await isStopped()) stopped = true; } catch (err) { error = true; deps.log("checking Linear", err); }
       }
     }
+    stopped ||= watch.wasStopped();
     if (!triageEnd && !stopped && !error)
       work = await section("Implement", () => implement(toImplement, kit, deps, isStopped));
   } catch (err) {
     error = true;
     deps.log("the run", err);
   }
+  stopped ||= watch.wasStopped();
   if (work) {
     error ||= work.error;
     stopped ||= work.stopped;

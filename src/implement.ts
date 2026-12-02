@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { Ticket } from "./linear.ts";
 import { chooseBranch, type resultSchema } from "./outcome.ts";
-import { buildPrompt } from "./prompt.ts";
+import { buildPrompt, type PromptExtra } from "./prompt.ts";
 import type { Kit, RunDeps } from "./run.ts";
 
 export const IMPLEMENT_TIMEOUT_MS = 120 * 60_000;
@@ -17,17 +17,31 @@ export type Work = {
 
 // The implement station: picks the ticket's branch, runs the agent on it and counts what it added.
 // Pushing and the PR belong to the run, since later stations may work on the same branch first.
+// With `base`, a spec's branch: the ticket branch is cut from it, or brought up to date with it, and
+// what the branch adds over it is what is delivered.
 export async function implement(
   ticket: Ticket, kit: Kit, deps: Pick<RunDeps, "git" | "runImplement">, isStopped: () => Promise<boolean>,
+  opts: { base?: string; extra?: PromptExtra } = {},
 ): Promise<Work> {
+  const { git } = deps;
+  const { base } = opts;
   const work: Work = { newCommits: 0, toDeliver: 0, error: false, stopped: false };
   let start: string | undefined;
   try {
-    work.choice = chooseBranch(ticket.branchName, deps.git.lookBranch);
-    start = await deps.git.prepareBranch(work.choice);
+    const branch = ticket.branchName;
+    work.choice = base === undefined ? chooseBranch(branch, git.lookBranch)
+      : { branch, continueFrom: git.lookBranch(branch).exists, openPr: null };
+    start = await git.prepareBranch(work.choice, base);
+    let mergeFirst: string | undefined;
+    // A conflict is left to the agent, with the spec branch available locally to merge.
+    if (base !== undefined && work.choice.continueFrom
+      && !(await git.merge(branch, `refs/remotes/origin/${base}`, `Merge ${base} into ${branch}`))) {
+      await git.track(base);
+      mergeFirst = base;
+    }
     kit.log("running the agent");
-    work.result = await kit.watch(work.choice.branch,
-      buildPrompt("implement", ticket, kit.messages, kit.me), IMPLEMENT_TIMEOUT_MS, deps.runImplement);
+    work.result = await kit.watch(branch,
+      buildPrompt("implement", ticket, kit.messages, kit.me, { ...opts.extra, mergeFirst }), IMPLEMENT_TIMEOUT_MS, deps.runImplement);
   } catch (err) {
     work.error = true;
     kit.log("the run", err);
@@ -36,10 +50,11 @@ export async function implement(
   // Without this answer a PR could be opened against the person's wish, so it counts as an error.
   try { if (await isStopped()) work.stopped = true; } catch (err) { work.error = true; kit.log("checking Linear", err); }
   try {
-    work.toDeliver = work.newCommits = await deps.git.countCommits(start, work.choice.branch);
+    work.toDeliver = work.newCommits = await git.countCommits(start, work.choice.branch);
+    if (base !== undefined) work.toDeliver = await git.countCommits(`refs/remotes/origin/${base}`, work.choice.branch);
     // Work an earlier run pushed without a PR is still to be delivered.
-    if (work.choice.continueFrom && work.choice.openPr === null)
-      work.toDeliver = await deps.git.countCommits(null, work.choice.branch);
+    else if (work.choice.continueFrom && work.choice.openPr === null)
+      work.toDeliver = await git.countCommits(null, work.choice.branch);
   } catch (err) { work.error = true; kit.log("counting commits", err); }
   return work;
 }

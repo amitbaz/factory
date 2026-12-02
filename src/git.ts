@@ -1,6 +1,8 @@
 // Git and GitHub calls on the target checkout. No shell, a minimal child env, and the
 // GitHub token only in the env of the child that needs it.
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { sameRepo } from "./conditions.ts";
 import type { Pr } from "./outcome.ts";
 import type { RunDeps } from "./run.ts";
@@ -23,10 +25,11 @@ function exec(file: string, args: string[], o: { cwd: string; env?: Record<strin
   }).toString().trim();
 }
 
-export function pushCommand(serverUrl: string, repo: string, token: string, branch: string) {
+// `remove` deletes the remote branch instead.
+export function pushCommand(serverUrl: string, repo: string, token: string, branch: string, remove = false) {
   const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
   return {
-    args: ["push", `${serverUrl}/${repo}.git`, `refs/heads/${branch}:refs/heads/${branch}`],
+    args: ["push", `${serverUrl}/${repo}.git`, `${remove ? "" : `refs/heads/${branch}`}:refs/heads/${branch}`],
     env: {
       GIT_TERMINAL_PROMPT: "0",
       GIT_CONFIG_COUNT: "1",
@@ -82,10 +85,55 @@ export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
         pr: choosePr(rows, c.repo),
       };
     },
-    async prepareBranch({ branch, continueFrom }) {
+    async prepareBranch({ branch, continueFrom }, base) {
       checkName(branch);
-      git(["branch", "--no-track", "-f", branch, `refs/remotes/origin/${continueFrom ? branch : c.defaultBranch}`]);
+      if (base !== undefined) checkName(base);
+      git(["branch", "--no-track", "-f", branch, `refs/remotes/origin/${continueFrom ? branch : base ?? c.defaultBranch}`]);
       return git(["rev-parse", "--verify", `refs/heads/${branch}`]);
+    },
+    async track(branch) {
+      checkName(branch);
+      git(["branch", "--no-track", "-f", branch, `refs/remotes/origin/${branch}`]);
+    },
+    // In a worktree of its own, so the main checkout's HEAD and index never move.
+    async merge(into, from, message) {
+      checkName(into);
+      checkName(from);
+      const dir = join(c.tempDir, `factory-merge-${randomUUID()}`);
+      git(["worktree", "add", "-q", dir, into]);
+      try {
+        try {
+          git(["-C", dir, "merge", "-q", "--no-ff", "-m", message, from]);
+          return true;
+        } catch (err) {
+          // Only a merge left in progress, a conflict, is an answer; anything else is an error.
+          try { git(["-C", dir, "merge", "--abort"]); } catch { throw err; }
+          return false;
+        }
+      } finally {
+        git(["worktree", "remove", "--force", dir]);
+      }
+    },
+    async trailers(branch) {
+      checkName(branch);
+      return git(["log", "--format=%(trailers:key=Factory-Ticket,valueonly)", `refs/heads/${branch}`])
+        .split("\n").map((l) => l.trim()).filter(Boolean);
+    },
+    async contains(branch, ref) {
+      checkName(branch);
+      checkName(ref);
+      try { git(["merge-base", "--is-ancestor", ref, `refs/heads/${branch}`]); return true; } catch (err) {
+        if ((err as { status?: number }).status === 1) return false;
+        throw err;
+      }
+    },
+    async deleteRemote(branch, token) {
+      checkName(branch);
+      const { args, env } = pushCommand(c.serverUrl, c.repo, token ?? c.token, branch, true);
+      git(args, env);
+    },
+    async dispatch(payload) {
+      gh(["--method", "POST", `repos/${c.repo}/dispatches`], { event_type: "factory-ticket", client_payload: payload });
     },
     async countCommits(start, branch) {
       return Number(git(["rev-list", "--count", `${start ?? `refs/remotes/origin/${c.defaultBranch}`}..refs/heads/${branch}`]));

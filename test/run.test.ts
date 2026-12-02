@@ -113,6 +113,12 @@ function world() {
       prepareBranch: async (c) => { hit("prepare", `prepare:${c.branch}`); return "start-sha"; },
       countCommits: async (start) => { if (start === null) return w.ahead; assert.equal(start, "start-sha"); return w.newCommits; },
       push: async (branch, token) => { w.tokens.push(token); hit("push", `push:${branch}`); },
+      track: async () => {},
+      merge: async () => true,
+      trailers: async () => [],
+      contains: async () => false,
+      deleteRemote: async () => {},
+      dispatch: async () => {},
     },
     pr: {
       create: async (a, token) => { w.tokens.push(token); hit("create"); assert.deepEqual(a, { branch: w.ticket.branchName, title: "Title", body: "Body" }); return PR_URL; },

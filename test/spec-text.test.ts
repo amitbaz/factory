@@ -1,0 +1,28 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { latestOutcome, mergeMessage, notesComment, notesText, outcomeComment } from "../src/spec-text.ts";
+
+test("mergeMessage: subject and the Factory-Ticket trailer", () =>
+  assert.equal(mergeMessage({ id: "u-1", identifier: "ENG-2", title: "Add it" }), "Merge ENG-2: Add it\n\nFactory-Ticket: u-1"));
+
+const c = (authorId: string, body: string, minute: number) =>
+  ({ author: "x", authorId, body, createdAt: `2026-12-01T10:0${minute}:00.000Z` });
+
+test("latestOutcome: the newest app comment of a known kind", () => {
+  const comments = [
+    c("app", outcomeComment("failed", "old"), 1),
+    c("app", outcomeComment("question", "Which db?\n\nSecond line."), 2),
+    c("u1", outcomeComment("built", "a person wrote this"), 3),
+    c("app", "**Factory: wave notes**\n\nnotes", 4),
+    c("app", "**Factory: unknown**\n\nx", 5),
+  ];
+  assert.deepEqual(latestOutcome(comments, "app"), { kind: "question", text: "Which db?\n\nSecond line." });
+  assert.deepEqual(latestOutcome(comments.slice(0, 1), "app"), { kind: "failed", text: "old" });
+  assert.equal(latestOutcome(comments, "other"), null);
+  assert.deepEqual(latestOutcome([c("app", outcomeComment("not merged", "conflict"), 1)], "app"), { kind: "not merged", text: "conflict" });
+});
+
+test("notes round-trip, and other text is not notes", () => {
+  assert.equal(notesText(notesComment("x")), "x");
+  assert.equal(notesText(outcomeComment("built", "x")), null);
+});

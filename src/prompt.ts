@@ -18,11 +18,24 @@ export function setupCommand(rootFiles: string[], factoryNodeBin: string): strin
 // Read here and passed inline. Never use sandcastle's promptFile: it runs !`commands` found
 // in the prompt, and ticket text is untrusted.
 const read = (name: string) => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), "utf8");
-const templates = { implement: read("implement"), triage: read("triage") };
+const templates = { implement: read("implement"), triage: read("triage"), plan: read("plan"), merge: read("merge") };
+
+// One pass with a function, so placeholders or $-patterns inside ticket text stay literal.
+const fill = (template: string, values: Record<string, string>) =>
+  template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name]);
+
+const describe = (t: { identifier: string; title: string; description: string }) =>
+  `Identifier: ${t.identifier}\nTitle: ${t.title}\n\nDescription:\n${t.description}`;
+
+// What a spec's ticket gets beyond the ticket itself.
+export type PromptExtra = {
+  spec?: { identifier: string; title: string; description: string }; notes?: string; mergeFirst?: string;
+};
 
 // Ticket text goes in verbatim, never escaped or altered.
 export function buildPrompt(
   kind: "implement" | "triage", ticket: Ticket, messages: { from: "person" | "agent"; body: string }[], appUserId: string,
+  extra: PromptExtra = {},
 ): string {
   const comments = ticket.comments.length
     ? ticket.comments.map((c) => `--- ${c.author}, ${c.createdAt}\n${c.body}`).join("\n\n")
@@ -34,7 +47,22 @@ export function buildPrompt(
   const values: Record<string, string> = {
     IDENTIFIER: ticket.identifier, TITLE: ticket.title, DESCRIPTION: ticket.description,
     BRIEF: brief ? `--- ${brief.createdAt}\n${brief.body}` : "No agent brief.", COMMENTS: comments, EARLIER_MESSAGES: earlier,
+    SPEC: extra.spec ? describe(extra.spec) : "No spec.",
+    WAVE_NOTES: extra.notes ?? "No wave notes.",
+    MERGE_FIRST: extra.mergeFirst ? `Merge this branch first: ${extra.mergeFirst}` : "Nothing.",
   };
-  // One pass with a function, so placeholders or $-patterns inside ticket text stay literal.
-  return templates[kind].replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name]);
+  return fill(templates[kind], values);
+}
+
+export function buildPlanPrompt(spec: Ticket, wave: { ticket: Ticket; triaged: boolean }[], appUserId: string): string {
+  const tickets = wave.map(({ ticket: t, triaged }) => {
+    const brief = latestBrief(t.comments, appUserId);
+    return `--- ${t.identifier}${triaged ? "" : " (not triaged yet)"}\nTitle: ${t.title}\n\nDescription:\n${t.description}\n\nAgent brief:\n${brief?.body ?? "No agent brief."}`;
+  }).join("\n\n");
+  return fill(templates.plan, { SPEC: describe(spec), TICKETS: tickets });
+}
+
+export function buildMergePrompt(items: { branch: string; message: string }[], into: string): string {
+  const list = items.map((i, n) => `--- ${n + 1}. Branch: ${i.branch}\nMessage:\n${i.message}`).join("\n\n");
+  return fill(templates.merge, { INTO: into, ITEMS: list });
 }
