@@ -12,11 +12,12 @@ async function finish(t: ReturnType<typeof specWorld>, f: Parameters<typeof fini
   const spec = await t.deps.linear.getTicket(SPEC_ID);
   return finishSpec(f, {
     spec, specBranch: SPEC_BRANCH, choice: { branch: SPEC_BRANCH, continueFrom: true, openPr },
-    carry: { priorStateId: "todo", setAside: [] }, me: ME, state,
+    carry: { priorStateId: "todo", setAside: [] }, me: ME, state, requestedAt: payload.requestedAt,
   }, t.deps);
 }
-const comment = (t: ReturnType<typeof specWorld>, n: number, body: string) =>
-  t.w.tickets[uuid(n)].comments.push({ author: "f", authorId: ME, body, createdAt: "2026-12-01T09:00:00.000Z" });
+// Posted during this run unless told otherwise: the run's request was at 09:59.
+const comment = (t: ReturnType<typeof specWorld>, n: number, body: string, createdAt = "2026-12-01T10:00:00.000Z") =>
+  t.w.tickets[uuid(n)].comments.push({ author: "f", authorId: ME, body, createdAt });
 
 test("prBody: the spec, one section per ticket, then Closes", () => {
   const spec = { identifier: "SPEC-1", title: "The spec" } as Parameters<typeof prBody>[0];
@@ -77,6 +78,18 @@ test("stuck: one line per set-aside ticket, then busy and waiting, spec restored
   assert.equal(t.last().body,
     "SPEC-2 (not merged): Conflicts in a.ts.\nSPEC-4 (failed): The run ended with an error.\n\nWaiting: SPEC-3.\n\nReply to continue the spec.");
   assert.equal(t.w.tickets[SPEC_ID].delegateId, ME);
+});
+
+test("stuck: a set-aside dependent's question from an earlier run is not shown; it waits", async () => {
+  const t = specWorld();
+  t.w.tickets[SPEC_ID].state = IN_PROGRESS;
+  comment(t, 2, outcomeComment("question", "Which color?"));
+  comment(t, 3, outcomeComment("question", "An old question."), "2026-12-01T09:00:00.000Z");
+  t.w.children = [uuid(2), uuid(3)];
+  const children = await t.deps.linear.getChildren(SPEC_ID);
+  const graph = planWave(children, { merged: new Set(), setAside: new Set([uuid(2)]), ours: new Set() });
+  assert.equal(await finish(t, { kind: "stuck", graph }), "stuck");
+  assert.equal(t.last().body, "SPEC-2 (question): Which color?\n\nWaiting: SPEC-3.\n\nReply to continue the spec.");
 });
 
 test("stopped: spec restored, the delegate removed before the closing message", async () => {

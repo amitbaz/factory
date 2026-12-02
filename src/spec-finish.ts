@@ -18,7 +18,10 @@ export function prBody(spec: Ticket, built: { identifier: string; title: string;
 
 export async function finishSpec(
   f: Finish,
-  ctx: { spec: Ticket; specBranch: string; choice: ReturnType<typeof chooseBranch>; carry: SpecCarry; me: string; state: RunState },
+  ctx: {
+    spec: Ticket; specBranch: string; choice: ReturnType<typeof chooseBranch>; carry: SpecCarry; me: string; state: RunState;
+    requestedAt: string;
+  },
   deps: SpecDeps,
 ): Promise<"done" | "stuck" | "stopped" | "failed"> {
   const { linear } = deps;
@@ -46,7 +49,9 @@ export async function finishSpec(
       const waiting = graph.waiting.map((c) => c.identifier);
       for (const id of graph.setAside) {
         const t = await linear.getTicket(id);
-        const o = latestOutcome(t.comments, me);
+        // Only this run's outcomes: a dependent can still carry a question from an earlier run.
+        const since = Date.parse(ctx.requestedAt);
+        const o = latestOutcome(t.comments.filter((c) => Date.parse(c.createdAt) >= since), me);
         // A dependent of a set-aside ticket has no question of its own: it waits.
         if (o && o.kind !== "built") lines.push(`${t.identifier} (${o.kind}): ${o.text}`);
         else waiting.push(t.identifier);

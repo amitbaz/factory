@@ -36,7 +36,7 @@ export async function mergeWave(
     issueId, sessionId, todoStateId: carry.priorStateId, inProgressStateId: inProgress?.id ?? null, reported: false,
   };
   let choice: ReturnType<typeof chooseBranch> = { branch: spec.branchName, continueFrom: false, openPr: null };
-  const ended = (f: Finish) => finishSpec(f, { spec, specBranch: choice.branch, choice, carry, me, state }, deps);
+  const ended = (f: Finish) => finishSpec(f, { spec, specBranch: choice.branch, choice, carry, me, state, requestedAt }, deps);
   const specStopped = (s: typeof spec, ss: typeof session) =>
     s.delegateId !== me || s.state.id !== inProgress?.id || sessionStopped(ss, requestedAt);
   const isStopped = async () => {

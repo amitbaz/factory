@@ -63,7 +63,7 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
   // Linear's name until the branch is chosen; only a finished PR reads it.
   let choice: ReturnType<typeof chooseBranch> = { branch: spec.branchName, continueFrom: false, openPr: null };
   const ended = async (f: Finish): Promise<StartResult> =>
-    ({ mode: "ended", result: await finishSpec(f, { spec, specBranch: choice.branch, choice, carry, me, state }, deps) });
+    ({ mode: "ended", result: await finishSpec(f, { spec, specBranch: choice.branch, choice, carry, me, state, requestedAt }, deps) });
   // Public log: fixed text only, nothing from the spec.
   const skip = (why: string): StartResult => { deps.log(`skipped: ${why}`); return { mode: "ended", result: "skipped" }; };
 

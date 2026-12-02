@@ -211,7 +211,7 @@ test("all merged and PR open: response with the PR link, no state change", async
 test("nothing ready: stuck elicitation lists busy and waiting tickets, spec restored", async () => {
   const t = specWorld();
   running(t);
-  t.w.tickets[uuid(2)].comments.push({ author: "f", authorId: ME, body: outcomeComment("question", "Which color?"), createdAt: "2026-12-01T09:00:00.000Z" });
+  t.w.tickets[uuid(2)].comments.push({ author: "f", authorId: ME, body: outcomeComment("question", "Which color?"), createdAt: "2026-12-01T10:00:00.000Z" });
   t.w.tickets[uuid(4)].state = IN_PROGRESS; // delegated alone earlier
   assert.deepEqual(await startRun(cont([uuid(2)]), t.deps), { mode: "ended", result: "stuck" });
   assert.deepEqual(t.w.calls, [
