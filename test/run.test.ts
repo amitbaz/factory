@@ -3,13 +3,16 @@ import assert from "node:assert/strict";
 import { runTicket, payloadSchema, type RunDeps, type RunState } from "../src/run.ts";
 import type { Activity } from "../src/agent-session.ts";
 import type { State, Ticket } from "../src/linear.ts";
+import { describeError } from "../src/safe-error.ts";
+import { TRIAGE_DISCLAIMER, type TriageResult } from "../src/triage.ts";
 
 const ME = "app-user";
 const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };
 const IN_PROGRESS: State = { id: "prog", name: "In Progress", type: "started", position: 2 };
 const IN_REVIEW: State = { id: "rev", name: "In Review", type: "started", position: 3 };
 const DONE: State = { id: "done", name: "Done", type: "completed", position: 4 };
-const ALL = [TODO, IN_PROGRESS, IN_REVIEW, DONE];
+const BACKLOG: State = { id: "backlog", name: "Backlog", type: "backlog", position: 0 };
+const ALL = [BACKLOG, TODO, IN_PROGRESS, IN_REVIEW, DONE];
 const T0 = Date.parse("2026-12-01T10:00:00.000Z");
 const MIN = 60_000;
 
@@ -41,6 +44,9 @@ function world() {
     fail: new Set<string>(),
     agentSignal: undefined as AbortSignal | undefined,
     agentInput: undefined as { branch: string; prompt: string; setup: string } | undefined,
+    triageInput: undefined as { branch: string; prompt: string; setup: string } | undefined,
+    comments: [] as string[],
+    labelMissing: false,
     ticket: {
       id: payload.issueId, identifier: "ABC-1", title: "Add it", description: "Please `!id` $(id)",
       url: "u", branchName: "amy/abc-1-add-it", delegateId: ME as string | null, state: TODO, teamStates: ALL,
@@ -51,6 +57,7 @@ function world() {
       messages: [] as { from: "person" | "agent"; body: string }[] },
     pr: null as { number: number; state: "OPEN" | "CLOSED" | "MERGED" } | null,
     agent: async (): Promise<Awaited<ReturnType<RunDeps["runAgent"]>>> => doneResult,
+    triage: async (): Promise<TriageResult> => ({ status: "ready", brief: "## Agent Brief\nDo it." }),
     // Runs the timers minute by minute, as the clock would.
     async advance(ms: number) {
       const end = w.time + ms;
@@ -84,14 +91,23 @@ function world() {
       },
       clearDelegate: async () => { hit("clearDelegate"); w.ticket.delegateId = null; },
       addEyes: async () => hit("eyes"),
-      postComment: async () => hit("comment"),
-      addLabel: async () => { hit("label"); return true; },
+      postComment: async (_id, body) => {
+        hit("comment");
+        w.comments.push(body);
+        w.ticket.comments.push({ author: "factory", authorId: ME, body, createdAt: "2026-12-01T10:01:00.000Z" });
+      },
+      addLabel: async () => {
+        hit("label");
+        if (w.labelMissing) return false;
+        w.ticket.labels.push({ name: "ready-for-agent", parent: null });
+        return true;
+      },
       addLink: async (_s, _label, url) => { assert.equal(url, RUN_URL); hit("link"); },
       postActivity: async (_s, a) => { hit(a.type); activities.push({ ...a, at: w.time }); },
     },
     git: {
       lookBranch: (branch) => ({ exists: (w.exists || w.pr !== null) && branch === w.ticket.branchName, pr: branch === w.ticket.branchName ? w.pr : null }),
-      prepareBranch: async () => { hit("prepare"); return "start-sha"; },
+      prepareBranch: async (c) => { hit("prepare", `prepare:${c.branch}`); return "start-sha"; },
       countCommits: async (start) => { if (start === null) return w.ahead; assert.equal(start, "start-sha"); return w.newCommits; },
       push: async (branch, token) => { w.tokens.push(token); hit("push", `push:${branch}`); },
     },
@@ -100,6 +116,7 @@ function world() {
       update: async (n, a, token) => { w.tokens.push(token); hit("update", `update:${n}`); assert.equal(a.title, "Title"); return PR_URL; },
     },
     runAgent: async ({ signal, ...input }) => { w.agentSignal = signal; w.agentInput = input; hit("agent"); return w.agent(); },
+    runTriage: async ({ signal, ...input }) => { w.agentSignal = signal; w.triageInput = input; hit("triage"); return w.triage(); },
     state: { write: (s) => { saved.push({ ...s }); calls.push(`save:${s.reported}`); } },
     setup: "the setup",
     repo: "acme/app",
@@ -111,8 +128,8 @@ function world() {
   return { ...w, w, deps, run: () => runTicket(payload, deps), last: () => activities.at(-1)! };
 }
 
-const START = ["save:false", "eyes", "state:prog", "link", "thought", "prepare", "agent"];
 const BRANCH = "amy/abc-1-add-it";
+const START = ["save:false", "eyes", "state:prog", "link", "thought", `prepare:${BRANCH}`, "agent"];
 const STOPPED = "Stopped. To start again, delegate this ticket to me again.";
 const withApp = (t: ReturnType<typeof world>, fail = false) => {
   t.deps.appToken = async () => { t.w.calls.push("mint"); if (fail) throw new Error("secret detail"); return "ghs_app"; };
@@ -596,4 +613,147 @@ test("no App: push and PR get no token", async () => {
   const t = world();
   assert.equal(await t.run(), "done");
   assert.deepEqual(t.w.tokens, [undefined, undefined]);
+});
+
+// --- triage ---
+
+const untriaged = (t: ReturnType<typeof world>) => {
+  t.w.ticket.labels = t.w.ticket.labels.filter((l) => l.name !== "ready-for-agent");
+};
+const TRIAGE_START = ["save:false", "eyes", "state:prog", "link", "thought", "prepare:factory-triage", "triage"];
+const STEPS = new Set(["running triage", "running the agent", "the run", "pushing", "opening the pull request", "posting the triage comment"]);
+const fixedLogs = (t: ReturnType<typeof world>) => { for (const l of t.logs) assert.ok(STEPS.has(l), `unexpected log: ${l}`); };
+const notImplemented = (t: ReturnType<typeof world>) => {
+  for (const c of ["label", "agent", `prepare:${BRANCH}`]) assert.ok(!t.calls.includes(c), c);
+  assert.ok(!t.calls.some((c) => c.startsWith("push:")));
+};
+const LABEL_MISSING = 'Triage found the ticket ready, but this workspace has no "ready-for-agent" label. Create it in Linear, then reply.';
+const LABEL_NOT_ON_TICKET = 'Triage found the ticket ready, but the "ready-for-agent" label is not on it.';
+
+test("labeled ticket skips triage", async () => {
+  const t = world();
+  assert.equal(await t.run(), "done");
+  assert.ok(!t.calls.includes("triage"));
+  assert.equal(t.activities[0].body, "Started.");
+});
+
+test("triage ready: comment, label, re-read, implement, PR", async () => {
+  const t = world(); untriaged(t);
+  assert.equal(await t.run(), "done");
+  const order = ["prepare:factory-triage", "triage", "comment", "label", `prepare:${BRANCH}`, "agent", "create"];
+  assert.deepEqual(t.calls.filter((c) => order.includes(c)), order);
+  assert.ok(t.w.comments[0].startsWith(TRIAGE_DISCLAIMER));
+  const thoughts = t.activities.filter((a) => a.type === "thought").map((a) => a.body);
+  assert.equal(thoughts[0], "Started. Triaging first.");
+  assert.ok(thoughts.includes("Triaged; implementing."));
+  assert.equal(t.w.triageInput?.branch, "factory-triage");
+  assert.match(t.w.triageInput!.prompt, /Please `!id` \$\(id\)/);
+  assert.equal(t.w.agentInput?.branch, BRANCH);
+  assert.ok(t.w.agentInput!.prompt.includes("Do it."));
+  fixedLogs(t);
+});
+
+for (const [kind, result, type, body] of [
+  ["needs-info", { status: "needs-info", notes: "Notes.", questions: "Which one?" }, "elicitation",
+    "Which one?\n\nMy triage notes are on the ticket. Reply to triage again."],
+  ["human", { status: "human", brief: "## Agent Brief\nBig.", reason: "It needs a design call." }, "response",
+    "This needs a person, so I stopped after triage: It needs a design call.\n\nThe brief is on the ticket. To have me implement it anyway, add the ready-for-agent label and reply."],
+  ["wontfix", { status: "wontfix", why: "already-implemented", explanation: "It exists in billing." }, "response",
+    "It exists in billing.\n\nI left the ticket open. Reply if you want me to triage it again."],
+] as const) {
+  test(`triage ${kind}: comment, ${type}, state restored, nothing pushed`, async () => {
+    const t = world(); untriaged(t);
+    t.w.triage = async () => result;
+    assert.equal(await t.run(), kind);
+    assert.deepEqual(t.calls, [...TRIAGE_START, "comment", "state:todo", type, "save:true"]);
+    assert.ok(t.w.comments[0].startsWith(TRIAGE_DISCLAIMER));
+    assert.equal(t.last().type, type);
+    assert.equal(t.last().body, body);
+    assert.equal(t.w.ticket.state, TODO);
+    assert.equal(t.w.ticket.delegateId, ME);
+    notImplemented(t);
+    assert.equal(t.saved.at(-1)!.reported, true);
+    fixedLogs(t);
+  });
+}
+
+test("started in Backlog, needs-info: back to Backlog", async () => {
+  const t = world(); untriaged(t);
+  t.w.ticket.state = BACKLOG;
+  t.w.triage = async () => ({ status: "needs-info", notes: "Notes.", questions: "Which one?" });
+  assert.equal(await t.run(), "needs-info");
+  assert.equal(t.w.ticket.state, BACKLOG);
+  assert.equal(t.saved[0].todoStateId, "backlog");
+  fixedLogs(t);
+});
+
+test("triage ready, label missing: failed with LABEL_MISSING, no implement", async () => {
+  const t = world(); untriaged(t);
+  t.w.labelMissing = true;
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...TRIAGE_START, "comment", "label", "state:todo", "error", "save:true"]);
+  assert.ok(t.last().body.startsWith(`${LABEL_MISSING}\n\n`));
+  assert.ok(!t.calls.includes("agent"));
+  fixedLogs(t);
+});
+
+test("triage ready, label not on the re-read ticket: failed with LABEL_NOT_ON_TICKET", async () => {
+  const t = world(); untriaged(t);
+  t.deps.linear.addLabel = async () => { t.w.calls.push("label"); return true; };
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...TRIAGE_START, "comment", "label", "state:todo", "error", "save:true"]);
+  assert.ok(t.last().body.startsWith(`${LABEL_NOT_ON_TICKET}\n\n`));
+  fixedLogs(t);
+});
+
+test("triage malformed (runTriage rejects): failed, no push, error with run URL", async () => {
+  const t = world(); untriaged(t);
+  t.w.triage = async () => { throw new Error("secret agent text"); };
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...TRIAGE_START, "state:todo", "error", "save:true"]);
+  assert.match(t.last().body, /actions\/runs\/1/);
+  assert.doesNotMatch(t.last().body, /secret/);
+  fixedLogs(t);
+});
+
+test("stop during triage: aborted, stopped, delegate removed", async () => {
+  const t = world(); untriaged(t);
+  t.w.triage = async () => { t.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; return t.w.untilAborted(MIN); };
+  assert.equal(await t.run(), "stopped");
+  assert.deepEqual(t.calls, [...TRIAGE_START, "state:todo", "clearDelegate", "response", "save:true"]);
+  assert.equal(t.last().body, STOPPED);
+  fixedLogs(t);
+});
+
+test("triage runs out of time after 30 minutes", async () => {
+  const t = world(); untriaged(t);
+  t.w.triage = async () => {
+    await t.advance(29 * MIN);
+    assert.equal(t.w.agentSignal?.aborted, false);
+    return t.w.untilAborted(2 * MIN);
+  };
+  assert.equal(await t.run(), "failed");
+  assert.equal(t.last().type, "error");
+  notImplemented(t);
+  fixedLogs(t);
+});
+
+test("triage comment failing for needs-info is best-effort", async () => {
+  const t = world(); untriaged(t);
+  const lines: string[] = [];
+  t.deps.log = (step, err) => { lines.push(err === undefined ? step : `${step} failed: ${describeError(err)}`); };
+  t.w.triage = async () => ({ status: "needs-info", notes: "Notes.", questions: "Which one?" });
+  t.w.fail.add("comment");
+  assert.equal(await t.run(), "needs-info");
+  assert.ok(lines.includes("posting the triage comment failed: Error"));
+  assert.equal(t.last().type, "elicitation");
+});
+
+test("rerun after ready-then-blocked skips triage and carries the brief", async () => {
+  const t = world();
+  t.w.ticket.comments = [{ author: "factory", authorId: ME, body: `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nCarry this.`, createdAt: "2026-12-01T09:00:00.000Z" }];
+  assert.equal(await t.run(), "done");
+  assert.ok(!t.calls.includes("triage"));
+  assert.ok(t.w.agentInput!.prompt.includes("## Agent Brief\nCarry this."));
+  fixedLogs(t);
 });

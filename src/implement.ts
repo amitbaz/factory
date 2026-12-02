@@ -11,8 +11,9 @@ import { createLinear } from "./linear.ts";
 import { muted } from "./mute.ts";
 import { resultSchema } from "./outcome.ts";
 import { setupCommand } from "./prompt.ts";
-import { AGENT_TIMEOUT_MS, bindLinear, payloadSchema, runTicket } from "./run.ts";
+import { AGENT_TIMEOUT_MS, bindLinear, payloadSchema, runTicket, TRIAGE_TIMEOUT_MS } from "./run.ts";
 import { describeError, SafeError } from "./safe-error.ts";
+import { triageSchema } from "./triage.ts";
 
 // Step names and error classes only: this log is public on public repositories.
 const log = (step: string, err?: unknown) =>
@@ -65,23 +66,30 @@ async function main() {
     }
   }
 
+  // One sandboxed agent run; both passes differ only in branch, prompt, output schema and time limit.
+  const runSandboxed = <T>(
+    { branch, prompt, setup, signal }: { branch: string; prompt: string; setup: string; signal: AbortSignal },
+    schema: z.ZodType<T>, timeoutMs: number,
+  ): Promise<T> => muted(async () => (await run({
+    cwd: env.TARGET_DIR,
+    // Capture follows symlinks out of the sandbox and a retry copies the file back in, so a hostile agent could read host files.
+    agent: claudeCode("claude-opus-5-5", { captureSessions: false }),
+    sandbox: bwrap({ env: { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } }),
+    branchStrategy: { type: "branch", branch },
+    prompt,
+    hooks: { sandbox: { onSandboxReady: [{ command: setup, timeoutMs: 900_000 }] } },
+    output: Output.object({ tag: "result", schema }),
+    logging: { type: "file", path: join(env.RUNNER_TEMP, "agent.log") },
+    idleTimeoutSeconds: timeoutMs / 1000,
+    signal,
+  })).output);
+
   return runTicket(payload, {
     linear: bindLinear(createLinear({ clientId: linearClientId, clientSecret: linearClientSecret })),
     git: createGit(config, gh),
     pr: createPr(config, gh),
-    runAgent: ({ branch, prompt, setup, signal }) => muted(async () => (await run({
-      cwd: env.TARGET_DIR,
-      // Capture follows symlinks out of the sandbox and a retry copies the file back in, so a hostile agent could read host files.
-      agent: claudeCode("claude-opus-5-5", { captureSessions: false }),
-      sandbox: bwrap({ env: { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } }),
-      branchStrategy: { type: "branch", branch },
-      prompt,
-      hooks: { sandbox: { onSandboxReady: [{ command: setup, timeoutMs: 900_000 }] } },
-      output: Output.object({ tag: "result", schema: resultSchema }),
-      logging: { type: "file", path: join(env.RUNNER_TEMP, "agent.log") },
-      idleTimeoutSeconds: AGENT_TIMEOUT_MS / 1000,
-      signal,
-    })).output),
+    runAgent: (a) => runSandboxed(a, resultSchema, AGENT_TIMEOUT_MS),
+    runTriage: (a) => runSandboxed(a, triageSchema, TRIAGE_TIMEOUT_MS),
     state: {
       // Renamed into place, so a cancelled job never leaves half a file for cleanup.
       write(s) {

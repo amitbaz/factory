@@ -9,7 +9,10 @@ export type Outcome =
   | { kind: "done"; prTitle: string; prBody: string; summary: string }
   | { kind: "blocked"; question: string }
   | { kind: "stopped" }
-  | { kind: "failed"; reason: string };
+  | { kind: "failed"; reason: string }
+  | { kind: "needs-info"; questions: string }
+  | { kind: "human"; reason: string }
+  | { kind: "wontfix"; explanation: string };
 
 // `reason` is our own text; agent output never goes into it.
 export function decideOutcome(i: {

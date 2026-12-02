@@ -1,17 +1,21 @@
 import { z } from "zod";
 import { addLink, getSession, postActivity } from "./agent-session.ts";
-import { checkConditions, sameRepo } from "./conditions.ts";
+import { checkConditions, hasReadyLabel, READY_LABEL, sameRepo } from "./conditions.ts";
 import type { DispatchPayload } from "./github-app.ts";
-import { addEyes, addLabel, appUserId, clearDelegate, getTicket, leftStartedAfter, pickStates, postComment, setState, type Gql } from "./linear.ts";
+import { addEyes, addLabel, appUserId, clearDelegate, getTicket, leftStartedAfter, pickStates, postComment, setState, type Gql, type Ticket } from "./linear.ts";
 import { chooseBranch, decideOutcome, type Outcome, type resultSchema } from "./outcome.ts";
 import { buildPrompt } from "./prompt.ts";
+import { TRIAGE_BRANCH, triageComment, type TriageResult } from "./triage.ts";
 
 const MINUTE = 60_000;
 export const AGENT_TIMEOUT_MS = 120 * MINUTE;
+export const TRIAGE_TIMEOUT_MS = 30 * MINUTE;
 const WATCH_MS = MINUTE;
 const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
 const CI_NOTE = "CI on this pull request waits for approval: the GitHub App token could not be made. Check the repository's FACTORY_APP_ID and FACTORY_APP_PRIVATE_KEY secrets, and that the App has the Pull requests (Read and write) permission, accepted on its installation. The run's log shows which failed.";
 const PROGRESS_MS = 9 * MINUTE; // Linear needs one at least every 10.
+const LABEL_MISSING = 'Triage found the ticket ready, but this workspace has no "ready-for-agent" label. Create it in Linear, then reply.';
+const LABEL_NOT_ON_TICKET = 'Triage found the ticket ready, but the "ready-for-agent" label is not on it.';
 
 export const payloadSchema = z.object({
   issueId: z.uuid(),
@@ -30,6 +34,7 @@ export const runStateSchema = z.object({
 export type RunState = z.infer<typeof runStateSchema>;
 
 type Result = z.infer<typeof resultSchema>;
+type AgentInput = { branch: string; prompt: string; setup: string; signal: AbortSignal };
 
 // Task 4's functions with the client filled in.
 export const bindLinear = (gql: Gql) => ({
@@ -62,7 +67,8 @@ export type RunDeps = {
   };
   // Opt-in: a token for the push and PR of a finished run, so the PR's CI runs without approval.
   appToken?: () => Promise<string>;
-  runAgent(a: { branch: string; prompt: string; setup: string; signal: AbortSignal }): Promise<Result>;
+  runAgent(a: AgentInput): Promise<Result>;
+  runTriage(a: AgentInput): Promise<TriageResult>;
   state: { write(s: RunState): void };
   setup: string;
   repo: string;
@@ -82,7 +88,7 @@ async function leaveInProgress(linear: Pick<Linear, "getTicket" | "setState">, s
 
 export async function runTicket(
   payload: DispatchPayload, deps: RunDeps,
-): Promise<"done" | "skipped" | "blocked" | "stopped" | "failed"> {
+): Promise<"done" | "skipped" | "blocked" | "stopped" | "failed" | "needs-info" | "human" | "wontfix"> {
   const { linear, git, pr } = deps;
   const { issueId, sessionId, requestedAt } = payload;
 
@@ -132,11 +138,13 @@ export async function runTicket(
   };
 
   let stopped = false;
-  async function watchAgent(branch: string): Promise<Result> {
+  async function watchAgent<T>(
+    branch: string, prompt: string, limitMs: number, agent: (a: AgentInput) => Promise<T>,
+  ): Promise<T> {
     const abort = new AbortController();
     const startedAt = deps.now();
     const stopWatch = deps.every(WATCH_MS, () => {
-      if (deps.now() - startedAt >= AGENT_TIMEOUT_MS) abort.abort();
+      if (deps.now() - startedAt >= limitMs) abort.abort();
       isStopped().then((stop) => { if (stop) { stopped = true; abort.abort(); } }, (err) => deps.log("checking Linear", err));
     });
     const stopProgress = deps.every(PROGRESS_MS, () => {
@@ -145,9 +153,7 @@ export async function runTicket(
         { type: "thought", body: `Still working (${minutes} minutes).`, ephemeral: true }));
     });
     try {
-      const result = await deps.runAgent({
-        branch, prompt: buildPrompt("implement", ticket, session.messages, me), setup: deps.setup, signal: abort.signal,
-      });
+      const result = await agent({ branch, prompt, setup: deps.setup, signal: abort.signal });
       abort.signal.throwIfAborted();
       return result;
     } finally {
@@ -156,6 +162,29 @@ export async function runTicket(
     }
   }
 
+  // Returns the re-read ticket to implement, or the outcome that ends the run here.
+  // Triage works on its own branch, which is never pushed.
+  async function triagePass(): Promise<Ticket | Outcome> {
+    await git.prepareBranch({ branch: TRIAGE_BRANCH, continueFrom: false, openPr: null });
+    deps.log("running triage");
+    const r = await watchAgent(
+      TRIAGE_BRANCH, buildPrompt("triage", ticket, session.messages, me), TRIAGE_TIMEOUT_MS, deps.runTriage);
+    if (r.status !== "ready") {
+      await bestEffort("posting the triage comment", linear.postComment(issueId, triageComment(r)));
+      if (r.status === "needs-info") return { kind: "needs-info", questions: r.questions };
+      if (r.status === "human") return { kind: "human", reason: r.reason };
+      return { kind: "wontfix", explanation: r.explanation };
+    }
+    await linear.postComment(issueId, triageComment(r));
+    if (!(await linear.addLabel(issueId, READY_LABEL))) return { kind: "failed", reason: LABEL_MISSING };
+    // Label only: the ticket is In Progress now, so the full conditions would refuse it.
+    const fresh = await linear.getTicket(issueId);
+    if (!hasReadyLabel(fresh.labels)) return { kind: "failed", reason: LABEL_NOT_ON_TICKET };
+    await bestEffort("posting the hand-off", linear.postActivity(sessionId, { type: "thought", body: "Triaged; implementing." }));
+    return fresh;
+  }
+
+  let triageEnd: Outcome | undefined;
   let choice: ReturnType<typeof chooseBranch> | undefined;
   let start: string | undefined;
   let result: Result | undefined;
@@ -166,11 +195,21 @@ export async function runTicket(
     await bestEffort("adding the reaction", linear.addEyes(issueId));
     if (inProgress) await linear.setState(issueId, inProgress.id);
     await bestEffort("adding the run link", linear.addLink(sessionId, "Run", deps.runUrl));
-    await bestEffort("posting the start", linear.postActivity(sessionId, { type: "thought", body: "Started." }));
-    choice = chooseBranch(ticket.branchName, git.lookBranch);
-    start = await git.prepareBranch(choice);
-    deps.log("running the agent");
-    result = await watchAgent(choice.branch);
+    await bestEffort("posting the start", linear.postActivity(sessionId,
+      { type: "thought", body: check.ready ? "Started." : "Started. Triaging first." }));
+    let toImplement = ticket;
+    if (!check.ready) {
+      const t = await triagePass();
+      if ("kind" in t) triageEnd = t;
+      else toImplement = t;
+    }
+    if (!triageEnd && !stopped) {
+      choice = chooseBranch(ticket.branchName, git.lookBranch);
+      start = await git.prepareBranch(choice);
+      deps.log("running the agent");
+      result = await watchAgent(choice.branch,
+        buildPrompt("implement", toImplement, session.messages, me), AGENT_TIMEOUT_MS, deps.runAgent);
+    }
   } catch (err) {
     error = true;
     deps.log("the run", err);
@@ -185,7 +224,8 @@ export async function runTicket(
     } catch (err) { error = true; deps.log("counting commits", err); }
   }
 
-  let outcome: Outcome = decideOutcome({ stopped, error, result, commits: toDeliver });
+  // A stop the watch saw while triage finished still wins.
+  let outcome: Outcome = triageEnd && !stopped ? triageEnd : decideOutcome({ stopped, error, result, commits: toDeliver });
   let note = "";
   let ciNote = "";
   let token: string | undefined;
@@ -240,6 +280,16 @@ function closing(outcome: Outcome, note: string, prUrl: string, runUrl: string, 
     case "stopped": return { type: "response", body: ["Stopped. To start again, delegate this ticket to me again.", note].filter(Boolean).join(" ") };
     case "failed": return {
       type: "error", body: [outcome.reason, note, `Run: ${runUrl}`, "Reply to try again."].filter(Boolean).join("\n\n"),
+    };
+    case "needs-info": return {
+      type: "elicitation", body: `${outcome.questions}\n\nMy triage notes are on the ticket. Reply to triage again.`,
+    };
+    case "human": return {
+      type: "response",
+      body: `This needs a person, so I stopped after triage: ${outcome.reason}\n\nThe brief is on the ticket. To have me implement it anyway, add the ready-for-agent label and reply.`,
+    };
+    case "wontfix": return {
+      type: "response", body: `${outcome.explanation}\n\nI left the ticket open. Reply if you want me to triage it again.`,
     };
   }
 }
