@@ -30,9 +30,10 @@ export function buildPrompt(
   const earlier = messages.length
     ? messages.map((m) => `--- ${m.from === "person" ? "Person" : "Agent"}\n${m.body}`).join("\n\n")
     : "No earlier messages.";
+  const brief = latestBrief(ticket.comments, appUserId);
   const values: Record<string, string> = {
     IDENTIFIER: ticket.identifier, TITLE: ticket.title, DESCRIPTION: ticket.description,
-    BRIEF: latestBrief(ticket.comments, appUserId) ?? "No agent brief.", COMMENTS: comments, EARLIER_MESSAGES: earlier,
+    BRIEF: brief ? `--- ${brief.createdAt}\n${brief.body}` : "No agent brief.", COMMENTS: comments, EARLIER_MESSAGES: earlier,
   };
   // One pass with a function, so placeholders or $-patterns inside ticket text stay literal.
   return templates[kind].replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name]);

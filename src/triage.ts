@@ -13,17 +13,25 @@ export const triageSchema = z.discriminatedUnion("status", [
 ]);
 export type TriageResult = z.infer<typeof triageSchema>;
 
+const BRIEF_HEAD = "## Agent Brief";
+// latestBrief only recognizes a comment that starts with the heading, so make sure it does.
+const withHeading = (brief: string) => {
+  const b = brief.trimStart();
+  return b.startsWith(BRIEF_HEAD) ? b : `${BRIEF_HEAD}\n\n${b}`;
+};
+
 export function triageComment(r: TriageResult): string {
-  const body = r.status === "ready" ? r.brief
+  const body = r.status === "ready" ? withHeading(r.brief)
     : r.status === "needs-info" ? r.notes
-    : r.status === "human" ? `${r.brief}\n\n**Why this needs a person:** ${r.reason}`
-    : r.explanation;
+    : r.status === "human" ? `${withHeading(r.brief)}\n\n**Why this needs a person:** ${r.reason}`
+    : `${r.why === "already-implemented" ? "Already implemented." : "Rejected."}\n\n${r.explanation}`;
   return `${TRIAGE_DISCLAIMER}\n\n${body}`;
 }
 
 // Only the app's own brief comments count, so a person pasting the heading, or an app comment
 // that merely mentions it, cannot set the contract. getTicket sorts comments oldest first.
-export function latestBrief(comments: Ticket["comments"], appUserId: string): string | null {
-  const head = `${TRIAGE_DISCLAIMER}\n\n## Agent Brief`;
-  return comments.findLast((c) => c.authorId === appUserId && c.body.startsWith(head))?.body ?? null;
+export function latestBrief(comments: Ticket["comments"], appUserId: string): { body: string; createdAt: string } | null {
+  const head = `${TRIAGE_DISCLAIMER}\n\n${BRIEF_HEAD}`;
+  const c = comments.findLast((c) => c.authorId === appUserId && c.body.startsWith(head));
+  return c ? { body: c.body, createdAt: c.createdAt } : null;
 }

@@ -84,9 +84,10 @@ const briefed: Ticket = {
 
 test("implement prompt carries the app's latest brief under AGENT BRIEF, and the contract rule", () => {
   const p = buildPrompt("implement", briefed, [], "app");
-  assert.ok(p.includes(`AGENT BRIEF\n${brief}\n`));
+  assert.ok(p.includes(`AGENT BRIEF\n--- 2026-12-01T11:00:00.000Z\n${brief}\n`));
   assert.ok(p.indexOf("AGENT BRIEF") < p.indexOf("COMMENTS"));
   assert.ok(p.includes("If an agent brief is given, it is the contract"));
+  assert.ok(p.includes("A person's comments or replies newer than the brief take precedence over it where they conflict."));
 });
 
 test("implement prompt says there is no brief when the app has posted none", () => {

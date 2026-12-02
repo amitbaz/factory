@@ -26,7 +26,17 @@ test("triageComment starts with the disclaimer and carries the right text", () =
   assert.equal(triageComment(results[1]), `${TRIAGE_DISCLAIMER}\n\n## Triage Notes\nWhat?`);
   assert.equal(triageComment(results[2]),
     `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nDo it by hand.\n\n**Why this needs a person:** Needs production access.`);
-  assert.equal(triageComment(results[3]), `${TRIAGE_DISCLAIMER}\n\nThe export command does this.`);
+  assert.equal(triageComment(results[3]), `${TRIAGE_DISCLAIMER}\n\nAlready implemented.\n\nThe export command does this.`);
+  assert.equal(triageComment(results[4]), `${TRIAGE_DISCLAIMER}\n\nRejected.\n\nIntended behavior.`);
+});
+
+test("triageComment adds the Agent Brief heading to a ready or human brief that lacks it", () => {
+  assert.equal(triageComment({ status: "ready", brief: "  \nDo it." }), `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\n\nDo it.`);
+  assert.equal(triageComment({ status: "human", brief: "Do it by hand.", reason: "Needs access." }),
+    `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\n\nDo it by hand.\n\n**Why this needs a person:** Needs access.`);
+  assert.equal(triageComment({ status: "ready", brief: "\n## Agent Brief\nDo it." }), `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nDo it.`);
+  const c = [comment("app", triageComment({ status: "ready", brief: "Do it." }), "2026-12-01T10:00:00.000Z")];
+  assert.ok(latestBrief(c, "app"));
 });
 
 const comment = (authorId: string | null, body: string, createdAt: string) => ({ author: "x", authorId, body, createdAt });
@@ -41,7 +51,7 @@ test("latestBrief returns the newest app comment with an Agent Brief", () => {
     comment("u1", brief("from a person"), "2026-12-01T12:00:00.000Z"),
     comment(null, brief("unknown author"), "2026-12-01T13:00:00.000Z"),
   ];
-  assert.equal(latestBrief(comments, "app"), brief("new"));
+  assert.deepEqual(latestBrief(comments, "app"), { body: brief("new"), createdAt: "2026-12-01T11:00:00.000Z" });
 });
 
 test("latestBrief ignores a newer app comment that mentions the heading without starting with it", () => {
@@ -50,7 +60,7 @@ test("latestBrief ignores a newer app comment that mentions the heading without 
     comment("app", `${TRIAGE_DISCLAIMER}\n\n## Triage Notes\n- the old ## Agent Brief was wrong`, "2026-12-01T11:00:00.000Z"),
     comment("app", "## Agent Brief\nno disclaimer", "2026-12-01T12:00:00.000Z"),
   ];
-  assert.equal(latestBrief(comments, "app"), brief("real"));
+  assert.deepEqual(latestBrief(comments, "app"), { body: brief("real"), createdAt: "2026-12-01T10:00:00.000Z" });
 });
 
 test("latestBrief returns null without an app brief", () => {
