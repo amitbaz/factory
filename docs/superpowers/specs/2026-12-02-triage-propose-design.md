@@ -1,6 +1,6 @@
 # Design approval in triage (`propose`) and removing `ready-for-agent`
 
-Status: draft for review by Amit Baz on 2026-12-02. Items marked **[call]** are proposals; everything else was decided by Amit Baz in conversation or is a documented fact. Builds on [the triage design](2026-12-02-triage-design.md) and [the spec design](2026-12-02-spec-implement-design.md).
+Status: approved by Amit Baz on 2026-12-02. Items marked **[call]** are proposals; everything else was decided by Amit Baz in conversation or is a documented fact. Builds on [the triage design](2026-12-02-triage-design.md) and [the spec design](2026-12-02-spec-implement-design.md).
 
 ## Intent
 
