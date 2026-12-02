@@ -21,8 +21,9 @@ export function triageComment(r: TriageResult): string {
   return `${TRIAGE_DISCLAIMER}\n\n${body}`;
 }
 
-// Only the app's own comments count, so a person pasting the heading cannot set the contract.
-// getTicket sorts comments oldest first.
+// Only the app's own brief comments count, so a person pasting the heading, or an app comment
+// that merely mentions it, cannot set the contract. getTicket sorts comments oldest first.
 export function latestBrief(comments: Ticket["comments"], appUserId: string): string | null {
-  return comments.findLast((c) => c.authorId === appUserId && c.body.includes("## Agent Brief"))?.body ?? null;
+  const head = `${TRIAGE_DISCLAIMER}\n\n## Agent Brief`;
+  return comments.findLast((c) => c.authorId === appUserId && c.body.startsWith(head))?.body ?? null;
 }

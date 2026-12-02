@@ -31,19 +31,30 @@ test("triageComment starts with the disclaimer and carries the right text", () =
 
 const comment = (authorId: string | null, body: string, createdAt: string) => ({ author: "x", authorId, body, createdAt });
 
+const brief = (text: string) => `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\n${text}`;
+
 test("latestBrief returns the newest app comment with an Agent Brief", () => {
   const comments = [
-    comment("app", "## Agent Brief\nold", "2026-12-01T10:00:00.000Z"),
+    comment("app", brief("old"), "2026-12-01T10:00:00.000Z"),
     comment("app", "Triaged; implementing.", "2026-12-01T10:30:00.000Z"),
-    comment("app", "> note\n\n## Agent Brief\nnew", "2026-12-01T11:00:00.000Z"),
-    comment("u1", "## Agent Brief\nfrom a person", "2026-12-01T12:00:00.000Z"),
-    comment(null, "## Agent Brief\nunknown author", "2026-12-01T13:00:00.000Z"),
+    comment("app", brief("new"), "2026-12-01T11:00:00.000Z"),
+    comment("u1", brief("from a person"), "2026-12-01T12:00:00.000Z"),
+    comment(null, brief("unknown author"), "2026-12-01T13:00:00.000Z"),
   ];
-  assert.equal(latestBrief(comments, "app"), "> note\n\n## Agent Brief\nnew");
+  assert.equal(latestBrief(comments, "app"), brief("new"));
+});
+
+test("latestBrief ignores a newer app comment that mentions the heading without starting with it", () => {
+  const comments = [
+    comment("app", brief("real"), "2026-12-01T10:00:00.000Z"),
+    comment("app", `${TRIAGE_DISCLAIMER}\n\n## Triage Notes\n- the old ## Agent Brief was wrong`, "2026-12-01T11:00:00.000Z"),
+    comment("app", "## Agent Brief\nno disclaimer", "2026-12-01T12:00:00.000Z"),
+  ];
+  assert.equal(latestBrief(comments, "app"), brief("real"));
 });
 
 test("latestBrief returns null without an app brief", () => {
   assert.equal(latestBrief([], "app"), null);
-  assert.equal(latestBrief([comment("u1", "## Agent Brief\nx", "2026-12-01T10:00:00.000Z")], "app"), null);
+  assert.equal(latestBrief([comment("u1", brief("x"), "2026-12-01T10:00:00.000Z")], "app"), null);
   assert.equal(latestBrief([comment("app", "Triaged; implementing.", "2026-12-01T10:00:00.000Z")], "app"), null);
 });
