@@ -1,13 +1,13 @@
-name: Implement Ticket
+name: Factory
 on:
   repository_dispatch:
-    types: [implement-ticket]
+    types: [factory-ticket]
 permissions:
   contents: write
   pull-requests: write
 jobs:
-  implement:
-    uses: amitbaz/factory/.github/workflows/implement.yml@main
+  factory:
+    uses: amitbaz/factory/.github/workflows/factory.yml@main
     secrets:
       LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
       LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}

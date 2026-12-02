@@ -119,8 +119,8 @@ test("unmet conditions get an elicitation listing every missing item", async () 
   assert.equal(s.activities.length, 1);
   assert.equal(s.activities[0].type, "elicitation");
   for (const m of [
-    "Delegate the ticket to this app.", "Move the ticket to Todo (an unstarted state).",
-    'Add the "ready-for-agent" label.', "Add a repo label such as repo:owner/name.",
+    "Delegate the ticket to this app.", "Move the ticket to Todo, Backlog or Triage.",
+    "Add a repo label such as repo:owner/name.",
   ]) assert.ok(s.activities[0].body.includes(m), m);
   assert.equal(s.dispatches.length, 0);
 });
@@ -129,7 +129,7 @@ test("a reply while the ticket is In Progress says the run did not get it and di
   const s = setup({ issue: { state: { id: "s2", name: "In Progress", type: "started", position: 1 } } });
   await post(event({ action: "prompted", agentActivity: { signal: null } }), s.deps);
   assert.match(s.activities[0].body, /it did not get this message; moving the ticket would stop it/);
-  assert.doesNotMatch(s.activities[0].body, /Move the ticket to Todo \(an unstarted state\)/);
+  assert.doesNotMatch(s.activities[0].body, /Move the ticket to Todo, Backlog or Triage/);
   assert.equal(s.dispatches.length, 0);
 });
 

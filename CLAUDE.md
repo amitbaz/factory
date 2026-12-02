@@ -15,21 +15,22 @@ actionlint                                                        # complains on
 
 There is no build step and no linter. TypeScript runs directly through tsx, so local imports carry the `.ts` extension.
 
-`src/implement.ts` and `src/cleanup.ts` run on import and need a GitHub runner, so tests cover `src/run.ts` with injected dependencies instead. Merging to `main` is a release: target repos call the reusable workflow at `@main`. The worker is separate and changes only on `npx wrangler deploy`.
+`src/main.ts` and `src/cleanup.ts` run on import and need a GitHub runner, so tests cover `src/run.ts` with injected dependencies instead. Merging to `main` is a release: target repos call the reusable workflow at `@main`. The worker is separate and changes only on `npx wrangler deploy`.
 
 ## Architecture
 
 A Linear ticket becomes a pull request across three processes that share only Linear as their source of truth:
 
-1. **Worker** (`src/worker.ts`, Cloudflare). Receives signed agent-session webhooks, looks the ticket up, checks conditions, sends `repository_dispatch` `implement-ticket` to the target repo. The payload carries ids only.
-2. **Reusable workflow** (`.github/workflows/implement.yml`). Runs in the **target** repo, called by a copy of `examples/implement-ticket.yml`. Checks out the target and this repo side by side and runs `src/implement.ts`; `src/cleanup.ts` is the last step on failure or cancellation.
-3. **Agent**. Claude Code in sandcastle's `bwrap()`, with the filled-in `prompts/implement.md`. It commits and returns a result; `src/run.ts` does every Linear call, push and PR.
+1. **Worker** (`src/worker.ts`, Cloudflare). Receives signed agent-session webhooks, looks the ticket up, checks conditions, sends `repository_dispatch` `factory-ticket` to the target repo. The payload carries ids only.
+2. **Reusable workflow** (`.github/workflows/factory.yml`). Runs in the **target** repo, called by a copy of `examples/factory.yml`. Checks out the target and this repo side by side and runs `src/main.ts`; `src/cleanup.ts` is the last step on failure or cancellation.
+3. **Stations**. `src/run.ts` runs them in order, each one Claude Code in sandcastle's `bwrap()` with its own prompt: `src/triage.ts` (`prompts/triage.md`, only when the ticket lacks `ready-for-agent`), then `src/implement.ts` (`prompts/implement.md`). Agents commit and return a result; `src/run.ts` owns the lock, the stop watch, every Linear call, push and PR.
 
 Seams that take several files to see:
 
 - **Conditions run twice.** `src/conditions.ts` is used by the worker and again by `run.ts`, because tickets change between dispatch and start, and anyone with write access can dispatch.
-- **Ticket state is the lock.** A run moves the ticket from Todo to In Progress. `requestedAt` (the webhook's own time) is compared with later moves, stops and dismissals, since Linear sessions are reused across runs.
-- **`run-state.json`** in `RUNNER_TEMP` is how `implement.ts` tells `cleanup.ts` what to restore. It is written before the ticket moves, and `reported` becomes true only after the final Linear writes.
+- **Ticket state is the lock.** A run moves the ticket from the state it was in (Todo, Backlog or Triage) to In Progress. `requestedAt` (the webhook's own time) is compared with later moves, stops and dismissals, since Linear sessions are reused across runs.
+- **Stations.** A person's action starts a run; everything the factory does by itself stays in that run. Each station is a function in its own file, called by `runTicket`, and a section of the Actions log.
+- **`run-state.json`** in `RUNNER_TEMP` is how `run.ts` tells `cleanup.ts` what to restore. It is written before the ticket moves, and `reported` becomes true only after the final Linear writes.
 - **Order matters on stop.** The app removes itself as delegate before posting its closing message, because Linear holds replies during a run and delivers them on that message.
 - **Two Nodes.** Factory scripts always run on Node 24 (`FACTORY_NODE_BIN`); the target's `.nvmrc` version comes first on `PATH` for the agent.
 

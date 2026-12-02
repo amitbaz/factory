@@ -76,6 +76,8 @@ All four, checked by the worker and again by `implement.ts` (which checks that t
 3. It has the label `ready-for-agent`.
 4. It has exactly one label `repo:owner/name`, and the GitHub App is installed on that repository. The installation is the allowlist. **[call]** Two `repo:` labels count as unmet.
 
+*(Changed by [the triage design](2026-12-02-triage-design.md): `ready-for-agent` is no longer required, and Backlog and Triage states are accepted as well as Todo.)*
+
 A `created` event and a `prompted` event (a reply) get the same check. A mention on a ticket not delegated to the app is answered with what is missing. A session with no ticket is answered "I only work on tickets for now".
 
 ## What happens
@@ -88,6 +90,8 @@ A `created` event and a `prompted` event (a reply) get the same check. A mention
 | Agent has a blocking question | No PR. Question posted in the session, ticket → Todo. A reply starts a fresh run with the session's messages included |
 | Crash, timeout or no commits | Session error with the run link, ticket → Todo, partial commits pushed to the branch |
 | Delegated or replied to while running | The second run does not start |
+
+*(Triage adds rows to this table and changes "→ Todo" to "the state the ticket had"; see [the triage design](2026-12-02-triage-design.md).)*
 
 **[call]** "In Progress" is the team's first `started` state by position. "In Review" is the `started` state with that name; a team without one stays In Progress. "→ Todo" restores the state the ticket had when the run began.
 
@@ -140,6 +144,7 @@ Secrets are passed by name because `secrets: inherit` is documented only within 
 - Checks out the target with `persist-credentials: false` (the agent can read `.git/config`) and full history, and factory into a separate directory at `job.workflow_repository` / `job.workflow_sha`.
 - Installs Node, Claude Code, bubblewrap, and the AppArmor profile Ubuntu needs (sandcastle's `fixCommand`).
 - Runs `tsx implement.ts` from the factory checkout.
+- *(The triage design raised the job timeout to 180 minutes.)*
 - **[call]** Job timeout 150 minutes; the script aborts the agent at 120, leaving room to report. A last step, run on failure or cancellation, reports the error and restores Todo if the ticket is still In Progress.
 
 **[call]** Node comes from the target's `.nvmrc` if present, otherwise 24. The package manager comes from the lockfile (pnpm, else npm).

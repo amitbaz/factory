@@ -1,4 +1,4 @@
-name: Implement
+name: Factory
 
 on:
   workflow_call:
@@ -24,9 +24,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  implement:
+  ticket:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 180
     steps:
       # factory/ is this repository at the revision the caller asked for.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,8 +82,9 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       # Shorter than the job's, so the report step below still gets to run.
-      - name: Implement the ticket
-        timeout-minutes: 140
+      # Each station (triage, implement) is a collapsible section of this step's log.
+      - name: Run the ticket through the factory
+        timeout-minutes: 170
         working-directory: factory
         env:
           LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
@@ -95,7 +96,7 @@ jobs:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
           TARGET_DIR: ${{ github.workspace }}/target
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: 'exec "$FACTORY_NODE_BIN/node" --import tsx src/implement.ts'
+        run: 'exec "$FACTORY_NODE_BIN/node" --import tsx src/main.ts'
 
       - name: Report a failed run
         if: failure() || cancelled()

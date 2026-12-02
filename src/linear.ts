@@ -1,5 +1,5 @@
 // Web standards only: this file runs in a Cloudflare worker and in a Node script.
-import type { Label } from "./conditions.ts";
+import { START_STATES, type Label } from "./conditions.ts";
 import { SafeError } from "./safe-error.ts";
 
 export const LINEAR_SCOPES = "read,write,app:assignable,app:mentionable";
@@ -76,7 +76,7 @@ export type Ticket = {
   state: State;
   teamStates: State[];
   labels: Label[];
-  comments: { author: string; body: string; createdAt: string }[];
+  comments: { author: string; authorId: string | null; body: string; createdAt: string }[];
 };
 
 const STATE = "id name type position";
@@ -87,7 +87,7 @@ type IssueData = {
   state: State;
   team: { states: { nodes: State[] } };
   labels: { nodes: { name: string; parent: { name: string } | null }[] };
-  comments: { nodes: { body: string; createdAt: string; user: { name: string } | null }[] };
+  comments: { nodes: { body: string; createdAt: string; user: { id: string; name: string } | null }[] };
 };
 
 export async function getTicket(gql: Gql, issueId: string): Promise<Ticket> {
@@ -98,7 +98,7 @@ export async function getTicket(gql: Gql, issueId: string): Promise<Ticket> {
       state { ${STATE} }
       team { states(first: 100) { nodes { ${STATE} } } }
       labels(first: 50) { nodes { name parent { name } } }
-      comments(first: 100) { nodes { body createdAt user { name } } }
+      comments(first: 100) { nodes { body createdAt user { id name } } }
     } }`,
     { id: issueId },
   );
@@ -115,7 +115,7 @@ export async function getTicket(gql: Gql, issueId: string): Promise<Ticket> {
     labels: issue.labels.nodes.map((l) => ({ name: l.name, parent: l.parent?.name ?? null })),
     // Linear returns connections newest first.
     comments: issue.comments.nodes
-      .map((c) => ({ author: c.user?.name ?? "unknown", body: c.body, createdAt: c.createdAt }))
+      .map((c) => ({ author: c.user?.name ?? "unknown", authorId: c.user?.id ?? null, body: c.body, createdAt: c.createdAt }))
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
   };
 }
@@ -141,6 +141,26 @@ export function clearDelegate(gql: Gql, issueId: string): Promise<void> {
     { id: issueId, delegateId: null });
 }
 
+export function postComment(gql: Gql, issueId: string, body: string): Promise<void> {
+  return mutate(gql, "commentCreate",
+    `mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }`,
+    { issueId, body });
+}
+
+// False when no label of that exact name belongs to the workspace or the ticket's team.
+export async function addLabel(gql: Gql, issueId: string, name: string): Promise<boolean> {
+  const { issue } = await gql<{ issue: { team: { id: string } } }>(
+    `query($id: String!) { issue(id: $id) { team { id } } }`, { id: issueId });
+  const { issueLabels } = await gql<{ issueLabels: { nodes: { id: string; team: { id: string } | null }[] } }>(
+    `query($name: String!) { issueLabels(filter: { name: { eq: $name } }) { nodes { id team { id } } } }`, { name });
+  const label = issueLabels.nodes.find((l) => !l.team || l.team.id === issue.team.id);
+  if (!label) return false;
+  await mutate(gql, "issueAddLabel",
+    `mutation($id: String!, $labelId: String!) { issueAddLabel(id: $id, labelId: $labelId) { success } }`,
+    { id: issueId, labelId: label.id });
+  return true;
+}
+
 export function addEyes(gql: Gql, issueId: string): Promise<void> {
   return mutate(gql, "reactionCreate",
     `mutation($issueId: String!, $emoji: String!) { reactionCreate(input: { issueId: $issueId, emoji: $emoji }) { success } }`,
@@ -159,7 +179,7 @@ export async function leftStartedAfter(gql: Gql, issueId: string, since: string)
     { id: issueId },
   );
   return issue.history.nodes.some((h) =>
-    h.fromState?.type === "started" && h.toState?.type === "unstarted" &&
+    h.fromState?.type === "started" && START_STATES.includes(h.toState?.type ?? "") &&
     Date.parse(h.createdAt) > Date.parse(since));
 }
 

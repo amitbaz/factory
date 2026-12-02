@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkConditions, sameRepo, type Checkable, type Label } from "../src/conditions.ts";
+import { checkConditions, hasReadyLabel, sameRepo, type Checkable, type Label } from "../src/conditions.ts";
 
 const ready: Checkable = {
   delegateId: "app", stateType: "unstarted",
@@ -9,14 +9,28 @@ const ready: Checkable = {
 const withRepo = (...labels: Label[]) => ({ ...ready, labels: [ready.labels[0], ...labels] });
 
 test("ready ticket passes", () =>
-  assert.deepEqual(checkConditions(ready, "app"), { ok: true, repo: "acme/app" }));
+  assert.deepEqual(checkConditions(ready, "app"), { ok: true, repo: "acme/app", ready: true }));
 for (const l of [{ name: "acme/app", parent: "repo" }, { name: "app", parent: "repo:acme" }])
   test(`grouped label ${l.parent} > ${l.name}`, () =>
-    assert.deepEqual(checkConditions(withRepo(l), "app"), { ok: true, repo: "acme/app" }));
+    assert.deepEqual(checkConditions(withRepo(l), "app"), { ok: true, repo: "acme/app", ready: true }));
+test("no ready-for-agent label still passes, not ready", () =>
+  assert.deepEqual(checkConditions({ ...ready, labels: [ready.labels[1]] }, "app"), { ok: true, repo: "acme/app", ready: false }));
+for (const stateType of ["triage", "backlog", "unstarted"])
+  test(`state type ${stateType} is accepted`, () =>
+    assert.equal(checkConditions({ ...ready, stateType }, "app").ok, true));
+for (const stateType of ["completed", "canceled"])
+  test(`state type ${stateType} is refused`, () => {
+    const c = checkConditions({ ...ready, stateType }, "app");
+    assert.ok(!c.ok && c.missing.includes("Move the ticket to Todo, Backlog or Triage."));
+  });
+test("hasReadyLabel", () => {
+  assert.equal(hasReadyLabel([{ name: "ready-for-agent", parent: "Role" }]), true);
+  assert.equal(hasReadyLabel([]), false);
+});
 test("each unmet condition is named", () => {
   const c = checkConditions({ delegateId: null, stateType: "started", labels: [] }, "app");
   assert.equal(c.ok, false);
-  assert.equal(c.ok === false && c.missing.length, 4);
+  assert.equal(c.ok === false && c.missing.length, 3);
 });
 const RUNNING = "This ticket is In Progress or In Review. If a run is going, it did not get this message; moving the ticket would stop it. To start a new run, move the ticket to Todo and reply.";
 test("delegated and started: says a run may be going, not just to move the ticket", () =>
@@ -24,7 +38,7 @@ test("delegated and started: says a run may be going, not just to move the ticke
 for (const other of [{ stateType: "completed" }, { stateType: "started", delegateId: "someone" }])
   test(`${JSON.stringify(other)}: the plain state sentence`, () => {
     const c = checkConditions({ ...ready, ...other }, "app");
-    assert.ok(!c.ok && c.missing.includes("Move the ticket to Todo (an unstarted state)."));
+    assert.ok(!c.ok && c.missing.includes("Move the ticket to Todo, Backlog or Triage."));
   });
 test("two repo labels are unmet", () =>
   assert.equal(checkConditions(withRepo({ name: "repo:a/b", parent: null }, { name: "repo:c/d", parent: null }), "app").ok, false));

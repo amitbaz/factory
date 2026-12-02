@@ -2,12 +2,12 @@ import { z } from "zod";
 import { addLink, getSession, postActivity } from "./agent-session.ts";
 import { checkConditions, sameRepo } from "./conditions.ts";
 import type { DispatchPayload } from "./github-app.ts";
-import { addEyes, appUserId, clearDelegate, getTicket, leftStartedAfter, pickStates, setState, type Gql } from "./linear.ts";
+import { addEyes, addLabel, appUserId, clearDelegate, getTicket, leftStartedAfter, pickStates, postComment, setState, type Gql } from "./linear.ts";
 import { chooseBranch, decideOutcome, type Outcome, type resultSchema } from "./outcome.ts";
-import { buildPrompt } from "./prompt.ts";
+import { implement, type Work } from "./implement.ts";
+import { triage, type TriageResult } from "./triage.ts";
 
 const MINUTE = 60_000;
-export const AGENT_TIMEOUT_MS = 120 * MINUTE;
 const WATCH_MS = MINUTE;
 const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
 const CI_NOTE = "CI on this pull request waits for approval: the GitHub App token could not be made. Check the repository's FACTORY_APP_ID and FACTORY_APP_PRIVATE_KEY secrets, and that the App has the Pull requests (Read and write) permission, accepted on its installation. The run's log shows which failed.";
@@ -30,6 +30,7 @@ export const runStateSchema = z.object({
 export type RunState = z.infer<typeof runStateSchema>;
 
 type Result = z.infer<typeof resultSchema>;
+export type AgentInput = { branch: string; prompt: string; setup: string; signal: AbortSignal };
 
 // Task 4's functions with the client filled in.
 export const bindLinear = (gql: Gql) => ({
@@ -40,10 +41,12 @@ export const bindLinear = (gql: Gql) => ({
   setState: (issueId: string, stateId: string) => setState(gql, issueId, stateId),
   clearDelegate: (issueId: string) => clearDelegate(gql, issueId),
   addEyes: (issueId: string) => addEyes(gql, issueId),
+  postComment: (issueId: string, body: string) => postComment(gql, issueId, body),
+  addLabel: (issueId: string, name: string) => addLabel(gql, issueId, name),
   addLink: (sessionId: string, label: string, url: string) => addLink(gql, sessionId, label, url),
   postActivity: (sessionId: string, a: Parameters<typeof postActivity>[2]) => postActivity(gql, sessionId, a),
 });
-type Linear = ReturnType<typeof bindLinear>;
+export type Linear = ReturnType<typeof bindLinear>;
 
 export type RunDeps = {
   linear: Linear;
@@ -60,7 +63,8 @@ export type RunDeps = {
   };
   // Opt-in: a token for the push and PR of a finished run, so the PR's CI runs without approval.
   appToken?: () => Promise<string>;
-  runAgent(a: { branch: string; prompt: string; setup: string; signal: AbortSignal }): Promise<Result>;
+  runImplement(a: AgentInput): Promise<Result>;
+  runTriage(a: AgentInput): Promise<TriageResult>;
   state: { write(s: RunState): void };
   setup: string;
   repo: string;
@@ -69,6 +73,15 @@ export type RunDeps = {
   every(ms: number, fn: () => void): () => void;
   // Must print the step and the error's class only; errors can carry ticket text.
   log(step: string, err?: unknown): void;
+};
+
+// What the run hands each station: who the app is, the session so far, and its agent watch,
+// which enforces the station's time limit and stops the agent when the person stops the run.
+export type Kit = {
+  me: string;
+  messages: Awaited<ReturnType<Linear["getSession"]>>["messages"];
+  watch<T>(branch: string, prompt: string, limitMs: number, agent: (a: AgentInput) => Promise<T>): Promise<T>;
+  log: RunDeps["log"];
 };
 
 // Moves the ticket only if it is still where the run put it, so a person's move stands.
@@ -80,7 +93,7 @@ async function leaveInProgress(linear: Pick<Linear, "getTicket" | "setState">, s
 
 export async function runTicket(
   payload: DispatchPayload, deps: RunDeps,
-): Promise<"done" | "skipped" | "blocked" | "stopped" | "failed"> {
+): Promise<"done" | "skipped" | "blocked" | "stopped" | "failed" | "needs-info" | "human" | "wontfix"> {
   const { linear, git, pr } = deps;
   const { issueId, sessionId, requestedAt } = payload;
 
@@ -130,11 +143,13 @@ export async function runTicket(
   };
 
   let stopped = false;
-  async function watchAgent(branch: string): Promise<Result> {
+  async function watchAgent<T>(
+    branch: string, prompt: string, limitMs: number, agent: (a: AgentInput) => Promise<T>,
+  ): Promise<T> {
     const abort = new AbortController();
     const startedAt = deps.now();
     const stopWatch = deps.every(WATCH_MS, () => {
-      if (deps.now() - startedAt >= AGENT_TIMEOUT_MS) abort.abort();
+      if (deps.now() - startedAt >= limitMs) abort.abort();
       isStopped().then((stop) => { if (stop) { stopped = true; abort.abort(); } }, (err) => deps.log("checking Linear", err));
     });
     const stopProgress = deps.every(PROGRESS_MS, () => {
@@ -143,9 +158,7 @@ export async function runTicket(
         { type: "thought", body: `Still working (${minutes} minutes).`, ephemeral: true }));
     });
     try {
-      const result = await deps.runAgent({
-        branch, prompt: buildPrompt(ticket, session.messages), setup: deps.setup, signal: abort.signal,
-      });
+      const result = await agent({ branch, prompt, setup: deps.setup, signal: abort.signal });
       abort.signal.throwIfAborted();
       return result;
     } finally {
@@ -154,36 +167,48 @@ export async function runTicket(
     }
   }
 
-  let choice: ReturnType<typeof chooseBranch> | undefined;
-  let start: string | undefined;
-  let result: Result | undefined;
+  const kit: Kit = { me, messages: session.messages, log: deps.log, watch: watchAgent };
+  // Each station is one collapsible section of the Actions log.
+  const section = async <T>(name: string, station: () => Promise<T>): Promise<T> => {
+    deps.log(`::group::${name}`);
+    try { return await station(); } finally { deps.log("::endgroup::"); }
+  };
+
+  let triageEnd: Outcome | undefined;
+  let work: Work | undefined;
   let error = false;
-  let newCommits = 0;
-  let toDeliver = 0;
   try {
     await bestEffort("adding the reaction", linear.addEyes(issueId));
     if (inProgress) await linear.setState(issueId, inProgress.id);
     await bestEffort("adding the run link", linear.addLink(sessionId, "Run", deps.runUrl));
-    await bestEffort("posting the start", linear.postActivity(sessionId, { type: "thought", body: "Started." }));
-    choice = chooseBranch(ticket.branchName, git.lookBranch);
-    start = await git.prepareBranch(choice);
-    deps.log("running the agent");
-    result = await watchAgent(choice.branch);
+    await bestEffort("posting the start", linear.postActivity(sessionId,
+      { type: "thought", body: check.ready ? "Started." : "Started. Triaging first." }));
+    let toImplement = ticket;
+    if (!check.ready) {
+      const t = await section("Triage", () => triage(ticket, kit, deps));
+      if ("kind" in t) triageEnd = t;
+      else {
+        toImplement = t;
+        await bestEffort("posting the hand-off", linear.postActivity(sessionId, { type: "thought", body: "Triaged; implementing." }));
+        // A stop that arrived while the brief and label were written must skip the implement sandbox.
+        try { if (await isStopped()) stopped = true; } catch (err) { error = true; deps.log("checking Linear", err); }
+      }
+    }
+    if (!triageEnd && !stopped && !error)
+      work = await section("Implement", () => implement(toImplement, kit, deps, isStopped));
   } catch (err) {
     error = true;
     deps.log("the run", err);
   }
-  if (start !== undefined && choice) {
-    // Without this answer a PR could be opened against the person's wish, so it counts as an error.
-    try { if (await isStopped()) stopped = true; } catch (err) { error = true; deps.log("checking Linear", err); }
-    try {
-      toDeliver = newCommits = await git.countCommits(start, choice.branch);
-      // Work an earlier run pushed without a PR is still to be delivered.
-      if (choice.continueFrom && choice.openPr === null) toDeliver = await git.countCommits(null, choice.branch);
-    } catch (err) { error = true; deps.log("counting commits", err); }
+  if (work) {
+    error ||= work.error;
+    stopped ||= work.stopped;
   }
+  const choice = work?.choice;
+  const newCommits = work?.newCommits ?? 0;
 
-  let outcome: Outcome = decideOutcome({ stopped, error, result, commits: toDeliver });
+  // A stop the watch saw while triage finished still wins.
+  let outcome: Outcome = triageEnd && !stopped ? triageEnd : decideOutcome({ stopped, error, result: work?.result, commits: work?.toDeliver ?? 0 });
   let note = "";
   let ciNote = "";
   let token: string | undefined;
@@ -238,6 +263,16 @@ function closing(outcome: Outcome, note: string, prUrl: string, runUrl: string, 
     case "stopped": return { type: "response", body: ["Stopped. To start again, delegate this ticket to me again.", note].filter(Boolean).join(" ") };
     case "failed": return {
       type: "error", body: [outcome.reason, note, `Run: ${runUrl}`, "Reply to try again."].filter(Boolean).join("\n\n"),
+    };
+    case "needs-info": return {
+      type: "elicitation", body: `${outcome.questions}\n\nMy triage notes are on the ticket. Reply to triage again.`,
+    };
+    case "human": return {
+      type: "response",
+      body: `This needs a person, so I stopped after triage: ${outcome.reason}\n\nThe brief is on the ticket. To have me implement it anyway, add the ready-for-agent label and reply.`,
+    };
+    case "wontfix": return {
+      type: "response", body: `${outcome.explanation}\n\nI left the ticket open. Reply if you want me to triage it again.`,
     };
   }
 }

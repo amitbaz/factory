@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, clearDelegate, addEyes,
-  leftStartedAfter, pickStates, type Gql,
+  leftStartedAfter, pickStates, postComment, addLabel, type Gql,
 } from "../src/linear.ts";
 import { SafeError } from "../src/safe-error.ts";
 import { postActivity, addLink, getSession } from "../src/agent-session.ts";
@@ -134,6 +134,10 @@ test("leftStartedAfter counts anyone's later move from started to unstarted", as
   // other transitions do not count
   assert.equal(await ask({ ...after, toState: { type: "completed" } }), false);
   assert.equal(await ask({ ...after, fromState: null }), false);
+  // leaving started for triage or backlog counts, entering started does not
+  assert.equal(await ask({ ...after, toState: { type: "backlog" } }), true);
+  assert.equal(await ask({ ...after, toState: { type: "triage" } }), true);
+  assert.equal(await ask({ ...after, fromState: { type: "backlog" }, toState: { type: "started" } }), false);
 });
 
 const issue = {
@@ -143,7 +147,7 @@ const issue = {
   team: { states: { nodes: [{ id: "s1", name: "Todo", type: "unstarted", position: 1 }] } },
   labels: { nodes: [{ name: "repo:a/b", parent: null }, { name: "ready", parent: { name: "Role" } }] },
   comments: { nodes: [
-    { body: "second", createdAt: "2026-12-01T02:00:00Z", user: { name: "Ann" } },
+    { body: "second", createdAt: "2026-12-01T02:00:00Z", user: { id: "u1", name: "Ann" } },
     { body: "first", createdAt: "2026-12-01T01:00:00Z", user: null },
   ] },
 };
@@ -156,8 +160,8 @@ test("getTicket maps the issue, flattens label parents and sorts comments oldest
   assert.deepEqual(t.teamStates, issue.team.states.nodes);
   assert.deepEqual(t.labels, [{ name: "repo:a/b", parent: null }, { name: "ready", parent: "Role" }]);
   assert.deepEqual(t.comments, [
-    { author: "unknown", body: "first", createdAt: "2026-12-01T01:00:00Z" },
-    { author: "Ann", body: "second", createdAt: "2026-12-01T02:00:00Z" },
+    { author: "unknown", authorId: null, body: "first", createdAt: "2026-12-01T01:00:00Z" },
+    { author: "Ann", authorId: "u1", body: "second", createdAt: "2026-12-01T02:00:00Z" },
   ]);
 });
 
@@ -186,6 +190,39 @@ test("clearDelegate sends delegateId null", async () => {
   await clearDelegate(gql, "i1");
   assert.match(calls[0].query, /issueUpdate\(id: \$id, input: \{ delegateId: \$delegateId \}\)/);
   assert.deepEqual(calls[0].variables, { id: "i1", delegateId: null });
+});
+
+test("postComment sends commentCreate with the body verbatim", async () => {
+  const { gql, calls } = fakeGql({ commentCreate: { success: true } });
+  await postComment(gql, "i1", "Hi **there**\n- x");
+  assert.match(calls[0].query, /commentCreate/);
+  assert.deepEqual(calls[0].variables, { issueId: "i1", body: "Hi **there**\n- x" });
+  await assert.rejects(postComment(fakeGql({ commentCreate: { success: false } }).gql, "i", "b"), SafeError);
+});
+
+test("addLabel picks the workspace or the team's label, never another team's", async () => {
+  const nodes = [
+    { id: "other", team: { id: "t2" } },
+    { id: "mine", team: { id: "t1" } },
+    { id: "ws", team: null },
+  ];
+  const a = fakeGql({ issue: { team: { id: "t1" } } }, { issueLabels: { nodes } }, { issueAddLabel: { success: true } });
+  assert.equal(await addLabel(a.gql, "i1", "ready"), true);
+  assert.match(a.calls[1].query, /issueLabels\(filter: \{ name: \{ eq: \$name \} \}\)/);
+  assert.deepEqual(a.calls[1].variables, { name: "ready" });
+  assert.match(a.calls[2].query, /issueAddLabel/);
+  assert.equal((a.calls[2].variables as { labelId: string }).labelId, "mine");
+  const b = fakeGql({ issue: { team: { id: "t1" } } }, { issueLabels: { nodes: [nodes[0], nodes[2]] } }, { issueAddLabel: { success: true } });
+  await addLabel(b.gql, "i1", "ready");
+  assert.deepEqual(b.calls[2].variables, { id: "i1", labelId: "ws" });
+});
+
+test("addLabel returns false and sends no mutation when no label fits", async () => {
+  const a = fakeGql({ issue: { team: { id: "t1" } } }, { issueLabels: { nodes: [{ id: "other", team: { id: "t2" } }] } });
+  assert.equal(await addLabel(a.gql, "i1", "ready"), false);
+  assert.equal(a.calls.length, 2);
+  assert.ok(a.calls.every((c) => !/mutation/.test(c.query)));
+  await assert.rejects(addLabel(fakeGql({ issue: { team: { id: "t1" } } }, { issueLabels: { nodes: [{ id: "x", team: null }] } }, { issueAddLabel: { success: false } }).gql, "i", "ready"), SafeError);
 });
 
 test("success:false rejects", async () => {
