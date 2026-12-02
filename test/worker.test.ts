@@ -21,7 +21,7 @@ const event = (over: Record<string, unknown> = {}) => ({
 
 const issue = (over: Record<string, unknown> = {}) => ({
   id: "iss", identifier: "ENG-1", title: "t", description: "d", url: "u", branchName: "b",
-  delegate: { id: "app" },
+  delegate: { id: "app" }, parent: null, inverseRelations: { nodes: [] },
   state: { id: "s1", name: "Todo", type: "unstarted", position: 0 },
   team: { states: { nodes: [] } },
   labels: { nodes: [{ name: "ready-for-agent", parent: null }, { name: "repo:acme/app", parent: null }] },

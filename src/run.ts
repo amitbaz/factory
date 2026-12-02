@@ -2,7 +2,7 @@ import { z } from "zod";
 import { addLink, getSession, postActivity } from "./agent-session.ts";
 import { checkConditions, sameRepo } from "./conditions.ts";
 import type { DispatchPayload } from "./github-app.ts";
-import { addEyes, addLabel, appUserId, clearDelegate, getTicket, leftStartedAfter, pickStates, postComment, setState, type Gql } from "./linear.ts";
+import { addEyes, addLabel, appUserId, clearDelegate, getChildren, getComment, getTicket, leftStartedAfter, pickStates, postComment, setState, type Gql } from "./linear.ts";
 import { chooseBranch, decideOutcome, type Outcome, type resultSchema } from "./outcome.ts";
 import { implement, type Work } from "./implement.ts";
 import { triage, type TriageResult } from "./triage.ts";
@@ -36,6 +36,8 @@ export type AgentInput = { branch: string; prompt: string; setup: string; signal
 export const bindLinear = (gql: Gql) => ({
   appUserId: () => appUserId(gql),
   getTicket: (issueId: string) => getTicket(gql, issueId),
+  getChildren: (issueId: string) => getChildren(gql, issueId),
+  getComment: (id: string) => getComment(gql, id),
   getSession: (sessionId: string) => getSession(gql, sessionId),
   leftStartedAfter: (issueId: string, since: string) => leftStartedAfter(gql, issueId, since),
   setState: (issueId: string, stateId: string) => setState(gql, issueId, stateId),

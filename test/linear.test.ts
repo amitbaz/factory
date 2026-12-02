@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, clearDelegate, addEyes,
-  leftStartedAfter, pickStates, postComment, addLabel, type Gql,
+  leftStartedAfter, pickStates, postComment, addLabel, getChildren, getComment, type Gql,
 } from "../src/linear.ts";
 import { SafeError } from "../src/safe-error.ts";
 import { postActivity, addLink, getSession } from "../src/agent-session.ts";
@@ -146,6 +146,8 @@ const issue = {
   state: { id: "s1", name: "Todo", type: "unstarted", position: 1 },
   team: { states: { nodes: [{ id: "s1", name: "Todo", type: "unstarted", position: 1 }] } },
   labels: { nodes: [{ name: "repo:a/b", parent: null }, { name: "ready", parent: { name: "Role" } }] },
+  parent: null,
+  inverseRelations: { nodes: [] },
   comments: { nodes: [
     { body: "second", createdAt: "2026-12-01T02:00:00Z", user: { id: "u1", name: "Ann" } },
     { body: "first", createdAt: "2026-12-01T01:00:00Z", user: null },
@@ -171,6 +173,50 @@ test("getTicket turns a null description into '' and a null delegate into null",
   assert.equal(t.delegateId, null);
 });
 
+test("getTicket maps the parent and keeps only blocks relations as blockers", async () => {
+  const st = (type: string) => ({ type });
+  const t = await getTicket(fakeGql({ issue: {
+    ...issue,
+    parent: { id: "p", identifier: "ABC-9", delegate: { id: "app" }, state: st("started") },
+    inverseRelations: { nodes: [
+      { type: "blocks", issue: { id: "b1", identifier: "ABC-2", state: st("unstarted") } },
+      { type: "related", issue: { id: "r1", identifier: "ABC-3", state: st("unstarted") } },
+    ] },
+  } }).gql, "i1");
+  assert.deepEqual(t.parent, { id: "p", identifier: "ABC-9", delegateId: "app", stateType: "started" });
+  assert.deepEqual(t.blockers, [{ id: "b1", identifier: "ABC-2", stateType: "unstarted" }]);
+  const none = await getTicket(fakeGql({ issue }).gql, "i1");
+  assert.equal(none.parent, null);
+  assert.deepEqual(none.blockers, []);
+});
+
+test("getChildren maps sub-issues sorted by subIssueSortOrder, a missing one as 0", async () => {
+  const state = { id: "s1", name: "Todo", type: "unstarted", position: 1 };
+  const node = (id: string, order: number | null, rels: unknown[] = []) => ({
+    id, identifier: `ABC-${id}`, title: `T${id}`, branchName: `b${id}`, subIssueSortOrder: order, state,
+    team: { states: { nodes: [state] } }, inverseRelations: { nodes: rels },
+  });
+  const { gql, calls } = fakeGql({ issue: { children: { nodes: [
+    node("2", 2),
+    node("1", 1, [{ type: "blocks", issue: { id: "b", identifier: "ABC-7", state: { type: "started" } } }]),
+    node("0", null),
+  ] } } });
+  const kids = await getChildren(gql, "p");
+  assert.deepEqual(calls[0].variables, { id: "p" });
+  assert.deepEqual(kids.map((k) => k.id), ["0", "1", "2"]);
+  assert.deepEqual(kids[1], {
+    id: "1", identifier: "ABC-1", title: "T1", branchName: "b1", state, teamStates: [state], sortOrder: 1,
+    blockers: [{ id: "b", identifier: "ABC-7", stateType: "started" }],
+  });
+});
+
+test("getComment maps the author id, null when there is no user", async () => {
+  const a = fakeGql({ comment: { body: "hi", user: { id: "app" } } });
+  assert.deepEqual(await getComment(a.gql, "c1"), { body: "hi", authorId: "app" });
+  assert.deepEqual(a.calls[0].variables, { id: "c1" });
+  assert.deepEqual(await getComment(fakeGql({ comment: { body: "x", user: null } }).gql, "c1"), { body: "x", authorId: null });
+});
+
 test("appUserId returns viewer.id", async () =>
   assert.equal(await appUserId(fakeGql({ viewer: { id: "app" } }).gql), "app"));
 
@@ -193,8 +239,8 @@ test("clearDelegate sends delegateId null", async () => {
 });
 
 test("postComment sends commentCreate with the body verbatim", async () => {
-  const { gql, calls } = fakeGql({ commentCreate: { success: true } });
-  await postComment(gql, "i1", "Hi **there**\n- x");
+  const { gql, calls } = fakeGql({ commentCreate: { success: true, comment: { id: "c1" } } });
+  assert.equal(await postComment(gql, "i1", "Hi **there**\n- x"), "c1");
   assert.match(calls[0].query, /commentCreate/);
   assert.deepEqual(calls[0].variables, { issueId: "i1", body: "Hi **there**\n- x" });
   await assert.rejects(postComment(fakeGql({ commentCreate: { success: false } }).gql, "i", "b"), SafeError);

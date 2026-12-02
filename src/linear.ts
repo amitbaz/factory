@@ -73,17 +73,31 @@ export type State = { id: string; name: string; type: string; position: number }
 export type Ticket = {
   id: string; identifier: string; title: string; description: string; url: string; branchName: string;
   delegateId: string | null;
+  parent: { id: string; identifier: string; delegateId: string | null; stateType: string } | null;
+  blockers: Blocker[];
   state: State;
   teamStates: State[];
   labels: Label[];
   comments: { author: string; authorId: string | null; body: string; createdAt: string }[];
 };
 
+export type Blocker = { id: string; identifier: string; stateType: string };
+
 const STATE = "id name type position";
+const BLOCKERS = `inverseRelations(first: 50) { nodes { type issue { id identifier state { type } } } }`;
+
+type Relations = { nodes: { type: string; issue: { id: string; identifier: string; state: { type: string } } }[] };
+
+// Only "blocks" relations count; the relation's relatedIssue is the issue itself.
+const blockersOf = (r: Relations): Blocker[] =>
+  r.nodes.filter((n) => n.type === "blocks")
+    .map((n) => ({ id: n.issue.id, identifier: n.issue.identifier, stateType: n.issue.state.type }));
 
 type IssueData = {
   id: string; identifier: string; title: string; description: string | null; url: string; branchName: string;
   delegate: { id: string } | null;
+  parent: { id: string; identifier: string; delegate: { id: string } | null; state: { type: string } } | null;
+  inverseRelations: Relations;
   state: State;
   team: { states: { nodes: State[] } };
   labels: { nodes: { name: string; parent: { name: string } | null }[] };
@@ -95,6 +109,8 @@ export async function getTicket(gql: Gql, issueId: string): Promise<Ticket> {
     `query($id: String!) { issue(id: $id) {
       id identifier title description url branchName
       delegate { id }
+      parent { id identifier delegate { id } state { type } }
+      ${BLOCKERS}
       state { ${STATE} }
       team { states(first: 100) { nodes { ${STATE} } } }
       labels(first: 50) { nodes { name parent { name } } }
@@ -110,6 +126,11 @@ export async function getTicket(gql: Gql, issueId: string): Promise<Ticket> {
     url: issue.url,
     branchName: issue.branchName,
     delegateId: issue.delegate?.id ?? null,
+    parent: issue.parent && {
+      id: issue.parent.id, identifier: issue.parent.identifier,
+      delegateId: issue.parent.delegate?.id ?? null, stateType: issue.parent.state.type,
+    },
+    blockers: blockersOf(issue.inverseRelations),
     state: issue.state,
     teamStates: issue.team.states.nodes,
     labels: issue.labels.nodes.map((l) => ({ name: l.name, parent: l.parent?.name ?? null })),
@@ -118,6 +139,39 @@ export async function getTicket(gql: Gql, issueId: string): Promise<Ticket> {
       .map((c) => ({ author: c.user?.name ?? "unknown", authorId: c.user?.id ?? null, body: c.body, createdAt: c.createdAt }))
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
   };
+}
+
+export type Child = {
+  id: string; identifier: string; title: string; branchName: string;
+  state: State; teamStates: State[]; sortOrder: number; blockers: Blocker[];
+};
+
+export async function getChildren(gql: Gql, issueId: string): Promise<Child[]> {
+  const { issue } = await gql<{ issue: { children: { nodes: {
+    id: string; identifier: string; title: string; branchName: string; subIssueSortOrder: number | null;
+    state: State; team: { states: { nodes: State[] } }; inverseRelations: Relations;
+  }[] } } }>(
+    `query($id: String!) { issue(id: $id) { children(first: 50) { nodes {
+      id identifier title branchName subIssueSortOrder
+      state { ${STATE} }
+      team { states(first: 100) { nodes { ${STATE} } } }
+      ${BLOCKERS}
+    } } } }`,
+    { id: issueId },
+  );
+  return issue.children.nodes
+    .map((c) => ({
+      id: c.id, identifier: c.identifier, title: c.title, branchName: c.branchName,
+      state: c.state, teamStates: c.team.states.nodes, sortOrder: c.subIssueSortOrder ?? 0,
+      blockers: blockersOf(c.inverseRelations),
+    }))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+export async function getComment(gql: Gql, id: string): Promise<{ body: string; authorId: string | null }> {
+  const { comment } = await gql<{ comment: { body: string; user: { id: string } | null } }>(
+    `query($id: String!) { comment(id: $id) { body user { id } } }`, { id });
+  return { body: comment.body, authorId: comment.user?.id ?? null };
 }
 
 export async function appUserId(gql: Gql): Promise<string> {
@@ -141,10 +195,12 @@ export function clearDelegate(gql: Gql, issueId: string): Promise<void> {
     { id: issueId, delegateId: null });
 }
 
-export function postComment(gql: Gql, issueId: string, body: string): Promise<void> {
-  return mutate(gql, "commentCreate",
-    `mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }`,
+export async function postComment(gql: Gql, issueId: string, body: string): Promise<string> {
+  const res = await gql<{ commentCreate?: { success: boolean; comment?: { id: string } } }>(
+    `mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success comment { id } } }`,
     { issueId, body });
+  if (!res.commentCreate?.success || !res.commentCreate.comment) throw new SafeError("Linear commentCreate did not succeed");
+  return res.commentCreate.comment.id;
 }
 
 // False when no label of that exact name belongs to the workspace or the ticket's team.
