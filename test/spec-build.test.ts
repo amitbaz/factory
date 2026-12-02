@@ -59,7 +59,7 @@ test("untriaged ticket: triage first; needs-info: question comment, restored, se
   assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("set-aside"));
   assert.deepEqual(t.w.calls, [
     "save:SPEC-2:false", "state:SPEC-2:prog", "prepare:factory-triage", "triage:factory-triage",
-    "comment:SPEC-2", "comment:SPEC-2", "state:SPEC-2:todo", "save:SPEC-2:true",
+    "comment:SPEC-2", "state:SPEC-2:todo", "comment:SPEC-2", "save:SPEC-2:true",
   ]);
   assert.equal(t.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("question", "Which color?"));
 });
@@ -76,7 +76,17 @@ test("blocked or failed: comment, restored, set-aside", async () => {
   f.w.implement = async () => { throw new Error("secret"); };
   assert.deepEqual(await buildTicket(p, entry, f.deps), outcome("set-aside"));
   assert.equal(f.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("failed", "The run ended with an error."));
-  assert.deepEqual(f.w.calls.slice(-4), [`push:${T2}`, "comment:SPEC-2", "state:SPEC-2:todo", "save:SPEC-2:true"]);
+  assert.deepEqual(f.w.calls.slice(-4), [`push:${T2}`, "state:SPEC-2:todo", "comment:SPEC-2", "save:SPEC-2:true"]);
+});
+
+test("the outcome comment fails: ticket restored first, still set-aside", async () => {
+  const t = building();
+  t.w.implement = async () => ({ status: "blocked", question: "Which API?" });
+  t.w.fail.add("comment");
+  assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("set-aside"));
+  assert.equal(t.w.tickets[uuid(2)].state.id, "todo");
+  assert.deepEqual(t.w.outcomes, [outcome("set-aside")]);
+  assert.ok(t.w.logs.includes("posting the outcome"));
 });
 
 test("retry of an existing ticket branch: spec tip merged in; conflict: prompt says merge first", async () => {

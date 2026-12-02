@@ -17,7 +17,8 @@ export const payloadSchema = z.object({
   sessionId: z.uuid(),
   requestedAt: z.iso.datetime({ offset: true }),
   // A spec run's next wave: the spec's state before the run, and the tickets it set aside.
-  spec: z.object({ priorStateId: z.string(), setAside: z.array(z.string()) }).optional(),
+  // Ids only: this payload is a job output and a dispatch.
+  spec: z.object({ priorStateId: z.uuid(), setAside: z.array(z.uuid()) }).optional(),
 });
 export type Payload = z.infer<typeof payloadSchema>;
 export type SpecCarry = { priorStateId: string; setAside: string[] };

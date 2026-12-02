@@ -124,6 +124,22 @@ test("git: prepareBranch from a base, merge, trailers, contains and track", asyn
   } finally { rmSync(dir, { recursive: true }); }
 });
 
+test("git: push moves origin's tracking ref too", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-git-"));
+  try {
+    const sh = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, stdio: "pipe" }).toString().trim();
+    execFileSync("git", ["init", "-q", "--bare", join(dir, "remote", "acme", "app.git")], { stdio: "pipe" });
+    sh("init", "-q", "-b", "main");
+    sh("commit", "-q", "--allow-empty", "-m", "1");
+    sh("branch", "amy/abc-1");
+    const git = createGit({ targetDir: dir, tempDir: dir, repo: "acme/app", serverUrl: `file://${join(dir, "remote")}`, defaultBranch: "main", token: "t" }, () => "[]");
+    await git.push("amy/abc-1");
+    assert.equal(sh("rev-parse", "refs/remotes/origin/amy/abc-1"), sh("rev-parse", "refs/heads/amy/abc-1"));
+    assert.equal(execFileSync("git", ["rev-parse", "refs/heads/amy/abc-1"], { cwd: join(dir, "remote", "acme", "app.git") }).toString().trim(),
+      sh("rev-parse", "refs/heads/amy/abc-1"));
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
 test("git: deleteRemote pushes an empty source with the push's auth; dispatch posts through gh", async () => {
   const del = pushCommand("https://github.com", "acme/app", "tok", "b", true);
   assert.deepEqual(del.args, ["push", "https://github.com/acme/app.git", ":refs/heads/b"]);

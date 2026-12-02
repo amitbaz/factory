@@ -112,16 +112,16 @@ export async function buildTicket(
   }
 
   const result = end(outcome.kind === "done" ? "built" : outcome.kind === "stopped" ? "stopped" : "set-aside");
-  try {
-    if (outcome.kind === "done") await linear.postComment(ticket.id, outcomeComment("built", outcome.summary));
-    else {
-      if (outcome.kind !== "stopped")
-        await linear.postComment(ticket.id, outcomeComment(outcome.kind === "failed" ? "failed" : "question", asked(outcome)));
-      await leaveInProgress(linear, state, priorStateId);
-    }
-    deps.state.write({ ...state, reported: true });
-  } catch (err) {
-    deps.log("reporting", err);
+  // The restore first: a ticket left In Progress would read as busy to the next wave.
+  let restored = true;
+  if (outcome.kind !== "done") {
+    try { await leaveInProgress(linear, state, priorStateId); } catch (err) { restored = false; deps.log("reporting", err); }
   }
+  if (outcome.kind !== "stopped") {
+    const comment = outcome.kind === "done" ? outcomeComment("built", outcome.summary)
+      : outcomeComment(outcome.kind === "failed" ? "failed" : "question", asked(outcome));
+    try { await linear.postComment(ticket.id, comment); } catch (err) { deps.log("posting the outcome", err); }
+  }
+  if (restored) deps.state.write({ ...state, reported: true });
   return result;
 }

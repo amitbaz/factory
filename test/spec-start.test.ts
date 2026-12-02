@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { notesComment, outcomeComment } from "../src/spec-text.ts";
+import { payloadSchema } from "../src/run.ts";
 import { startRun } from "../src/spec-start.ts";
 import {
   DONE, HOSTILE, IN_PROGRESS, ME, PR_URL, RUN_URL, SESSION_ID, SPEC_BRANCH, SPEC_ID, payload, specWorld, uuid,
@@ -26,13 +27,24 @@ test("no open sub-issues: today's ticket run", async () => {
     "save:SPEC-1:false", "eyes:SPEC-1", "state:SPEC-1:prog", "link", "thought", `prepare:${SPEC_BRANCH}`,
     `implement:${SPEC_BRANCH}`, `push:${SPEC_BRANCH}`, `pr:create:${SPEC_BRANCH}`, "state:SPEC-1:rev", "response", "save:SPEC-1:true",
   ]);
+});
 
-  // A continuation whose tickets all closed meanwhile does nothing.
-  const c = specWorld();
-  for (const id of c.w.children) c.w.tickets[id].state = DONE;
-  running(c);
-  assert.deepEqual(await startRun(cont(), c.deps), { mode: "ended", result: "skipped" });
-  assert.deepEqual(c.w.calls, []);
+test("continuation whose tickets all closed: done with what merged, else failed", async () => {
+  const t = specWorld();
+  for (const id of t.w.children) t.w.tickets[id].state = DONE;
+  running(t);
+  t.w.trailers[SPEC_BRANCH] = [uuid(2)];
+  assert.deepEqual(await startRun(cont(), t.deps), { mode: "ended", result: "done" });
+  assert.deepEqual(t.w.calls, [
+    "save:SPEC-1:false", `prepare:${SPEC_BRANCH}`, `pr:create:${SPEC_BRANCH}`, "state:SPEC-1:rev", "response", "save:SPEC-1:true",
+  ]);
+
+  const f = specWorld();
+  for (const id of f.w.children) f.w.tickets[id].state = DONE;
+  running(f);
+  assert.deepEqual(await startRun(cont(), f.deps), { mode: "ended", result: "failed" });
+  assert.deepEqual(f.w.calls, ["save:SPEC-1:false", `prepare:${SPEC_BRANCH}`, "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
+  assert.match(f.last().body, /^The spec has no open tickets left\.\n\nRun: /);
 });
 
 test("fresh spec: In Progress, spec branch pushed, first wave of ready tickets", async () => {
@@ -67,23 +79,48 @@ test("fresh dispatch for a spec already In Progress: skipped, no writes", async 
 
 test("continuation for a spec no longer In Progress: skipped, no writes", async () => {
   const t = specWorld();
+  t.w.session.stopRequestedAt = "2026-12-01T09:59:30.000Z";
   assert.deepEqual(await startRun(cont(), t.deps), { mode: "ended", result: "skipped" });
   assert.deepEqual(t.w.calls, []);
-
-  const u = specWorld();
-  running(u);
-  u.w.tickets[SPEC_ID].delegateId = "someone";
-  assert.deepEqual(await startRun(cont(), u.deps), { mode: "ended", result: "skipped" });
-  assert.deepEqual(u.w.calls, []);
 });
 
-test("session stopped while queued: delegate removed, then the closing message", async () => {
+test("continuation, spec In Progress but undelegated: stopped, spec restored, closing message", async () => {
+  const t = specWorld();
+  running(t);
+  t.w.tickets[SPEC_ID].delegateId = "someone";
+  assert.deepEqual(await startRun(cont(), t.deps), { mode: "ended", result: "stopped" });
+  assert.deepEqual(t.w.calls, ["save:SPEC-1:false", "state:SPEC-1:todo", "response", "save:SPEC-1:true"]);
+  assert.equal(t.w.tickets[SPEC_ID].delegateId, "someone");
+});
+
+test("continuation stopped while queued: run-state first, spec restored, delegate removed, then the closing message", async () => {
   const t = specWorld();
   running(t);
   t.w.session.stopRequestedAt = "2026-12-01T09:59:30.000Z";
   assert.deepEqual(await startRun(cont(), t.deps), { mode: "ended", result: "stopped" });
-  assert.deepEqual(t.w.calls, ["state:SPEC-1:todo", "undelegate:SPEC-1", "response", "save:SPEC-1:true"]);
+  assert.deepEqual(t.w.calls, ["save:SPEC-1:false", "state:SPEC-1:todo", "undelegate:SPEC-1", "response", "save:SPEC-1:true"]);
   assert.equal(t.last().body, "Stopped. To start again, delegate this spec to me again.");
+});
+
+test("fresh request stopped while queued: conditions first; a passing one stops, a failing one is left alone", async () => {
+  const t = specWorld();
+  t.w.session.stopRequestedAt = "2026-12-01T09:59:30.000Z";
+  assert.deepEqual(await startRun(payload, t.deps), { mode: "ended", result: "stopped" });
+  assert.deepEqual(t.w.calls, ["save:SPEC-1:false", "undelegate:SPEC-1", "response", "save:SPEC-1:true"]);
+
+  const u = specWorld();
+  u.w.session.stopRequestedAt = "2026-12-01T09:59:30.000Z";
+  u.w.tickets[SPEC_ID].labels = [];
+  assert.deepEqual(await startRun(payload, u.deps), { mode: "ended", result: "skipped" });
+  assert.deepEqual(u.w.calls, []);
+  assert.equal(u.w.tickets[SPEC_ID].delegateId, ME);
+});
+
+test("a continuation carries ids only", () => {
+  const ok = { ...payload, spec: { priorStateId: uuid(50), setAside: [uuid(2)] } };
+  assert.equal(payloadSchema.safeParse(ok).success, true);
+  assert.equal(payloadSchema.safeParse({ ...ok, spec: { ...ok.spec, priorStateId: "todo" } }).success, false);
+  assert.equal(payloadSchema.safeParse({ ...ok, spec: { ...ok.spec, setAside: ["SPEC-2 $(id)"] } }).success, false);
 });
 
 test("fresh run ignores old set-aside; a continuation honors it", async () => {
@@ -127,7 +164,7 @@ test("two-ticket wave: planner notes posted on the spec, hold-back applied, at l
   t.w.plan = async () => ({ notes: "Call it blockedOn.", holdBack: [{ identifier: "SPEC-4", reason: "collides" }] });
   const r = await startRun(payload, t.deps);
   assert.deepEqual(r.mode === "wave" && r.wave, [{ issueId: uuid(2), identifier: "SPEC-2", notesCommentId: "comment-1" }]);
-  assert.deepEqual(t.w.calls.slice(-4), ["prepare:factory-plan", "plan:factory-plan", "comment:SPEC-1", "thought"]);
+  assert.deepEqual(t.w.calls.slice(-4), [`prepare:factory-plan:${SPEC_BRANCH}`, "plan:factory-plan", "comment:SPEC-1", "thought"]);
   assert.equal(t.w.tickets[SPEC_ID].comments.at(-1)!.body, notesComment("Call it blockedOn."));
   const prompt = t.w.agentInputs[0].prompt;
   assert.ok(prompt.includes("--- SPEC-2\n") && prompt.includes("--- SPEC-4 (not triaged yet)\n"));
@@ -136,6 +173,15 @@ test("two-ticket wave: planner notes posted on the spec, hold-back applied, at l
   all.w.plan = async () => ({ notes: "N", holdBack: [{ identifier: "SPEC-2", reason: "x" }, { identifier: "SPEC-4", reason: "y" }] });
   const a = await startRun(payload, all.deps);
   assert.deepEqual(a.mode === "wave" && a.wave.map((e) => e.identifier), ["SPEC-2"]);
+});
+
+test("the planner's branch is cut from the spec branch after the default-branch sync and push", async () => {
+  const t = specWorld();
+  running(t);
+  await startRun(cont(), t.deps);
+  const at = (c: string) => t.w.calls.indexOf(c);
+  assert.ok(at(SYNC) < at(`push:${SPEC_BRANCH}`));
+  assert.ok(at(`push:${SPEC_BRANCH}`) < at(`prepare:factory-plan:${SPEC_BRANCH}`));
 });
 
 test("planner throws: wave goes on without notes", async () => {

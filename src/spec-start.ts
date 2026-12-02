@@ -40,28 +40,30 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
   const [me, spec, children, session] = await Promise.all([
     linear.appUserId(), linear.getTicket(issueId), linear.getChildren(issueId), linear.getSession(sessionId),
   ]);
-  if (!children.some((c) => !finished(c.state.type)))
-    return payload.spec ? { mode: "ended", result: "skipped" } : { mode: "ticket", result: await runTicket(payload, deps) };
+  const open = children.some((c) => !finished(c.state.type));
+  if (!payload.spec && !open) return { mode: "ticket", result: await runTicket(payload, deps) };
 
   const { inProgress } = pickStates(spec.teamStates);
   const carry: SpecCarry = payload.spec ?? { priorStateId: spec.state.id, setAside: [] };
   const state: RunState = {
     issueId, sessionId, todoStateId: carry.priorStateId, inProgressStateId: inProgress?.id ?? null, reported: false,
   };
-  const choice = chooseBranch(spec.branchName, git.lookBranch);
-  const ctx = { spec, specBranch: choice.branch, choice, carry, me, state };
-  const ended = async (f: Finish): Promise<StartResult> => ({ mode: "ended", result: await finishSpec(f, ctx, deps) });
+  // Linear's name until the branch is chosen; only a finished PR reads it.
+  let choice: ReturnType<typeof chooseBranch> = { branch: spec.branchName, continueFrom: false, openPr: null };
+  const ended = async (f: Finish): Promise<StartResult> =>
+    ({ mode: "ended", result: await finishSpec(f, { spec, specBranch: choice.branch, choice, carry, me, state }, deps) });
   // Public log: fixed text only, nothing from the spec.
   const skip = (why: string): StartResult => { deps.log(`skipped: ${why}`); return { mode: "ended", result: "skipped" }; };
 
-  if (sessionStopped(session, requestedAt)) return ended({ kind: "stopped" });
+  // A fresh request is checked first, so an issue it does not apply to keeps its delegate and hears nothing.
+  // A continuation applies while the spec is In Progress; from then on it always ends with a message.
   if (!payload.spec) {
     const check = checkConditions({ ...spec, stateType: spec.state.type }, me);
     if (!check.ok) return skip(check.missing.join(" "));
     if (!sameRepo(check.repo, deps.repo)) return skip("the repo label names another repository");
     if (await linear.leftStartedAfter(issueId, requestedAt)) return skip("this request is older than the last run's end");
-  } else if (spec.delegateId !== me || !inProgress || spec.state.id !== inProgress.id) {
-    return skip("the spec run is no longer going");
+  } else if (!inProgress || spec.state.id !== inProgress.id) {
+    return skip("the spec is not In Progress");
   }
 
   // Where the spec should be; anywhere else means a person moved it.
@@ -75,10 +77,18 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
     try { await write; } catch (err) { deps.log(step, err); }
   };
 
-  // Before the first write or agent, so a crash in a continuation still restores the spec.
+  // Before anything can move the spec, so cleanup can restore it.
   deps.state.write(state);
   try {
+    if (spec.delegateId !== me || sessionStopped(session, requestedAt)) return await ended({ kind: "stopped" });
+    choice = chooseBranch(spec.branchName, git.lookBranch);
     await git.prepareBranch(choice);
+    // Every ticket closed during the run: what merged is the spec's result.
+    if (!open) {
+      const merged = new Set(await git.trailers(choice.branch));
+      return await ended(children.some((c) => merged.has(c.id))
+        ? { kind: "done" } : { kind: "failed", reason: "The spec has no open tickets left." });
+    }
     // A blocker finished outside the spec, or a ticket shipped alone, must be there before its dependents are built.
     if (choice.continueFrom) {
       const main = `refs/remotes/origin/${deps.defaultBranch}`;
@@ -131,8 +141,8 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
       let notes: string | null = null;
       try {
         const tickets = await Promise.all(wave.map((c) => linear.getTicket(c.id)));
-        // Thrown away, like triage's branch; cut from the spec branch as origin has it.
-        await git.prepareBranch({ branch: PLAN_BRANCH, continueFrom: false, openPr: null }, choice.continueFrom ? choice.branch : undefined);
+        // Thrown away, like triage's branch; cut from the spec branch as just pushed, so it holds the synced code.
+        await git.prepareBranch({ branch: PLAN_BRANCH, continueFrom: false, openPr: null }, choice.branch);
         deps.log("running the planner");
         const plan = planSchema.parse(await watch.watch(PLAN_BRANCH,
           buildPlanPrompt(spec, tickets.map((ticket) => ({ ticket, triaged: hasReadyLabel(ticket.labels) })), me),

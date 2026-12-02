@@ -148,9 +148,12 @@ export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
     async countCommits(start, branch) {
       return Number(git(["rev-list", "--count", `${start ?? `refs/remotes/origin/${c.defaultBranch}`}..refs/heads/${branch}`]));
     },
+    // Also moves origin's tracking ref, as `git push origin` would, so a branch cut from it sees the push.
     async push(branch, token) {
+      checkName(branch);
       const { args, env } = pushCommand(c.serverUrl, c.repo, token ?? c.token, branch);
       git(args, env);
+      git(["update-ref", `refs/remotes/origin/${branch}`, `refs/heads/${branch}`]);
     },
   };
 }
