@@ -4,6 +4,7 @@ import { chooseBranch, type resultSchema } from "./outcome.ts";
 import { buildPrompt } from "./prompt.ts";
 import type { Kit, RunDeps } from "./run.ts";
 
+export const IMPLEMENT_MODEL = "claude-opus-5-5";
 export const IMPLEMENT_TIMEOUT_MS = 120 * 60_000;
 
 export type Work = {
