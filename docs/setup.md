@@ -147,26 +147,32 @@ Do this once for every repository you installed the GitHub App on. In a clone of
 
 In your Linear workspace create two labels:
 
-- `ready-for-agent`
+- `ready-for-agent`. It means "ready for the implementer". Triage adds it when it finds a ticket ready. If you add it yourself, the ticket skips triage and goes straight to the implementer.
 - `repo:owner/name`, with your repository in place of `owner/name`, for example `repo:amitbaz/my-app`. Type it exactly like that. Linear shows it as a group called `repo` with `owner/name` inside; that is expected.
 
 Make one `repo:` label for each repository.
 
 ## 8. Try it
 
-1. Create a ticket in a team that has the Todo state. Give it the labels `ready-for-agent` and `repo:owner/name`, and a clear description of what to build.
+1. Create a ticket. Give it the label `repo:owner/name` and a description of what you want. It can be in Backlog, Triage or Todo. It needs no `ready-for-agent` label: the factory triages it first, and adds the label itself when the ticket is ready.
 2. Set its **Delegate** to `factory`. The ticket must be created and saved first. Linear tells no one about a ticket still being written.
-3. A session opens on the ticket. After a few seconds it says the repository was asked to start, then the ticket moves to In Progress with a link to the run, which you can follow in the repository's Actions tab.
+3. A session opens on the ticket. After a few seconds it says the repository was asked to start, then the ticket moves to In Progress with a link to the run, which you can follow in the repository's Actions tab. The session says it is triaging, then that it is implementing.
 
 ## What happens
 
 | Situation | Result |
 |---|---|
-| All conditions met | The ticket moves to In Progress, the session links to the run. |
-| Something is missing (not Todo, no `ready-for-agent`, no or two `repo:` labels, App not installed on that repository) | No run. The session says what is missing. Fix it and reply in the session to check again. |
+| All conditions met, no `ready-for-agent` label | The ticket moves to In Progress, the session links to the run and says it is triaging. |
+| All conditions met, with `ready-for-agent` | No triage. The ticket moves to In Progress and the agent implements it. |
+| Triage finds it ready | An Agent Brief comment is posted, `ready-for-agent` is added, the session says it is implementing, then the same as "The agent finished" below. |
+| Triage needs information | A Triage Notes comment is posted with what is settled and what is open. The questions appear in the session and the ticket returns to the state it had. Reply to triage again. |
+| Triage finds it needs a person | A brief comment is posted with why an agent cannot do it, the session says so, and the ticket returns to the state it had. To implement it anyway, add `ready-for-agent` and reply. |
+| Triage finds it already built, or rejects it | A comment explains why, the session says so, and the ticket returns to the state it had. It is not closed. Reply to triage again. |
+| Something is missing (not in Todo, Backlog or Triage, no or two `repo:` labels, App not installed on that repository) | No run. The session says what is missing. Fix it and reply in the session to check again. |
 | The agent finished | A pull request is opened, the ticket moves to In Review, the session links to the PR. |
-| The agent has a question | No PR. The question appears in the session and the ticket returns to Todo. Reply to start a new run that includes your answer. |
-| The run crashed or timed out, or made no commits | The session shows an error with the run link, and the ticket returns to Todo. Commits made so far are pushed to the branch. Reply in the session to try again. |
+| The agent has a question | No PR. The question appears in the session and the ticket returns to the state it had. Reply to start a new run that includes your answer. |
+| The run crashed or timed out, or made no commits | The session shows an error with the run link, and the ticket returns to the state it had. This includes triage crashing, timing out or returning an unreadable result. Commits made so far are pushed to the branch. Reply in the session to try again. |
+| Triage found it ready, then the implementer fails or asks a question | The label stays on the ticket, so your reply goes straight to the implementer without triage. |
 | You reply or delegate again while the ticket is In Progress | No new run, and nothing is queued. The session says that a run that is going did not get the message. |
 | You want changes on the open pull request | Write on the ticket what to change, move it to Todo, then reply in the session. The new run continues on the same pull request. |
 | You stop the session, take the ticket off `factory` or move it away from In Progress | The run stops within about a minute, no PR is opened, `factory` is taken off the ticket, and the session says so. Replies do not restart it: delegate the ticket to `factory` again. |
