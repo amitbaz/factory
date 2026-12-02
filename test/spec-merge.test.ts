@@ -154,13 +154,32 @@ test("stop: built tickets restored, no merge, no PR, no dispatch, delegate remov
   assert.ok(!a.w.calls.some((c) => c.startsWith("push:") || c === "dispatch"));
 });
 
-test("the spec branch cannot be pushed: failed, nothing deleted or dispatched", async () => {
+test("the spec branch cannot be pushed: built tickets restored, failed, nothing deleted or dispatched", async () => {
   const t = merging([2]);
   t.w.fail.add("push");
   assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], t.deps), "failed");
-  assert.deepEqual(t.w.calls.slice(-4), [`push:${SPEC_BRANCH}`, "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
+  assert.deepEqual(t.w.calls.slice(-5), [`push:${SPEC_BRANCH}`, "state:SPEC-2:todo", "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
   assert.match(t.last().body, /^The merged tickets could not be pushed\.\n\nRun: /);
   assert.deepEqual(t.w.dispatched, []);
+});
+
+test("an error before the push: built tickets restored, one failing restore does not stop the others, failed", async () => {
+  const t = merging([2]);
+  t.w.fail.add("merge"); // not a conflict: git itself failed
+  assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], t.deps), "failed");
+  assert.deepEqual(t.w.calls.slice(-5), [`merge:${SPEC_BRANCH}<${br(2)}`, "state:SPEC-2:todo", "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
+  assert.match(t.last().body, /^The run ended with an error\.\n\nRun: /);
+  assert.ok(t.w.logs.includes("the run"));
+
+  const r = merging([2, 4]);
+  r.w.mergeAgent = async () => { r.w.trailers[SPEC_BRANCH] = [uuid(2), uuid(4)]; return { unmergedReason: "" }; };
+  r.w.fail.add("push");
+  const setState = r.deps.linear.setState;
+  r.deps.linear.setState = async (id, to) => { if (id === uuid(2)) throw new Error("x"); return setState(id, to); };
+  assert.equal(await mergeWave(p, [entry(2), entry(4)], carry, [out(2), out(4)], r.deps), "failed");
+  assert.equal(r.w.tickets[uuid(4)].state.id, "todo");
+  assert.equal(r.w.tickets[SPEC_ID].state.id, "todo");
+  assert.ok(r.w.logs.includes("restoring a ticket"));
 });
 
 test("dispatch payload holds ids only", async () => {

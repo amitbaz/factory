@@ -52,6 +52,13 @@ export async function mergeWave(
     return ended({ kind: "stopped" });
   };
 
+  // Until the push, nothing of this wave is on origin: a failure leaves every built ticket unmerged.
+  let pushed = false;
+  const failed = async (reason: string) => {
+    if (!pushed) for (const c of built) await restore(c);
+    return ended({ kind: "failed", reason });
+  };
+
   // Before anything can move the spec, so cleanup can restore it.
   deps.state.write(state);
   try {
@@ -95,9 +102,10 @@ export async function mergeWave(
     try {
       deps.log("pushing");
       await git.push(choice.branch);
+      pushed = true;
     } catch (err) {
       deps.log("pushing", err);
-      return await ended({ kind: "failed", reason: "The merged tickets could not be pushed." });
+      return await failed("The merged tickets could not be pushed.");
     }
     for (const c of done) await bestEffort("deleting a ticket branch", git.deleteRemote(c.branchName));
 
@@ -119,6 +127,6 @@ export async function mergeWave(
     return "wave";
   } catch (err) {
     deps.log("the run", err);
-    return ended({ kind: "failed", reason: "The run ended with an error." });
+    return failed("The run ended with an error.");
   }
 }
