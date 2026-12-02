@@ -209,7 +209,7 @@ A spec run needs no change to setup: the same caller workflow, secrets and label
 ## If something goes wrong
 
 - **The runner died and the ticket stays In Progress.** Move the ticket to Todo and reply in the session.
-- **A spec run went silent and the spec stays In Progress.** A merge job, or the start job of a later wave, died before the factory started (for example the runner was lost during setup), so nothing restored the spec and the session shows no error. A reply then only says the spec is In Progress. Move the spec to Todo and reply in the session; merged tickets are skipped.
+- **A spec run stopped and the spec stays In Progress.** A merge job, or the start job of a later wave, died before the factory started (for example the runner was lost or `npm ci` failed during setup), so nothing restored the spec. The session shows nothing, or a generic error asking for a reply, and a reply then only says the spec is In Progress. The same happens if the spec's `repo:` label changes during a run: the next wave is skipped. Move the spec to Todo and reply in the session; merged tickets are skipped.
 - **The session says "Asked … to start" and nothing follows.** The caller workflow is not on the default branch, Actions are disabled in the repository, or the run was skipped: its log in the Actions tab then has a line starting with `skipped:` that says why.
 
 ## Before you rely on it
