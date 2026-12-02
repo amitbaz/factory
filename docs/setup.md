@@ -10,13 +10,15 @@ The worker uses this App to tell your repository that a ticket was delegated. Th
 
 1. Open this link and click **Create GitHub App**:
 
-   https://github.com/settings/apps/new?name=factory-YOURNAME&url=https://github.com/amitbaz/factory&public=false&webhook_active=false&contents=write
+   https://github.com/settings/apps/new?name=factory-YOURNAME&url=https://github.com/amitbaz/factory&public=false&webhook_active=false&contents=write&pull_requests=write
 
-   (App names are unique across GitHub, so put your own name in place of `YOURNAME`. The link sets the webhook off and the Contents permission to Read and write. Leave everything else.)
+   (App names are unique across GitHub, so put your own name in place of `YOURNAME`. The link sets the webhook off and the Contents and Pull requests permissions to Read and write. Leave everything else.)
 
    This creates an App owned by your personal account, which cannot be installed on an organization's repositories. For an organization, use this link instead, with the organization's name in place of `ORG`:
 
-   https://github.com/organizations/ORG/settings/apps/new?name=factory-YOURNAME&url=https://github.com/amitbaz/factory&public=false&webhook_active=false&contents=write
+   https://github.com/organizations/ORG/settings/apps/new?name=factory-YOURNAME&url=https://github.com/amitbaz/factory&public=false&webhook_active=false&contents=write&pull_requests=write
+
+   An App you created before Pull requests was added needs it by hand: open the App's **Permissions & events**, set **Pull requests** to **Read and write** and save. Then each installation must accept the request, on the account's **Settings > Applications** page (for an organization, its own Installed GitHub Apps page). Until it does, runs fall back to waiting for approval (see "Before you rely on it").
 2. On the App's page, write down the **App ID**.
 3. Scroll to **Private keys**, click **Generate a private key**, and keep the downloaded `.pem` file for step 4.
 4. Click **Install App** in the left menu, install it on your account, choose **Only select repositories**, and pick the repositories you want the factory to work on. Only those can ever receive a run.
@@ -120,8 +122,26 @@ Do this once for every repository you installed the GitHub App on. In a clone of
    ```
    gh secret set CLAUDE_CODE_OAUTH_TOKEN
    ```
-3. On GitHub open the repository's **Settings > Actions > General**, scroll to **Workflow permissions**, and tick **Allow GitHub Actions to create and approve pull requests**. Save.
+3. On GitHub open the repository's **Settings > Actions > General**, scroll to **Workflow permissions**, and tick **Allow GitHub Actions to create and approve pull requests**. Save. Without the two secrets of step 6.5, this is needed: the pull request is opened with the workflow's own token. With them, it is still needed when a run falls back to that token.
 4. The caller points at `amitbaz/factory/.github/workflows/implement.yml@main`, which follows every later change to this repository. Change `@main` to a release tag once one exists, or to a full commit SHA, which cannot be moved. A tag can be moved by the repository's owner. Even then, Claude Code, pnpm and the skills are installed at their latest versions on each run.
+
+5. Optional, to let CI start by itself. Without it, CI on each pull request waits for someone with write access to approve it. With it, a finished run's pull request is opened with a token from your GitHub App, and CI starts at once. The author is the App's bot, not you, so you can approve the pull request. Run each command on its own and paste the value when it asks.
+
+   If you copied `examples/implement-ticket.yml` before this was added, copy it again: the caller must pass the two secrets on.
+
+   The GitHub App ID from step 1:
+
+   ```
+   gh secret set FACTORY_APP_ID
+   ```
+
+   The GitHub App private key:
+
+   ```
+   openssl pkcs8 -topk8 -nocrypt -in KEY.pem | gh secret set FACTORY_APP_PRIVATE_KEY
+   ```
+
+   Use the name of the `.pem` file in place of `KEY.pem`. Section 4 ("Give the worker its five secrets") told you to delete that file. Keep it until every repository has the secret, or generate a new key on the App's page. The App needs Contents and Pull requests set to Read and write (step 1). Blocked, stopped and failed runs still push with the workflow's token, so unfinished work does not start CI.
 
 ## 7. Create the labels in Linear
 
@@ -158,11 +178,13 @@ Make one `repo:` label for each repository.
 
 ## Before you rely on it
 
-- **Read the diff before you approve CI.** A pull request opened by the factory does not run your CI until someone with write access approves it. That is on purpose: the agent can change files that CI runs. Read what changed first.
-- **Keep deploy tokens and other powerful secrets out of jobs that run on pull requests.** Anything a pull request's CI can read, a pull request's code can read.
+- **Read the diff before you approve CI, or know that CI runs without you.** Without the App secrets (step 6.5), a pull request opened by the factory does not run your CI until someone with write access approves it, and again after each update. That is on purpose: the agent can change files that CI runs. Read what changed first. With the secrets, CI on a finished run's pull request starts at once, so the agent's code runs before anyone has read it. If the App token cannot be made, the run falls back to the approval path, and its closing message says so.
+- **Keep deploy tokens and other powerful secrets out of jobs that run on pull requests, and leave the default workflow permission on read.** Anything a pull request's CI can read, a pull request's code can read.
+- **With the App secrets, the key sits in each repository that has them,** and it works on every repository the App is installed on. Anyone who can read that secret can open pull requests, with the App's rights, on all of them. Install the App only where you need it.
+- **With the App secrets, a finished run's push also starts your `push` workflows,** not just the pull request ones. Blocked, stopped and failed runs push with the workflow's token and start nothing.
 - **The agent's network is open.** The sandbox hides your other files and every secret except the Claude token, but an agent following instructions planted in a ticket could still send the repository's code, or that token, to the internet. This is a known, accepted risk. Delegate only tickets you trust, and remember that anyone in the Linear workspace who can delegate can start a run.
 - **A malformed result fails the run.** If the agent's final answer cannot be read, the run is reported as failed. Reply in the session to try again.
-- **Changes to `.github/workflows` fail.** The workflow's token may not push them, so such a run ends as an error.
+- **Changes to `.github/workflows` fail.** Neither the workflow's token nor the App's token may push them (the App has no Workflows permission on purpose), so such a run ends as an error.
 - **Pin the caller** to a release tag or a full commit SHA instead of `main` (step 6.4).
 
 The design is in [docs/superpowers/specs/2026-12-01-linear-implement-design.md](superpowers/specs/2026-12-01-linear-implement-design.md).

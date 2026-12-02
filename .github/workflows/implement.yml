@@ -9,6 +9,10 @@ on:
         required: true
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
+      FACTORY_APP_ID:
+        required: false
+      FACTORY_APP_PRIVATE_KEY:
+        required: false
 
 permissions:
   contents: write
@@ -85,6 +89,8 @@ jobs:
           LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
           LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          FACTORY_APP_ID: ${{ secrets.FACTORY_APP_ID }}
+          FACTORY_APP_PRIVATE_KEY: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
           TARGET_DIR: ${{ github.workspace }}/target

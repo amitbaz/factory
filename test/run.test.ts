@@ -36,6 +36,7 @@ function world() {
     ahead: 1, // of the default branch
     exists: false,
     logs: [] as string[],
+    tokens: [] as (string | undefined)[],
     left: false,
     fail: new Set<string>(),
     agentSignal: undefined as AbortSignal | undefined,
@@ -90,11 +91,11 @@ function world() {
       lookBranch: (branch) => ({ exists: (w.exists || w.pr !== null) && branch === w.ticket.branchName, pr: branch === w.ticket.branchName ? w.pr : null }),
       prepareBranch: async () => { hit("prepare"); return "start-sha"; },
       countCommits: async (start) => { if (start === null) return w.ahead; assert.equal(start, "start-sha"); return w.newCommits; },
-      push: async (branch) => hit("push", `push:${branch}`),
+      push: async (branch, token) => { w.tokens.push(token); hit("push", `push:${branch}`); },
     },
     pr: {
-      create: async (a) => { hit("create"); assert.deepEqual(a, { branch: w.ticket.branchName, title: "Title", body: "Body" }); return PR_URL; },
-      update: async (n, a) => { hit("update", `update:${n}`); assert.equal(a.title, "Title"); return PR_URL; },
+      create: async (a, token) => { w.tokens.push(token); hit("create"); assert.deepEqual(a, { branch: w.ticket.branchName, title: "Title", body: "Body" }); return PR_URL; },
+      update: async (n, a, token) => { w.tokens.push(token); hit("update", `update:${n}`); assert.equal(a.title, "Title"); return PR_URL; },
     },
     runAgent: async ({ signal, ...input }) => { w.agentSignal = signal; w.agentInput = input; hit("agent"); return w.agent(); },
     state: { write: (s) => { saved.push({ ...s }); calls.push(`save:${s.reported}`); } },
@@ -111,6 +112,9 @@ function world() {
 const START = ["save:false", "eyes", "state:prog", "link", "thought", "prepare", "agent"];
 const BRANCH = "amy/abc-1-add-it";
 const STOPPED = "Stopped. To start again, delegate this ticket to me again.";
+const withApp = (t: ReturnType<typeof world>, fail = false) => {
+  t.deps.appToken = async () => { t.w.calls.push("mint"); if (fail) throw new Error("secret detail"); return "ghs_app"; };
+};
 const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
 
 // --- starting ---
@@ -526,4 +530,68 @@ test("payload: UUIDs and an ISO date", () => {
   assert.equal(payloadSchema.safeParse(payload).success, true);
   for (const bad of [{ issueId: "../x" }, { sessionId: "1" }, { requestedAt: "yesterday" }])
     assert.equal(payloadSchema.safeParse({ ...payload, ...bad }).success, false);
+});
+
+// --- App token ---
+
+test("App: done mints once after the agent and uses the token for push and PR", async () => {
+  const t = world(); withApp(t);
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.calls, [...START, "mint", `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.w.tokens, ["ghs_app", "ghs_app"]);
+  assert.equal(t.last().body, `Summary.\n\n${PR_URL}`);
+});
+
+test("App: an open PR is updated with the App token", async () => {
+  const t = world(); withApp(t); t.w.pr = { number: 5, state: "OPEN" };
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.w.tokens, ["ghs_app", "ghs_app"]);
+});
+
+test("App: no new commits on a continued branch: no push, PR with the App token", async () => {
+  const t = world(); withApp(t); Object.assign(t.w, { exists: true, newCommits: 0, ahead: 2 });
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.calls, [...START, "mint", "create", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.w.tokens, ["ghs_app"]);
+});
+
+test("App: blocked, stopped and failed runs never mint and push with the default token", async () => {
+  for (const setup of [
+    (t: ReturnType<typeof world>) => { t.w.agent = async () => ({ status: "blocked", question: "Which one?" }); },
+    (t: ReturnType<typeof world>) => { t.w.agent = async () => { throw new Error("boom"); }; },
+    // Stopped just as the agent finishes done: the outcome is stopped, so no App token.
+    (t: ReturnType<typeof world>) => { t.w.agent = async () => { t.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; return doneResult; }; },
+  ]) {
+    const t = world(); withApp(t); setup(t);
+    await t.run();
+    assert.ok(!t.calls.includes("mint"));
+    assert.deepEqual(t.w.tokens, [undefined]);
+  }
+});
+
+test("App: the token cannot be made: default token, PR opened, note in the response", async () => {
+  const t = world(); withApp(t, true);
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.w.tokens, [undefined, undefined]);
+  assert.ok(t.w.logs.includes("making the App token"));
+  assert.equal(t.last().body, `Summary.\n\n${PR_URL}\n\nCI on this pull request waits for approval: the GitHub App token could not be made. Check the repository's FACTORY_APP_ID and FACTORY_APP_PRIVATE_KEY secrets, and that the App has the Pull requests (Read and write) permission, accepted on its installation. The run's log shows which failed.`);
+  assert.doesNotMatch(t.last().body, /secret detail/);
+});
+
+test("App: opening the PR with the App token fails: no hint about the Actions setting", async () => {
+  const t = world(); withApp(t); t.w.fail.add("create");
+  assert.equal(await t.run(), "failed");
+  assert.ok(!t.last().body.includes(PR_SETTING));
+});
+
+test("App: the token cannot be made and opening the PR fails: the Actions setting hint stays", async () => {
+  const t = world(); withApp(t, true); t.w.fail.add("create");
+  assert.equal(await t.run(), "failed");
+  assert.ok(t.last().body.includes(PR_SETTING));
+});
+
+test("no App: push and PR get no token", async () => {
+  const t = world();
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.w.tokens, [undefined, undefined]);
 });

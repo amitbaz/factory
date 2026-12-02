@@ -11,4 +11,6 @@ export const secrets = {
   linearClientSecret: take("LINEAR_CLIENT_SECRET"),
   claudeToken: take("CLAUDE_CODE_OAUTH_TOKEN"),
   ghToken: take("GH_TOKEN"),
+  appId: take("FACTORY_APP_ID"),
+  appKey: take("FACTORY_APP_PRIVATE_KEY"),
 };

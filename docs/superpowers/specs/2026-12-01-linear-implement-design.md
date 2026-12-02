@@ -47,7 +47,7 @@ How the PR is opened, given that a target's CI would run the agent's unreviewed 
 
 - **A. A GitHub App token.** CI starts at once and the author is the app's own bot, but the app key sits in every target repo and tokens last one hour.
 - **B. Like A, without pushing unfinished work.** Failed runs lose their work.
-- **C. The workflow's `GITHUB_TOKEN`. Picked.** GitHub holds `pull_request` runs until someone with write access approves them (after each update too), as it does by default for its own Copilot agent. Plain pushes trigger nothing. No key in target repos; the author is `github-actions[bot]`. Moving to A later is a small change.
+- **C. The workflow's `GITHUB_TOKEN`. Picked.** GitHub holds `pull_request` runs until someone with write access approves them (after each update too), as it does by default for its own Copilot agent. Plain pushes trigger nothing. No key in target repos; the author is `github-actions[bot]`. Option A is now available as an opt-in, for finished runs only: see [2026-12-02-app-token-ci-design.md](2026-12-02-app-token-ci-design.md).
 
 ## Flow
 

@@ -37,21 +37,35 @@ export function createGitHubApp(appId: string, privateKeyPem: string, fetchFn: t
       },
     });
 
-  return {
-    async dispatch(repo: string, payload: DispatchPayload): Promise<"sent" | "not-installed"> {
-      // repo's path segments were validated by checkConditions.
-      const jwt = await appJwt();
-      const inst = await call(`${API}/repos/${repo}/installation`, jwt);
-      if (inst.status === 404) return "not-installed";
-      if (!inst.ok) throw new SafeError(`GitHub installation lookup failed: HTTP ${inst.status}`);
-      const { id } = (await inst.json()) as { id: number };
+  // null when the App is not installed on the repo.
+  async function installationToken(repo: string, permissions: Record<string, "read" | "write">): Promise<string | null> {
+    // repo's path segments are validated by the worker (checkConditions); the runner passes GITHUB_REPOSITORY.
+    const jwt = await appJwt();
+    const inst = await call(`${API}/repos/${repo}/installation`, jwt);
+    if (inst.status === 404) return null;
+    if (!inst.ok) throw new SafeError(`GitHub installation lookup failed: HTTP ${inst.status}`);
+    const { id } = (await inst.json()) as { id: number };
 
-      const tok = await call(`${API}/app/installations/${id}/access_tokens`, jwt, {
-        method: "POST",
-        body: JSON.stringify({ repositories: [repo.split("/")[1]], permissions: { contents: "write" } }),
-      });
-      if (!tok.ok) throw new SafeError(`GitHub token request failed: HTTP ${tok.status}`);
-      const { token } = (await tok.json()) as { token: string };
+    const tok = await call(`${API}/app/installations/${id}/access_tokens`, jwt, {
+      method: "POST",
+      body: JSON.stringify({ repositories: [repo.split("/")[1]], permissions }),
+    });
+    if (!tok.ok) throw new SafeError(`GitHub token request failed: HTTP ${tok.status}`);
+    return ((await tok.json()) as { token: string }).token;
+  }
+
+  return {
+    installationToken,
+
+    async appSlug(): Promise<string> {
+      const res = await call(`${API}/app`, await appJwt());
+      if (!res.ok) throw new SafeError(`GitHub App lookup failed: HTTP ${res.status}`);
+      return ((await res.json()) as { slug: string }).slug;
+    },
+
+    async dispatch(repo: string, payload: DispatchPayload): Promise<"sent" | "not-installed"> {
+      const token = await installationToken(repo, { contents: "write" });
+      if (token === null) return "not-installed";
 
       const res = await call(`${API}/repos/${repo}/dispatches`, token, {
         method: "POST",

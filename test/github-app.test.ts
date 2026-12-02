@@ -95,3 +95,33 @@ test("a key stored with literal \\n sequences still works", async () => {
   const { fetchFn } = fakeFetch(happy);
   assert.equal(await createGitHubApp("123", pem.replace(/\n/g, "\\n"), fetchFn).dispatch("acme/app", payload), "sent");
 });
+
+test("installationToken: limited to the repo and the permissions asked for", async () => {
+  const { reqs, fetchFn } = fakeFetch(happy);
+  assert.equal(await createGitHubApp("123", pem, fetchFn).installationToken("acme/app", { contents: "write", pull_requests: "write" }), "ghs_tok");
+  assert.deepEqual(JSON.parse(String(reqs[1].init.body)),
+    { repositories: ["app"], permissions: { contents: "write", pull_requests: "write" } });
+});
+
+test("installationToken: null when not installed", async () => {
+  const { fetchFn } = fakeFetch({ ...happy, "GET https://api.github.com/repos/acme/app/installation": { status: 404 } });
+  assert.equal(await createGitHubApp("123", pem, fetchFn).installationToken("acme/app", { contents: "write" }), null);
+});
+
+test("installationToken: a 422 (permission not accepted) is a SafeError naming the status only", async () => {
+  const { fetchFn } = fakeFetch({ ...happy,
+    "POST https://api.github.com/app/installations/42/access_tokens": { status: 422, body: { message: "secret detail" } } });
+  await assert.rejects(createGitHubApp("123", pem, fetchFn).installationToken("acme/app", { contents: "write" }),
+    (e: Error) => e instanceof SafeError && /422/.test(e.message) && !/secret detail/.test(e.message));
+});
+
+test("appSlug: reads the slug with the app JWT", async () => {
+  const { reqs, fetchFn } = fakeFetch({ "GET https://api.github.com/app": { status: 200, body: { slug: "factory-amy" } } });
+  assert.equal(await createGitHubApp("123", pem, fetchFn).appSlug(), "factory-amy");
+  assert.match(hdr(reqs[0]).Authorization, /^Bearer [^.]+\.[^.]+\.[^.]+$/);
+});
+
+test("appSlug: a failure is a SafeError with the status", async () => {
+  const { fetchFn } = fakeFetch({ "GET https://api.github.com/app": { status: 401 } });
+  await assert.rejects(createGitHubApp("123", pem, fetchFn).appSlug(), (e: Error) => e instanceof SafeError && /401/.test(e.message));
+});

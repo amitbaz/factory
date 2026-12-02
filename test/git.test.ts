@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { choosePr, createGit, pushCommand } from "../src/git.ts";
+import { botIdentity, choosePr, createGit, pushCommand } from "../src/git.ts";
 import { muted } from "../src/mute.ts";
 
 const pr = (number: number, state: "open" | "closed", merged_at: string | null = null, repo: string | null = "acme/app") =>
@@ -20,6 +20,11 @@ test("choosePr: forks and deleted forks do not count; case does not matter", () 
   assert.equal(choosePr([pr(1, "open", null, "other/app"), pr(2, "open", null, null)], "acme/app"), null);
   assert.deepEqual(choosePr([pr(1, "open", null, "Acme/App")], "acme/app"), { number: 1, state: "OPEN" });
 });
+
+test("botIdentity: the App's bot name and no-reply address", () =>
+  assert.deepEqual(botIdentity("factory-amy", 123456), {
+    name: "factory-amy[bot]", email: "123456+factory-amy[bot]@users.noreply.github.com",
+  }));
 
 test("pushCommand: the token is in the env only, never in argv", () => {
   const { args, env } = pushCommand("https://github.com", "acme/app", "tok-secret", "amy/abc-1");
