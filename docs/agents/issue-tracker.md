@@ -6,7 +6,7 @@ The BAZ team also holds tickets for other repos, so every issue for this repo be
 
 ## Conventions
 
-- **Create an issue**: `save_issue` with `team: "BAZ"`, `project: "Factory"`, `title`, `description` (Markdown). Check `list_issues` first for a duplicate.
+- **Create an issue**: `save_issue` with `team: "BAZ"`, `project: "Factory"`, `labels: ["amitbaz/factory"]` (the `repo:amitbaz/factory` label the factory needs), `title`, `description` (Markdown). Check `list_issues` first for a duplicate.
 - **Read an issue**: `get_issue` with the identifier (`BAZ-123`), then `list_comments` for the discussion.
 - **List issues**: `list_issues` with `project: "Factory"`, plus `state` / `label` filters.
 - **Comment on an issue**: `save_comment` with the issue identifier.
@@ -23,7 +23,7 @@ Work closes through PRs: put `Fixes BAZ-123` in the PR body. If the issue hasn't
 
 ## The factory reads this tracker too
 
-The factory runs on Linear tickets. Never delegate a Factory-project issue to the factory app unless the user asks: delegation is what starts a run.
+The factory runs on Linear tickets, this repository's included: `.github/workflows/factory-ticket.yml` is its caller, since `factory.yml` is the reusable workflow. Never delegate a Factory-project issue to the factory app unless the user asks: delegation is what starts a run.
 
 ## When a skill says "publish to the issue tracker"
 

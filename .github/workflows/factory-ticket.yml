@@ -1,0 +1,19 @@
+# This repository's copy of examples/factory.yml, so the factory works on itself.
+# factory.yml is the reusable workflow here, hence the other file name; the local
+# path keeps a fork on its own code.
+name: Factory ticket
+on:
+  repository_dispatch:
+    types: [factory-ticket]
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  factory:
+    uses: ./.github/workflows/factory.yml
+    secrets:
+      LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
+      LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      FACTORY_APP_ID: ${{ secrets.FACTORY_APP_ID }}
+      FACTORY_APP_PRIVATE_KEY: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
