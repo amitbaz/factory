@@ -98,17 +98,17 @@ Two things the spike showed that the plan has to account for:
 
 ### Real tickets
 
-On `amitbaz/sandcastle-dummy`, with the caller pointed at `factory.yml@spec-implement` and the worker deployed from this branch. Each row gets its result and run links when it is run.
+On `amitbaz/sandcastle-dummy`, on 2026-12-02, with the caller pointed at `factory.yml@spec-implement` and the worker deployed from this branch. GitHub had an Actions and webhooks incident that day: dispatches arrived 6 to 30 minutes late, and one reply never became a run.
 
 The spec: four sub-issues. `A`; `B` and `C` blocked by `A`, touching the same file; `D` blocked by `B` and `C`; `C` without `ready-for-agent`.
 
 | Check | Result |
 |---|---|
-| Waves `A`, then `B` and `C` (planner notes on the spec, two builder jobs in parallel), then `D`; one PR closing all five; spec and tickets In Review | **not tested** |
-| The `B` and `C` conflict is resolved by the merger agent, and the spec branch has four `Factory-Ticket` trailers | **not tested** |
-| `inverseRelations` returns the blockers set in Linear's UI | **not tested** |
-| A second spec where one ticket's description asks a question the agent cannot settle: the others are built, one elicitation, then a reply finishes it | **not tested** |
-| A stop during a wave: every builder aborted, no PR, no further wave | **not tested** |
-| Delegating `D` alone while the spec runs is refused with the spec sentence | **not tested** |
-| The public logs, job outputs and artifacts searched for ticket text: none | **not tested** |
+| Waves `A`, then `B` and `C` (planner notes on the spec, two builder jobs in parallel), then `D`; one PR closing all five; spec and tickets In Review | **passed**: BAZ-120, runs [46925414781](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46925414781), [46926691380](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46926691380) (BAZ-123 triaged in its builder), [46928355235](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46928355235); [PR 13](https://github.com/amitbaz/sandcastle-dummy/pull/13), CI green |
+| The `B` and `C` conflict is resolved by the merger agent, and the spec branch has four `Factory-Ticket` trailers | **passed**: conflict in `src/greet.ts` and its test resolved. Git appended `# Conflicts` lines after the trailer in one merge message; it still reads as merged |
+| `inverseRelations` returns the blockers set in Linear | **passed**, with blockers set through Linear's MCP rather than its UI |
+| A second spec where one ticket's description asks a question the agent cannot settle: the others are built, one elicitation, then a reply finishes it | **passed on the second try**. BAZ-125: the planner told the builder to use a placeholder, so nothing was asked ([PR 14](https://github.com/amitbaz/sandcastle-dummy/pull/14), to be closed); fixed in `prompts/plan.md`. BAZ-128: BAZ-130 built and merged, BAZ-131 set aside, one question in the spec's session (run [46933909374](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46933909374)); the reply rebuilt only BAZ-131 and opened [PR 15](https://github.com/amitbaz/sandcastle-dummy/pull/15) with the given slogan (run [46939441680](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46939441680)) |
+| A stop during a wave: every builder aborted, no PR, no further wave | **passed**: BAZ-129, run [46936334232](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46936334232). Delegate removed while both builders ran; each reported `stopped` within 10 s, merge reported `stopped`, no PR, spec and tickets back in Todo, "Stopped." in the session |
+| Delegating `D` alone while the spec runs is refused with the spec sentence | **passed**: BAZ-124 got "Its spec BAZ-120 is being built by me…"; duplicate dispatches of the spec skipped with no writes |
+| The public logs, job outputs and artifacts searched for ticket text: none | **failed, known issue**: `actions/checkout` with `fetch-depth: 0` prints every `factory/…` branch, and branch names carry ticket-title slugs. Also true on `main` before specs. No descriptions, notes, questions or replies found in the logs of all eight runs |
 | Cancelling a spec run in GitHub during build: the merge job's `if: cancelled()` steps download the outcomes and run merge, which dispatches nothing. Check that the built tickets and the spec are back in their prior state (for example Todo) and the spec's session shows "The run was cancelled." The cancel path must finish within the runner's time limit for a cancelled run, which is not verified. If it does not run, the spec stays In Progress and silent: move it to Todo and reply. | **not tested** |
