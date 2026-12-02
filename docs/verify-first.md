@@ -33,3 +33,12 @@ The worker handled 7 events in 0.5 to 3.1 s, plus 2 stop events it ignores on pu
 Linear holds a reply while a run is going and delivers it when the run ends. After a stop the ticket is back in Todo, so that reply started a new run. Fixed in code by removing the delegate on stop, before the closing message; not yet retried with a real ticket.
 
 Not covered: if removing the delegate fails, or the GitHub job is cancelled, cleanup's error message can still release the reply.
+
+## App token (issue #5), not yet tested
+
+On a real repository with `FACTORY_APP_ID` and `FACTORY_APP_PRIVATE_KEY` set:
+
+| Check | Result |
+|---|---|
+| A finished run's PR is authored by `<app>[bot]`, its CI starts without approval, and the delegating person can approve it. | **not tested** |
+| A finished run pushes nothing new and opens a PR on a branch that an earlier partial run pushed with `GITHUB_TOKEN`: does the PR opened with the App token still start CI? | **not tested** |
