@@ -87,6 +87,8 @@ On `amitbaz/sandcastle-dummy`, with throwaway `spike-caller.yml` (`repository_di
 | `concurrency` with `queue: max`: two pending runs both wait and run in order | **pass**: with run 2 running, [run 3](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46905980473) (`n=5`, sent by hand) and run 4 (`n=2`, dispatched by run 2) were both `pending`. Run 3 started when run 2 finished, run 4 when run 3 finished. Nothing was cancelled. The workflow parser accepts `queue: max`, but actionlint does not know the key (`unexpected key "queue" for "concurrency" section`) |
 | The same without `queue: max`: which pending run is cancelled | The newest pending run replaces the older one: with `n=5` running, [`n=6`](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906950015) was **cancelled** when `n=7` arrived, and [`n=7`](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906992673) ran after [`n=5`](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906906407) |
 
+Known limit: `getChildren` reads the first 50 sub-issues. A spec with more builds only those 50, and the query's complexity at that size has not been checked against Linear's limit.
+
 Known issue: a cancel during the merge job's own setup, or during "Merge the wave" before the push, leaves the built tickets In Progress (cleanup restores only the spec). Move them to Todo by hand.
 
 Two things the spike showed that the plan has to account for:

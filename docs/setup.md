@@ -200,15 +200,16 @@ A spec is a delegated issue that has at least one open sub-issue. Its sub-issues
 | You cancel the run in GitHub | The built tickets and the spec go back to their state and the session says "The run was cancelled." Not yet proven on a real run (see `docs/verify-first.md`). |
 | You delegate a ticket of a spec while the spec is being built | No run. The session says the spec run will build it. |
 | You delegate a ticket whose blockers are not Done or Canceled | No run. The session names the blockers and suggests delegating the spec. |
-| You delegate a spec with every ticket merged and its PR open | No run. The session links to the PR. |
+| You delegate a spec with every ticket merged and its PR open | Nothing is built, merged or pushed, and the spec does not move. The session links to the PR. |
 | A spec has no `repo:` label, or two | No run, as for a ticket. |
-| A job crashes or times out | Its cleanup restores what it moved and the session shows an error with the run link. A builder that crashed is set aside as failed. Reply to try again. |
+| A job crashes or times out | Its cleanup restores what it moved and the session shows an error with the run link. A builder that crashed is set aside as failed. Reply to try again. A merge job, or a later wave's start job, that dies before the factory starts is the exception: see "If something goes wrong". |
 
 A spec run needs no change to setup: the same caller workflow, secrets and labels. The wave dispatch uses the workflow's own token, so the caller keeps `contents: write` (the example has it). A private repository on a free plan runs at most 20 jobs at once, which caps how many builders run in parallel. The planner runs on Sonnet and the merger on Opus.
 
 ## If something goes wrong
 
 - **The runner died and the ticket stays In Progress.** Move the ticket to Todo and reply in the session.
+- **A spec run went silent and the spec stays In Progress.** A merge job, or the start job of a later wave, died before the factory started (for example the runner was lost during setup), so nothing restored the spec and the session shows no error. A reply then only says the spec is In Progress. Move the spec to Todo and reply in the session; merged tickets are skipped.
 - **The session says "Asked … to start" and nothing follows.** The caller workflow is not on the default branch, Actions are disabled in the repository, or the run was skipped: its log in the Actions tab then has a line starting with `skipped:` that says why.
 
 ## Before you rely on it
