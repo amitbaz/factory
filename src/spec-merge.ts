@@ -1,15 +1,27 @@
 // The merge role: merges a wave's built tickets into the spec branch, in their order under the spec,
 // then starts the next wave or ends the spec. "Merged" is read from the spec branch's trailers only.
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { planWave } from "./graph.ts";
 import { pickStates, type Child } from "./linear.ts";
 import { chooseBranch } from "./outcome.ts";
 import { buildMergePrompt } from "./prompt.ts";
 import { leaveInProgress, sessionStopped, type Payload, type RunState, type SpecCarry } from "./run.ts";
-import type { BuildOutcome } from "./spec-build.ts";
+import { buildOutcomeSchema, type BuildOutcome } from "./spec-build.ts";
 import { finishSpec, type Finish } from "./spec-finish.ts";
 import { MERGE_TIMEOUT_MS, mergeSchema, oursOf, type SpecDeps, type WaveEntry } from "./spec-start.ts";
 import { mergeMessage, outcomeComment } from "./spec-text.ts";
 import { createWatch } from "./watch.ts";
+
+// One file per builder. A builder that crashed left none, and an unreadable one counts the same:
+// its ticket has no outcome.
+export function readOutcomes(dir: string): BuildOutcome[] {
+  let files: string[];
+  try { files = readdirSync(dir).filter((f) => f.endsWith(".json")); } catch { return []; }
+  return files.flatMap((f) => {
+    try { return [buildOutcomeSchema.parse(JSON.parse(readFileSync(join(dir, f), "utf8")))]; } catch { return []; }
+  });
+}
 
 export async function mergeWave(
   payload: Payload, wave: WaveEntry[], carry: SpecCarry, outcomes: BuildOutcome[], deps: SpecDeps,

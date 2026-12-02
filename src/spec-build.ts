@@ -1,5 +1,6 @@
 // The build role: one ticket of a spec's wave, on its own runner. Triage when it needs it, then
 // implement on the ticket branch cut from the spec branch. The spec's session hears from the merge job.
+import { z } from "zod";
 import { hasReadyLabel } from "./conditions.ts";
 import { pickStates } from "./linear.ts";
 import { chooseBranch, decideOutcome, type Outcome } from "./outcome.ts";
@@ -11,7 +12,10 @@ import { triage } from "./triage.ts";
 import { createWatch } from "./watch.ts";
 
 // Ids and a fixed kind only: this is the build job's artifact.
-export type BuildOutcome = { issueId: string; kind: "built" | "set-aside" | "stopped"; priorStateId: string };
+export const buildOutcomeSchema = z.object({
+  issueId: z.uuid(), kind: z.enum(["built", "set-aside", "stopped"]), priorStateId: z.uuid(),
+});
+export type BuildOutcome = z.infer<typeof buildOutcomeSchema>;
 
 // What a person reads on the ticket when it is set aside.
 const asked = (o: Outcome) =>

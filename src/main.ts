@@ -1,6 +1,6 @@
 import { secrets } from "./secrets.ts"; // first
 import { execFileSync } from "node:child_process";
-import { readdirSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeCode, Output, run } from "@ai-hero/sandcastle";
 import { bwrap } from "@ai-hero/sandcastle/sandboxes/bwrap";
@@ -12,8 +12,11 @@ import { muted } from "./mute.ts";
 import { resultSchema } from "./outcome.ts";
 import { setupCommand } from "./prompt.ts";
 import { IMPLEMENT_TIMEOUT_MS } from "./implement.ts";
-import { bindLinear, payloadSchema, runTicket } from "./run.ts";
+import { bindLinear, payloadSchema } from "./run.ts";
 import { describeError, SafeError } from "./safe-error.ts";
+import { buildTicket } from "./spec-build.ts";
+import { mergeWave, readOutcomes } from "./spec-merge.ts";
+import { MERGE_TIMEOUT_MS, mergeSchema, PLAN_TIMEOUT_MS, planSchema, startRun, type SpecDeps } from "./spec-start.ts";
 import { TRIAGE_TIMEOUT_MS, triageSchema } from "./triage.ts";
 
 // Step names and error classes only: this log is public on public repositories.
@@ -28,6 +31,15 @@ function fail(err: unknown): never {
 process.on("uncaughtException", fail);
 
 const text = z.string().min(1);
+// Ids only: these come from the start job's outputs.
+const waveEntry = z.object({ issueId: z.uuid(), identifier: text, notesCommentId: z.uuid().nullable() });
+const json = <T>(schema: z.ZodType<T>) => text.transform((s) => JSON.parse(s)).pipe(schema);
+
+// Renamed into place, so a cancelled job never leaves half a file for the next reader.
+function writeJson(path: string, value: unknown) {
+  writeFileSync(`${path}.new`, JSON.stringify(value));
+  renameSync(`${path}.new`, path);
+}
 
 async function main() {
   const { linearClientId, linearClientSecret, claudeToken, ghToken, appId, appKey } = z.object({
@@ -38,6 +50,7 @@ async function main() {
   const env = z.object({
     PAYLOAD: text, TARGET_DIR: text, DEFAULT_BRANCH: text, FACTORY_NODE_BIN: text, RUNNER_TEMP: text,
     GITHUB_REPOSITORY: text, GITHUB_SERVER_URL: text, GITHUB_RUN_ID: text,
+    FACTORY_ROLE: z.enum(["start", "build", "merge"]).default("start"),
   }).parse(process.env);
   const payload = payloadSchema.parse(JSON.parse(env.PAYLOAD));
 
@@ -85,19 +98,15 @@ async function main() {
     signal,
   })).output);
 
-  return runTicket(payload, {
+  const deps: SpecDeps = {
     linear: bindLinear(createLinear({ clientId: linearClientId, clientSecret: linearClientSecret })),
     git: createGit(config, gh),
     pr: createPr(config, gh),
     runImplement: (a) => runSandboxed(a, resultSchema, IMPLEMENT_TIMEOUT_MS),
     runTriage: (a) => runSandboxed(a, triageSchema, TRIAGE_TIMEOUT_MS),
-    state: {
-      // Renamed into place, so a cancelled job never leaves half a file for cleanup.
-      write(s) {
-        writeFileSync(`${statePath}.new`, JSON.stringify(s));
-        renameSync(`${statePath}.new`, statePath);
-      },
-    },
+    runPlan: (a) => runSandboxed(a, planSchema, PLAN_TIMEOUT_MS),
+    runMerge: (a) => runSandboxed(a, mergeSchema, MERGE_TIMEOUT_MS),
+    state: { write: (s) => writeJson(statePath, s) },
     setup: setupCommand(readdirSync(env.TARGET_DIR), env.FACTORY_NODE_BIN),
     repo: env.GITHUB_REPOSITORY,
     runUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
@@ -112,7 +121,31 @@ async function main() {
       if (!t) throw new SafeError("GitHub App is not installed on this repository");
       return t;
     } : undefined,
-  });
+    defaultBranch: env.DEFAULT_BRANCH,
+  };
+
+  switch (env.FACTORY_ROLE) {
+    case "start": {
+      const { GITHUB_OUTPUT } = z.object({ GITHUB_OUTPUT: text }).parse(process.env);
+      const r = await startRun(payload, deps);
+      // Ids only: job outputs can show in the public log.
+      appendFileSync(GITHUB_OUTPUT, r.mode === "wave"
+        ? `mode=wave\nwave=${JSON.stringify(r.wave)}\nspec=${JSON.stringify(r.spec)}\n`
+        : `mode=${r.mode}\n`);
+      return r.mode === "wave" ? r.mode : r.result;
+    }
+    case "build": {
+      const { TICKET } = z.object({ TICKET: json(waveEntry) }).parse(process.env);
+      const outcomePath = join(env.RUNNER_TEMP, `outcome-${TICKET.issueId}.json`);
+      return (await buildTicket(payload, TICKET, { ...deps, outcome: { write: (o) => writeJson(outcomePath, o) } })).kind;
+    }
+    case "merge": {
+      const { WAVE, SPEC, OUTCOMES_DIR } = z.object({
+        WAVE: json(z.array(waveEntry)), SPEC: json(payloadSchema.shape.spec.unwrap()), OUTCOMES_DIR: text,
+      }).parse(process.env);
+      return mergeWave(payload, WAVE, SPEC, readOutcomes(OUTCOMES_DIR), deps);
+    }
+  }
 }
 
 main().then((result) => {

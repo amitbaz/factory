@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { BuildOutcome } from "../src/spec-build.ts";
-import { mergeWave } from "../src/spec-merge.ts";
+import { mergeWave, readOutcomes } from "../src/spec-merge.ts";
 import { outcomeComment } from "../src/spec-text.ts";
 import { HOSTILE, IN_PROGRESS, ME, PR_URL, SPEC_BRANCH, SPEC_ID, TODO, payload, specWorld, uuid } from "./spec-fakes.ts";
 
@@ -189,4 +192,17 @@ test("dispatch payload holds ids only", async () => {
   assert.deepEqual(t.w.dispatched, [next()]);
   const json = JSON.stringify(t.w.dispatched);
   for (const part of HOSTILE.split(/\s+/)) assert.ok(!json.includes(part), part);
+});
+
+test("readOutcomes: every valid outcome file; unreadable ones and a missing directory count as none", () => {
+  const dir = mkdtempSync(join(tmpdir(), "outcomes-"));
+  const a = { issueId: uuid(1), kind: "built", priorStateId: uuid(2) };
+  const b = { issueId: uuid(3), kind: "set-aside", priorStateId: uuid(2) };
+  writeFileSync(join(dir, `outcome-${a.issueId}.json`), JSON.stringify(a));
+  writeFileSync(join(dir, `outcome-${b.issueId}.json`), JSON.stringify(b));
+  writeFileSync(join(dir, "half.json"), '{"issueId":');
+  writeFileSync(join(dir, "text.json"), JSON.stringify({ ...a, kind: HOSTILE }));
+  writeFileSync(join(dir, "other.txt"), JSON.stringify(a));
+  assert.deepEqual(readOutcomes(dir).sort((x, y) => x.issueId.localeCompare(y.issueId)), [a, b]);
+  assert.deepEqual(readOutcomes(join(dir, "missing")), []);
 });

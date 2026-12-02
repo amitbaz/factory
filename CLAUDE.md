@@ -10,7 +10,7 @@ node --import tsx --test test/run.test.ts                         # one file
 node --import tsx --test --test-name-pattern "stop" test/run.test.ts   # one test
 npm run typecheck
 npx wrangler deploy --dry-run                                     # worker still bundles
-actionlint                                                        # complains only about job.workflow_repository / job.workflow_sha, which work
+actionlint                                                        # complains only about job.workflow_repository / job.workflow_sha and concurrency's queue key, which work
 ```
 
 There is no build step and no linter. TypeScript runs directly through tsx, so local imports carry the `.ts` extension.
