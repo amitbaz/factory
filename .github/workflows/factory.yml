@@ -168,9 +168,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      # The cancel path: after a cancel this job still starts, but steps without a status check are skipped.
+      # The cancel path, for a cancel while this job runs: steps without a status check are then skipped.
       # These only restore the built tickets and the spec; mergeWave merges and dispatches nothing.
       # First, so a cancel during the merge step below is left to cleanup instead.
+      # A cancel during build is different: this job starts afterwards with cancelled() false, so the
+      # normal steps run and RUN_CANCELLED comes from the builders' result.
       - if: cancelled()
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -255,6 +257,7 @@ jobs:
         working-directory: factory
         env:
           FACTORY_ROLE: merge
+          RUN_CANCELLED: ${{ needs.build.result == 'cancelled' }}
           LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
           LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
