@@ -73,7 +73,7 @@ export type RunDeps = {
     trailers(branch: string): Promise<string[]>;
     contains(branch: string, ref: string): Promise<boolean>;
     deleteRemote(branch: string, token?: string): Promise<void>;
-    dispatch(payload: object): Promise<void>;
+    dispatch(payload: Payload): Promise<void>;
   };
   pr: {
     create(a: { branch: string; title: string; body: string }, token?: string): Promise<string>;

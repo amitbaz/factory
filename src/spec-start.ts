@@ -3,10 +3,10 @@
 import { z } from "zod";
 import { checkConditions, hasReadyLabel, sameRepo } from "./conditions.ts";
 import { planWave } from "./graph.ts";
-import { pickStates } from "./linear.ts";
+import { pickStates, type Child } from "./linear.ts";
 import { chooseBranch } from "./outcome.ts";
 import { buildMergePrompt, buildPlanPrompt } from "./prompt.ts";
-import { runTicket, sessionStopped, type AgentInput, type Payload, type RunDeps, type RunState, type SpecCarry } from "./run.ts";
+import { runTicket, sessionStopped, type AgentInput, type Linear, type Payload, type RunDeps, type RunState, type SpecCarry } from "./run.ts";
 import { finishSpec, type Finish } from "./spec-finish.ts";
 import { latestOutcome, notesComment } from "./spec-text.ts";
 import { createWatch } from "./watch.ts";
@@ -33,6 +33,16 @@ export type SpecDeps = RunDeps & {
 };
 
 const finished = (type: string) => type === "completed" || type === "canceled";
+
+// A started ticket this spec built but has not merged is the spec's own, not busy elsewhere.
+export async function oursOf(children: Child[], merged: Set<string>, me: string, linear: Pick<Linear, "getTicket">) {
+  const ours = new Set<string>();
+  for (const c of children) {
+    if (c.state.type === "started" && !merged.has(c.id)
+      && latestOutcome((await linear.getTicket(c.id)).comments, me)?.kind === "built") ours.add(c.id);
+  }
+  return ours;
+}
 
 export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartResult> {
   const { linear, git } = deps;
@@ -107,13 +117,7 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
     await git.push(choice.branch);
 
     const merged = new Set(await git.trailers(choice.branch));
-    // A started ticket this spec built but has not merged is the spec's own, not busy elsewhere.
-    const ours = new Set<string>();
-    for (const c of children) {
-      if (c.state.type === "started" && !merged.has(c.id)
-        && latestOutcome((await linear.getTicket(c.id)).comments, me)?.kind === "built") ours.add(c.id);
-    }
-    const graph = planWave(children, { merged, setAside: new Set(carry.setAside), ours });
+    const graph = planWave(children, { merged, setAside: new Set(carry.setAside), ours: await oursOf(children, merged, me, linear) });
 
     if (!payload.spec && graph.done && choice.openPr !== null) {
       await linear.postActivity(sessionId, {

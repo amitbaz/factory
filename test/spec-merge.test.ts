@@ -1,0 +1,173 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { BuildOutcome } from "../src/spec-build.ts";
+import { mergeWave } from "../src/spec-merge.ts";
+import { outcomeComment } from "../src/spec-text.ts";
+import { HOSTILE, IN_PROGRESS, ME, PR_URL, SPEC_BRANCH, SPEC_ID, TODO, payload, specWorld, uuid } from "./spec-fakes.ts";
+
+const carry = { priorStateId: "todo", setAside: [] as string[] };
+const p = { ...payload, spec: carry };
+const MIN = 60_000;
+const entry = (n: number) => ({ issueId: uuid(n), identifier: `SPEC-${n}`, notesCommentId: null });
+const out = (n: number, kind: BuildOutcome["kind"] = "built"): BuildOutcome => ({ issueId: uuid(n), kind, priorStateId: "todo" });
+const br = (n: number) => `amy/spec-${n}`;
+
+// A wave just built: the spec In Progress, its branch on origin, each built ticket In Progress with its branch pushed.
+function merging(built: number[]) {
+  const t = specWorld();
+  t.w.tickets[SPEC_ID].state = IN_PROGRESS;
+  t.w.remote.add(SPEC_BRANCH);
+  for (const n of built) {
+    t.w.tickets[uuid(n)].state = IN_PROGRESS;
+    t.w.tickets[uuid(n)].comments.push({ author: "f", authorId: ME, body: outcomeComment("built", `Did ${n}.`), createdAt: "2026-12-01T09:00:00.000Z" });
+    t.w.remote.add(br(n));
+  }
+  return t;
+}
+const next = (setAside: string[] = []) => ({ ...payload, spec: { priorStateId: "todo", setAside } });
+
+test("one built ticket: plain merge, pushed, branch deleted, next wave dispatched with the original requestedAt", async () => {
+  const t = merging([2]);
+  t.w.children = [uuid(2), uuid(3)];
+  assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], t.deps), "wave");
+  assert.deepEqual(t.w.calls, [
+    "save:SPEC-1:false", `track:${SPEC_BRANCH}`, `track:${br(2)}`, `merge:${SPEC_BRANCH}<${br(2)}`,
+    `push:${SPEC_BRANCH}`, `delete:${br(2)}`, "thought", "dispatch", "save:SPEC-1:true",
+  ]);
+  assert.deepEqual(t.w.saved[0], { issueId: SPEC_ID, sessionId: payload.sessionId, todoStateId: "todo", inProgressStateId: "prog", reported: false });
+  assert.deepEqual(t.w.trailers[SPEC_BRANCH], [uuid(2)]);
+  assert.equal(t.last().body, "Merged SPEC-2. Next: SPEC-3.");
+  assert.deepEqual(t.w.dispatched, [next()]);
+  assert.equal(t.w.tickets[uuid(2)].state.id, "prog");
+});
+
+test("two built tickets: merger agent with items in sortOrder and exact messages", async () => {
+  const t = merging([2, 4]);
+  t.w.mergeAgent = async () => { t.w.trailers[SPEC_BRANCH] = [uuid(2), uuid(4)]; return { unmergedReason: "" }; };
+  assert.equal(await mergeWave(p, [entry(4), entry(2)], carry, [out(4), out(2)], t.deps), "wave");
+  assert.deepEqual(t.w.calls, [
+    "save:SPEC-1:false", `track:${SPEC_BRANCH}`, `track:${br(2)}`, `track:${br(4)}`, `merge-agent:${SPEC_BRANCH}`,
+    `push:${SPEC_BRANCH}`, `delete:${br(2)}`, `delete:${br(4)}`, "thought", "dispatch", "save:SPEC-1:true",
+  ]);
+  const prompt = t.w.agentInputs[0].prompt;
+  assert.ok(prompt.includes(`INTO\n${SPEC_BRANCH}\n`));
+  assert.ok(prompt.includes([
+    `1. git merge --no-ff -m "Merge SPEC-2" -m "Factory-Ticket: ${uuid(2)}" ${br(2)}`,
+    `2. git merge --no-ff -m "Merge SPEC-4" -m "Factory-Ticket: ${uuid(4)}" ${br(4)}`,
+  ].join("\n")));
+  assert.equal(t.last().body, "Merged SPEC-2, SPEC-4. Next: SPEC-3.");
+  assert.equal(t.w.timers.size, 0);
+});
+
+test("not merged: comment, restored to its prior state, set aside, dependents not dispatched", async () => {
+  const t = merging([2, 4]);
+  t.w.mergeAgent = async () => { t.w.trailers[SPEC_BRANCH] = [uuid(4)]; return { unmergedReason: "SPEC-2 conflicts in a.ts." }; };
+  assert.equal(await mergeWave(p, [entry(2), entry(4)], carry, [out(2), out(4)], t.deps), "stuck");
+  assert.deepEqual(t.w.calls, [
+    "save:SPEC-1:false", `track:${SPEC_BRANCH}`, `track:${br(2)}`, `track:${br(4)}`, `merge-agent:${SPEC_BRANCH}`,
+    "state:SPEC-2:todo", "comment:SPEC-2", `push:${SPEC_BRANCH}`, `delete:${br(4)}`,
+    "state:SPEC-1:todo", "elicitation", "save:SPEC-1:true",
+  ]);
+  assert.equal(t.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("not merged", "SPEC-2 conflicts in a.ts."));
+  assert.equal(t.last().body, "SPEC-2 (not merged): SPEC-2 conflicts in a.ts.\n\nWaiting: SPEC-3.\n\nReply to continue the spec.");
+  assert.deepEqual(t.w.dispatched, []);
+
+  // A one-ticket wave whose merge conflicts; the comment failing does not block the restore.
+  const o = merging([2]);
+  o.w.mergeOk[br(2)] = false;
+  o.w.fail.add("comment");
+  assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], o.deps), "wave");
+  assert.equal(o.w.tickets[uuid(2)].state.id, "todo");
+  assert.ok(o.w.logs.includes("posting the outcome"));
+  assert.ok(!o.w.calls.some((c) => c.startsWith("delete:")));
+  assert.deepEqual(o.w.dispatched, [next([uuid(2)])]);
+  assert.equal(o.last().body, "Next: SPEC-4.");
+
+  const c = merging([2]);
+  c.w.mergeOk[br(2)] = false;
+  await mergeWave(p, [entry(2)], carry, [out(2)], c.deps);
+  assert.equal(c.w.tickets[uuid(2)].comments.at(-1)!.body,
+    outcomeComment("not merged", "Its branch could not be merged into the spec branch."));
+});
+
+test("set-aside carried to the next dispatch", async () => {
+  const t = merging([2]);
+  const earlier = uuid(50);
+  assert.equal(await mergeWave(p, [entry(2), entry(4)], { ...carry, setAside: [earlier] }, [out(2), out(4, "set-aside")], t.deps), "wave");
+  assert.deepEqual(t.w.dispatched, [next([earlier, uuid(4)])]);
+  assert.ok(!t.w.calls.includes("comment:SPEC-4"));
+  assert.equal(t.last().body, "Merged SPEC-2. Next: SPEC-3.");
+});
+
+test("missing outcome: failed comment, set aside", async () => {
+  const t = merging([2]);
+  assert.equal(await mergeWave(p, [entry(2), entry(4)], carry, [out(2)], t.deps), "wave");
+  assert.equal(t.w.tickets[uuid(4)].comments.at(-1)!.body, outcomeComment("failed", "The builder job ended without a result."));
+  assert.deepEqual(t.w.calls.slice(0, 2), ["save:SPEC-1:false", "comment:SPEC-4"]);
+  assert.deepEqual(t.w.dispatched, [next([uuid(4)])]);
+});
+
+test("one ticket stopped by a person, spec running: set aside, the rest merged", async () => {
+  const t = merging([4]);
+  t.w.tickets[uuid(2)].state = TODO;
+  assert.equal(await mergeWave(p, [entry(2), entry(4)], carry, [out(2, "stopped"), out(4)], t.deps), "stuck");
+  assert.ok(t.w.calls.includes(`merge:${SPEC_BRANCH}<${br(4)}`));
+  assert.ok(!t.w.calls.includes("comment:SPEC-2"));
+  assert.ok(!t.w.calls.includes(`track:${br(2)}`));
+  assert.deepEqual(t.w.trailers[SPEC_BRANCH], [uuid(4)]);
+  assert.equal(t.last().type, "elicitation");
+});
+
+test("last wave: done finishes with the PR, no dispatch", async () => {
+  const t = merging([3]);
+  for (const n of [2, 4]) t.w.tickets[uuid(n)].state = IN_PROGRESS;
+  t.w.trailers[SPEC_BRANCH] = [uuid(2), uuid(4)];
+  assert.equal(await mergeWave(p, [entry(3)], carry, [out(3)], t.deps), "done");
+  assert.deepEqual(t.w.calls, [
+    "save:SPEC-1:false", `track:${SPEC_BRANCH}`, `track:${br(3)}`, `merge:${SPEC_BRANCH}<${br(3)}`, `push:${SPEC_BRANCH}`, `delete:${br(3)}`,
+    `pr:create:${SPEC_BRANCH}`, "state:SPEC-2:rev", "state:SPEC-3:rev", "state:SPEC-4:rev", "state:SPEC-1:rev", "response", "save:SPEC-1:true",
+  ]);
+  assert.equal(t.last().body, `Built SPEC-2, SPEC-3, SPEC-4.\n\n${PR_URL}`);
+  assert.deepEqual(t.w.dispatched, []);
+});
+
+test("stop: built tickets restored, no merge, no PR, no dispatch, delegate removed before the closing message", async () => {
+  const t = merging([2, 4]);
+  t.w.session.stopRequestedAt = "2026-12-01T09:59:30.000Z";
+  assert.equal(await mergeWave(p, [entry(2), entry(4)], carry, [out(2), out(4)], t.deps), "stopped");
+  assert.deepEqual(t.w.calls, [
+    "save:SPEC-1:false", "state:SPEC-2:todo", "state:SPEC-4:todo", "state:SPEC-1:todo", "undelegate:SPEC-1", "response", "save:SPEC-1:true",
+  ]);
+
+  // A stop while the merger agent runs: nothing pushed.
+  const a = merging([2, 4]);
+  a.w.mergeAgent = async () => {
+    a.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z";
+    await a.w.advance(2 * MIN);
+    assert.equal(a.w.agentSignal?.aborted, true);
+    throw new Error("aborted");
+  };
+  assert.equal(await mergeWave(p, [entry(2), entry(4)], carry, [out(2), out(4)], a.deps), "stopped");
+  assert.deepEqual(a.w.calls.slice(-7), [
+    `merge-agent:${SPEC_BRANCH}`, "state:SPEC-2:todo", "state:SPEC-4:todo", "state:SPEC-1:todo", "undelegate:SPEC-1", "response", "save:SPEC-1:true",
+  ]);
+  assert.ok(!a.w.calls.some((c) => c.startsWith("push:") || c === "dispatch"));
+});
+
+test("the spec branch cannot be pushed: failed, nothing deleted or dispatched", async () => {
+  const t = merging([2]);
+  t.w.fail.add("push");
+  assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], t.deps), "failed");
+  assert.deepEqual(t.w.calls.slice(-4), [`push:${SPEC_BRANCH}`, "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
+  assert.match(t.last().body, /^The merged tickets could not be pushed\.\n\nRun: /);
+  assert.deepEqual(t.w.dispatched, []);
+});
+
+test("dispatch payload holds ids only", async () => {
+  const t = merging([2]);
+  for (const id of [SPEC_ID, uuid(2), uuid(3), uuid(4)]) Object.assign(t.w.tickets[id], { title: HOSTILE, description: HOSTILE });
+  await mergeWave(p, [entry(2)], carry, [out(2)], t.deps);
+  assert.deepEqual(t.w.dispatched, [next()]);
+  const json = JSON.stringify(t.w.dispatched);
+  for (const part of HOSTILE.split(/\s+/)) assert.ok(!json.includes(part), part);
+});

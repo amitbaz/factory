@@ -76,7 +76,7 @@ export function specWorld() {
     plan: async (): Promise<Awaited<ReturnType<SpecDeps["runPlan"]>>> => ({ notes: "Call it blockedOn.", holdBack: [] }),
     mergeAgent: async (): Promise<Awaited<ReturnType<SpecDeps["runMerge"]>>> => ({ unmergedReason: "" }),
     outcomes: [] as BuildOutcome[],
-    dispatched: [] as object[],
+    dispatched: [] as Payload[],
     tokens: [] as (string | undefined)[],
     prArgs: [] as { title: string; body: string }[],
     async advance(ms: number) {
