@@ -75,6 +75,8 @@ Known gap: if the best-effort comment on a needs-info outcome fails, the session
 
 ## Spec waves
 
+### The workflow spike
+
 On `amitbaz/sandcastle-dummy`, with throwaway `spike-caller.yml` (`repository_dispatch` `spike-wave`, calls `./.github/workflows/spike-waves.yml`) and `spike-waves.yml` (`workflow_call`: `start`, a two-leg `build` matrix where leg `b` fails after uploading, `merge`) on the default branch, on 2026-12-02. Both files are removed again. `repository_dispatch` runs only the default branch's workflows, so the spike could not live on a branch.
 
 | Check | Result |
@@ -84,7 +86,6 @@ On `amitbaz/sandcastle-dummy`, with throwaway `spike-caller.yml` (`repository_di
 | A dispatch with `GITHUB_TOKEN` (`contents: write` on the caller) starts the next run | **pass**: `merge` of run 1 dispatched `n=1`, which started [run 2](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46905919291) as a `repository_dispatch` run. Run 2 dispatched `n=2` the same way ([run 4](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906196054)); `n>=2` did not dispatch. `n` reached the script through `env` and went out as a number with `-F` |
 | `concurrency` with `queue: max`: two pending runs both wait and run in order | **pass**: with run 2 running, [run 3](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46905980473) (`n=5`, sent by hand) and run 4 (`n=2`, dispatched by run 2) were both `pending`. Run 3 started when run 2 finished, run 4 when run 3 finished. Nothing was cancelled. The workflow parser accepts `queue: max`, but actionlint does not know the key (`unexpected key "queue" for "concurrency" section`) |
 | The same without `queue: max`: which pending run is cancelled | The newest pending run replaces the older one: with `n=5` running, [`n=6`](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906950015) was **cancelled** when `n=7` arrived, and [`n=7`](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906992673) ran after [`n=5`](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906906407) |
-| Cancelling a spec run in GitHub during build: the merge job's `if: cancelled()` steps download the outcomes and run merge, which dispatches nothing. Check that the built tickets and the spec are back in their prior state (for example Todo) and the spec's session shows "The run was cancelled." The cancel path must finish within the runner's time limit for a cancelled run, which is not verified. If it does not run, the spec stays In Progress and silent: move it to Todo and reply. | **not tested** |
 
 Known issue: a cancel during the merge job's own setup, or during "Merge the wave" before the push, leaves the built tickets In Progress (cleanup restores only the spec). Move them to Todo by hand.
 
@@ -92,3 +93,20 @@ Two things the spike showed that the plan has to account for:
 
 - `download-artifact` with `merge-multiple: true` puts every artifact into one directory. Both legs wrote `outcome.json`, so only one survived (`{"id": "b"}`) even though two artifacts were found. Give each leg's file a name that carries its id, or skip `merge-multiple`.
 - A push that adds a file whose only trigger is `workflow_call` makes GitHub show one failed run for that file ("workflow file issue"). It is noise from the push, not from the dispatch runs.
+
+### Real tickets
+
+On `amitbaz/sandcastle-dummy`, with the caller pointed at `factory.yml@spec-implement` and the worker deployed from this branch. Each row gets its result and run links when it is run.
+
+The spec: four sub-issues. `A`; `B` and `C` blocked by `A`, touching the same file; `D` blocked by `B` and `C`; `C` without `ready-for-agent`.
+
+| Check | Result |
+|---|---|
+| Waves `A`, then `B` and `C` (planner notes on the spec, two builder jobs in parallel), then `D`; one PR closing all five; spec and tickets In Review | **not tested** |
+| The `B` and `C` conflict is resolved by the merger agent, and the spec branch has four `Factory-Ticket` trailers | **not tested** |
+| `inverseRelations` returns the blockers set in Linear's UI | **not tested** |
+| A second spec where one ticket's description asks a question the agent cannot settle: the others are built, one elicitation, then a reply finishes it | **not tested** |
+| A stop during a wave: every builder aborted, no PR, no further wave | **not tested** |
+| Delegating `D` alone while the spec runs is refused with the spec sentence | **not tested** |
+| The public logs, job outputs and artifacts searched for ticket text: none | **not tested** |
+| Cancelling a spec run in GitHub during build: the merge job's `if: cancelled()` steps download the outcomes and run merge, which dispatches nothing. Check that the built tickets and the spec are back in their prior state (for example Todo) and the spec's session shows "The run was cancelled." The cancel path must finish within the runner's time limit for a cancelled run, which is not verified. If it does not run, the spec stays In Progress and silent: move it to Todo and reply. | **not tested** |

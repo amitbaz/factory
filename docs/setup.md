@@ -159,6 +159,7 @@ Make one `repo:` label for each repository.
 1. Create a ticket. Give it the label `repo:owner/name` and a description of what you want. It can be in Backlog, Triage or Todo. It needs no `ready-for-agent` label: the factory triages it first, and adds the label itself when the ticket is ready.
 2. Set its **Delegate** to `factory`. The ticket must be created and saved first. Linear tells no one about a ticket still being written.
 3. A session opens on the ticket. After a few seconds it says the repository was asked to start, then the ticket moves to In Progress with a link to the run, which you can follow in the repository's Actions tab. The session says it is triaging, then that it is implementing.
+4. To build a whole spec, make a parent issue with the label `repo:owner/name`, and give it sub-issues. Set "blocked by" links between the sub-issues for the order they must be built in. The sub-issues need no `repo:` label. Delegate the parent issue to `factory`. The session says it is building the spec and lists the first wave. The run is a set of jobs in the Actions tab: `start`, one `build` job per ticket, and `merge`. When every ticket is merged, the factory opens one pull request that closes the spec and all its tickets.
 
 ## What happens
 
@@ -179,6 +180,32 @@ Make one `repo:` label for each repository.
 | You want changes on the open pull request | Write on the ticket what to change, move it to Todo, then reply in the session. The new run continues on the same pull request. |
 | You stop the session, take the ticket off `factory` or move it away from In Progress | The run stops within about a minute, no PR is opened, `factory` is taken off the ticket, and the session says so. Replies do not restart it: delegate the ticket to `factory` again. |
 
+### Specs
+
+A spec is a delegated issue that has at least one open sub-issue. Its sub-issues are its tickets. Only direct sub-issues count. The factory builds the tickets in waves: a wave is every ready ticket, at most 5, built at the same time. A ticket is ready when every ticket that blocks it inside the spec is merged, Done or Canceled. A blocker outside the spec must be Done or Canceled. The spec branch is the spec's Linear branch name; each wave is merged into it, one merge commit per ticket.
+
+| Situation | Result |
+|---|---|
+| Spec delegated | The spec moves to In Progress, the session links to the run and says it is building the spec. |
+| A wave starts | Each ticket in it moves to In Progress and the session lists the wave. With two or more tickets, a planner agent first posts notes for the wave as a comment on the spec, so the builders agree on names. It may hold a ticket back for a later wave. |
+| A ticket is built | A builder job runs the ticket on its own runner, with triage first if it lacks `ready-for-agent`. Its summary is posted as a comment on the ticket. |
+| A wave is merged | The built tickets are merged into the spec branch and pushed, and their ticket branches are deleted. With two or more tickets, a merger agent merges them, fixes conflicts and runs the repository's checks. The session says what merged and what is next, and the next wave starts. |
+| Every ticket merged | One pull request from the spec branch. Its title is the spec's title, its body has one section per ticket, and it closes the spec and every ticket. The spec and the tickets move to In Review, and the session links to the PR. |
+| A ticket gets stuck (question, needs information, needs a person, rejected, failed, or could not be merged) | The ticket and every ticket that depends on it are set aside. The others go on. When nothing more is ready, the session asks one question per set-aside ticket, and the spec and every unmerged ticket return to the state they had. Merged tickets stay In Progress. |
+| You reply to that question | A new spec run. Merged tickets are skipped. Each stuck ticket continues from its own branch with your reply in view. |
+| You move one ticket out of In Progress during a wave | That ticket's builder stops and the ticket is set aside. The others go on. |
+| A ticket is In Progress or In Review and not part of the current wave (you moved it, or it was delegated alone) | The spec run does not build it. Its dependents wait until it is Done or Canceled, and the closing message names it. |
+| A ticket is added to the spec during a run | The next wave picks it up. |
+| You stop the spec's session, take the spec off `factory`, or move it away from In Progress | Every builder stops and pushes its partial commits to its own branch. No PR is opened and no further wave starts. The unmerged tickets and the spec go back to their state, and the session says so. Delegate the spec again to restart. Stopping in Linear is the supported way to stop a spec. |
+| You cancel the run in GitHub | The built tickets and the spec go back to their state and the session says "The run was cancelled." Not yet proven on a real run (see `docs/verify-first.md`). |
+| You delegate a ticket of a spec while the spec is being built | No run. The session says the spec run will build it. |
+| You delegate a ticket whose blockers are not Done or Canceled | No run. The session names the blockers and suggests delegating the spec. |
+| You delegate a spec with every ticket merged and its PR open | No run. The session links to the PR. |
+| A spec has no `repo:` label, or two | No run, as for a ticket. |
+| A job crashes or times out | Its cleanup restores what it moved and the session shows an error with the run link. A builder that crashed is set aside as failed. Reply to try again. |
+
+A spec run needs no change to setup: the same caller workflow, secrets and labels. The wave dispatch uses the workflow's own token, so the caller keeps `contents: write` (the example has it). A private repository on a free plan runs at most 20 jobs at once, which caps how many builders run in parallel. The planner runs on Sonnet and the merger on Opus.
+
 ## If something goes wrong
 
 - **The runner died and the ticket stays In Progress.** Move the ticket to Todo and reply in the session.
@@ -193,6 +220,7 @@ Make one `repo:` label for each repository.
 - **The agent's network is open.** The sandbox hides your other files and every secret except the Claude token, but an agent following instructions planted in a ticket could still send the repository's code, or that token, to the internet. This is a known, accepted risk. Delegate only tickets you trust, and remember that anyone in the Linear workspace who can delegate can start a run.
 - **A malformed result fails the run.** If the agent's final answer cannot be read, the run is reported as failed. Reply in the session to try again.
 - **Changes to `.github/workflows` fail.** Neither the workflow's token nor the App's token may push them (the App has no Workflows permission on purpose), so such a run ends as an error.
+- **A spec's pull request holds every ticket's changes.** It is one diff for the whole spec, merged ticket by ticket, so read it by merge commit. Each ticket's summary is in the PR body.
 - **Pin the caller** to a release tag or a full commit SHA instead of `main` (step 6.4).
 
-The design is in [docs/superpowers/specs/2026-12-01-linear-implement-design.md](superpowers/specs/2026-12-01-linear-implement-design.md).
+The designs are in [docs/superpowers/specs/2026-12-01-linear-implement-design.md](superpowers/specs/2026-12-01-linear-implement-design.md) and, for specs, [docs/superpowers/specs/2026-12-02-spec-implement-design.md](superpowers/specs/2026-12-02-spec-implement-design.md).
