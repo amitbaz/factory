@@ -1,6 +1,9 @@
 export type Label = { name: string; parent: string | null };
 export type Checkable = { delegateId: string | null; stateType: string; labels: Label[] };
-export type Check = { ok: true; repo: string } | { ok: false; missing: string[] };
+export type Check = { ok: true; repo: string; ready: boolean } | { ok: false; missing: string[] };
+
+export const READY_LABEL = "ready-for-agent";
+export const hasReadyLabel = (labels: Label[]): boolean => labels.some((l) => l.name === READY_LABEL);
 
 const REPO = /^repo:([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/;
 
@@ -19,6 +22,8 @@ function repoOf(label: Label): string | null {
   return null;
 }
 
+const START_STATES = ["triage", "backlog", "unstarted"];
+
 // A run may be going, and moving the ticket stops it.
 const STARTED = "This ticket is In Progress or In Review. If a run is going, it did not get this message; " +
   "moving the ticket would stop it. To start a new run, move the ticket to Todo and reply.";
@@ -28,14 +33,12 @@ export function checkConditions(ticket: Checkable, appUserId: string): Check {
   const delegated = ticket.delegateId === appUserId;
   if (!delegated) missing.push("Delegate the ticket to this app.");
   if (delegated && ticket.stateType === "started") missing.push(STARTED);
-  else if (ticket.stateType !== "unstarted") missing.push("Move the ticket to Todo (an unstarted state).");
-  if (!ticket.labels.some((l) => l.name === "ready-for-agent"))
-    missing.push('Add the "ready-for-agent" label.');
+  else if (!START_STATES.includes(ticket.stateType)) missing.push("Move the ticket to Todo, Backlog or Triage.");
   const repos = ticket.labels.map(repoOf).filter((r): r is string => r !== null);
   if (repos.length === 0) missing.push("Add a repo label such as repo:owner/name.");
   if (repos.length > 1) missing.push(`Keep only one repo label (found ${repos.length}).`);
   if (missing.length > 0) return { ok: false, missing };
-  return { ok: true, repo: repos[0] };
+  return { ok: true, repo: repos[0], ready: hasReadyLabel(ticket.labels) };
 }
 
 export function sameRepo(a: string, b: string): boolean {

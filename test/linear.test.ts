@@ -134,6 +134,10 @@ test("leftStartedAfter counts anyone's later move from started to unstarted", as
   // other transitions do not count
   assert.equal(await ask({ ...after, toState: { type: "completed" } }), false);
   assert.equal(await ask({ ...after, fromState: null }), false);
+  // leaving started for triage or backlog counts, entering started does not
+  assert.equal(await ask({ ...after, toState: { type: "backlog" } }), true);
+  assert.equal(await ask({ ...after, toState: { type: "triage" } }), true);
+  assert.equal(await ask({ ...after, fromState: { type: "backlog" }, toState: { type: "started" } }), false);
 });
 
 const issue = {

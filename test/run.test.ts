@@ -125,7 +125,7 @@ test("conditions unmet at start: skipped, no writes", async () => {
   t.w.ticket.labels = [t.w.ticket.labels[1]];
   assert.equal(await t.run(), "skipped");
   assert.deepEqual(t.calls, []);
-  assert.deepEqual(t.logs, ["skipped: This ticket is In Progress or In Review. If a run is going, it did not get this message; moving the ticket would stop it. To start a new run, move the ticket to Todo and reply. Add the \"ready-for-agent\" label."]);
+  assert.deepEqual(t.logs, ["skipped: This ticket is In Progress or In Review. If a run is going, it did not get this message; moving the ticket would stop it. To start a new run, move the ticket to Todo and reply."]);
 });
 
 test("label names another repo: skipped, no writes", async () => {

@@ -159,7 +159,7 @@ export async function leftStartedAfter(gql: Gql, issueId: string, since: string)
     { id: issueId },
   );
   return issue.history.nodes.some((h) =>
-    h.fromState?.type === "started" && h.toState?.type === "unstarted" &&
+    h.fromState?.type === "started" && ["triage", "backlog", "unstarted"].includes(h.toState?.type ?? "") &&
     Date.parse(h.createdAt) > Date.parse(since));
 }
 
