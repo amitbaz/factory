@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Ticket } from "./linear.ts";
+import { SafeError } from "./safe-error.ts";
 import { latestBrief } from "./triage.ts";
 
 const sh = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
@@ -62,7 +63,18 @@ export function buildPlanPrompt(spec: Ticket, wave: { ticket: Ticket; triaged: b
   return fill(templates.plan, { SPEC: describe(spec), TICKETS: tickets });
 }
 
-export function buildMergePrompt(items: { branch: string; message: string }[], into: string): string {
-  const list = items.map((i, n) => `--- ${n + 1}. Branch: ${i.branch}\nMessage:\n${i.message}`).join("\n\n");
+const SAFE = {
+  identifier: /^[A-Za-z0-9]+-\d+$/,
+  id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+  branch: /^[A-Za-z0-9._\/-]+$/,
+};
+
+// The agent types these commands into a shell, so they carry only shell-safe tokens: no ticket title.
+export function buildMergePrompt(items: { branch: string; identifier: string; id: string }[], into: string): string {
+  const safe = SAFE.branch.test(into) && items.every((i) =>
+    SAFE.identifier.test(i.identifier) && SAFE.id.test(i.id) && SAFE.branch.test(i.branch));
+  if (!safe) throw new SafeError("Unsafe merge item");
+  const list = items.map((i, n) =>
+    `${n + 1}. git merge --no-ff -m "Merge ${i.identifier}" -m "Factory-Ticket: ${i.id}" ${i.branch}`).join("\n");
   return fill(templates.merge, { INTO: into, ITEMS: list });
 }

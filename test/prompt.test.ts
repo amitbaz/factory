@@ -157,20 +157,36 @@ test("plan prompt: the spec, every ticket with its brief, untriaged ones marked"
   assert.doesNotMatch(p, /\{\{\w+\}\}/);
 });
 
-test("merge prompt: the branch it is on, each branch and its exact message in order", () => {
-  const items = [
-    { branch: "amy/eng-1", message: `Merge ENG-1: ${hostile}\n\nFactory-Ticket: u-1` },
-    { branch: "amy/eng-2", message: "Merge ENG-2: b\n\nFactory-Ticket: u-2" },
-  ];
-  const p = buildMergePrompt(items, "amy/eng-0-spec");
+const U1 = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+const U2 = "7f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+const mergeItems = [{ branch: "amy/eng-1-add-it", identifier: "ENG-1", id: U1 }, { branch: "amy/eng-2", identifier: "ENG-2", id: U2 }];
+
+test("merge prompt: the branch under INTO, then each exact command in order, with no ticket title", () => {
+  const p = buildMergePrompt(mergeItems, "amy/eng-0-spec");
   assert.ok(!p.startsWith("/"));
-  assert.ok(p.includes("`amy/eng-0-spec`"));
-  assert.ok(p.includes(`--- 1. Branch: amy/eng-1\nMessage:\n${items[0].message}\n`));
-  assert.ok(p.includes(`--- 2. Branch: amy/eng-2\nMessage:\n${items[1].message}\n`));
-  assert.ok(p.indexOf("amy/eng-1") < p.indexOf("amy/eng-2"));
+  assert.ok(p.includes("INTO\namy/eng-0-spec\n"));
+  const first = `1. git merge --no-ff -m "Merge ENG-1" -m "Factory-Ticket: ${U1}" amy/eng-1-add-it`;
+  const second = `2. git merge --no-ff -m "Merge ENG-2" -m "Factory-Ticket: ${U2}" amy/eng-2`;
+  assert.ok(p.includes(`${first}\n${second}\n`));
+  assert.ok(p.indexOf("\nINTO\n") < p.indexOf(first));
+  assert.ok(p.includes("git commit --no-edit"));
+  assert.ok(!p.includes("Add it"));
   assert.ok(p.includes('"unmergedReason"'));
   assert.ok(p.trimEnd().endsWith("</result>"));
   assert.doesNotMatch(p, /\{\{\w+\}\}/);
+});
+
+test("merge prompt: an unsafe identifier, id, branch or into throws SafeError", () => {
+  const bad = (i: Partial<typeof mergeItems[number]>, into = "amy/eng-0-spec") =>
+    assert.throws(() => buildMergePrompt([{ ...mergeItems[0], ...i }], into), (e: Error) => e.name === "SafeError" && !e.message.includes("$"));
+  bad({ identifier: "ENG-1$(id)" });
+  bad({ identifier: "ENG 1" });
+  bad({ id: "u-1" });
+  bad({ id: `${U1}" x` });
+  bad({ branch: "amy/$(id)" });
+  bad({ branch: "a`id`" });
+  bad({}, "spec; id");
+  bad({}, "");
 });
 
 const skills = `unset CLAUDE_CODE_OAUTH_TOKEN; PATH='${bin}':"$PATH" npx -y skills@latest add mattpocock/skills -g -a claude-code -s '*' -y`;
