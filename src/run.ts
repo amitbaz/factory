@@ -10,7 +10,7 @@ const MINUTE = 60_000;
 export const AGENT_TIMEOUT_MS = 120 * MINUTE;
 const WATCH_MS = MINUTE;
 const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
-const CI_NOTE = "CI on this pull request waits for approval: the GitHub App token could not be made. Check that the App has the Pull requests (Read and write) permission and that its installation accepted it.";
+const CI_NOTE = "CI on this pull request waits for approval: the GitHub App token could not be made. Check the repository's FACTORY_APP_ID and FACTORY_APP_PRIVATE_KEY secrets, and that the App has the Pull requests (Read and write) permission, accepted on its installation. The run's log shows which failed.";
 const PROGRESS_MS = 9 * MINUTE; // Linear needs one at least every 10.
 
 export const payloadSchema = z.object({

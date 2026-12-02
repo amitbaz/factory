@@ -574,8 +574,8 @@ test("App: the token cannot be made: default token, PR opened, note in the respo
   assert.equal(await t.run(), "done");
   assert.deepEqual(t.w.tokens, [undefined, undefined]);
   assert.ok(t.w.logs.includes("making the App token"));
-  assert.equal(t.last().body, `Summary.\n\n${PR_URL}\n\nCI on this pull request waits for approval: the GitHub App token could not be made. Check that the App has the Pull requests (Read and write) permission and that its installation accepted it.`);
-  assert.doesNotMatch(t.last().body, /secret/);
+  assert.equal(t.last().body, `Summary.\n\n${PR_URL}\n\nCI on this pull request waits for approval: the GitHub App token could not be made. Check the repository's FACTORY_APP_ID and FACTORY_APP_PRIVATE_KEY secrets, and that the App has the Pull requests (Read and write) permission, accepted on its installation. The run's log shows which failed.`);
+  assert.doesNotMatch(t.last().body, /secret detail/);
 });
 
 test("App: opening the PR with the App token fails: no hint about the Actions setting", async () => {

@@ -30,7 +30,8 @@ const text = z.string().min(1);
 async function main() {
   const { linearClientId, linearClientSecret, claudeToken, ghToken, appId, appKey } = z.object({
     linearClientId: text, linearClientSecret: text, claudeToken: text, ghToken: text,
-    appId: z.string().optional(), appKey: z.string().optional(), // GitHub exports an unset secret as ""
+    // GitHub exports an unset secret as ""; a pasted App ID can carry spaces.
+    appId: z.string().trim().optional(), appKey: z.string().optional(),
   }).parse(secrets);
   const env = z.object({
     PAYLOAD: text, TARGET_DIR: text, DEFAULT_BRANCH: text, FACTORY_NODE_BIN: text, RUNNER_TEMP: text,
