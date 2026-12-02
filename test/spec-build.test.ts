@@ -89,6 +89,16 @@ test("the outcome comment fails: ticket restored first, still set-aside", async 
   assert.ok(t.w.logs.includes("posting the outcome"));
 });
 
+test("the restore fails: outcome still written, not reported, flagged so the job fails and cleanup retries", async () => {
+  const t = building();
+  t.w.implement = async () => { t.w.fail.add("setState"); return { status: "blocked", question: "Which API?" }; };
+  t.w.newCommits = 0;
+  assert.deepEqual(await buildTicket(p, entry, t.deps), { ...outcome("set-aside"), restoreFailed: true });
+  assert.deepEqual(t.w.outcomes, [outcome("set-aside")]);
+  assert.ok(!t.w.saved.some((s) => s.reported));
+  assert.deepEqual(t.w.calls.slice(-2), ["state:SPEC-2:todo", "comment:SPEC-2"]);
+});
+
 test("retry of an existing ticket branch: spec tip merged in; conflict: prompt says merge first", async () => {
   for (const clean of [true, false]) {
     const t = building();
@@ -99,6 +109,17 @@ test("retry of an existing ticket branch: spec tip merged in; conflict: prompt s
       `prepare:${T2}:${SPEC_BRANCH}`, `merge:${T2}<refs/remotes/origin/${SPEC_BRANCH}`, clean ? `implement:${T2}` : `track:${SPEC_BRANCH}`,
     ]);
     assert.equal(t.w.agentInputs[0].prompt.includes(`Merge this branch first: ${SPEC_BRANCH}`), !clean);
+  }
+});
+
+test("retry, clean spec-tip merge and no new commits: the merge is pushed when the branch is ahead of origin", async () => {
+  for (const ahead of [1, 0]) {
+    const t = building();
+    t.w.remote.add(T2);
+    t.w.newCommits = 0;
+    t.w.ahead = ahead;
+    assert.equal((await buildTicket(p, entry, t.deps)).kind, "built");
+    assert.equal(t.w.calls.includes(`push:${T2}`), ahead > 0);
   }
 });
 

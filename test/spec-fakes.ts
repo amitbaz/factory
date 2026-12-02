@@ -68,6 +68,7 @@ export function specWorld() {
     contains: false,
     newCommits: 1,
     toDeliver: 1,
+    ahead: 0, // a ticket branch's commits over origin's copy of it
     agentInputs: [] as { kind: string; branch: string; prompt: string }[],
     agentSignal: undefined as AbortSignal | undefined,
     implement: async (): Promise<Awaited<ReturnType<SpecDeps["runImplement"]>>> =>
@@ -153,7 +154,8 @@ export function specWorld() {
       exists: (b) => w.remote.has(b),
       prepareBranch: async (c, base) => { hit("prepare", `prepare:${c.branch}${base ? `:${base}` : ""}`); return `start:${c.branch}`; },
       head: async (b) => `head:${b}`,
-      countCommits: async (start) => start?.startsWith("refs/remotes/origin/") || start === null ? w.toDeliver : w.newCommits,
+      countCommits: async (start, b) => start === `refs/remotes/origin/${b}` ? w.ahead
+        : start?.startsWith("refs/remotes/origin/") || start === null ? w.toDeliver : w.newCommits,
       push: async (b, token) => { w.tokens.push(token); hit("push", `push:${b}`); },
       track: async (b) => { calls.push(`track:${b}`); },
       merge: async (into, from, message) => {

@@ -24,7 +24,7 @@ const asked = (o: Outcome) =>
 
 export async function buildTicket(
   payload: Payload, entry: WaveEntry, deps: SpecDeps & { outcome: { write(o: BuildOutcome): void } },
-): Promise<BuildOutcome> {
+): Promise<BuildOutcome & { restoreFailed?: true }> {
   const { linear, git } = deps;
   const { issueId: specId, sessionId, requestedAt } = payload;
   const [me, spec, ticket, session] = await Promise.all([
@@ -105,10 +105,14 @@ export async function buildTicket(
 
   let outcome: Outcome = triageEnd && !stopped ? triageEnd
     : decideOutcome({ stopped, error, result: work?.result, commits: work?.toDeliver ?? 0 });
-  if (work?.choice && work.newCommits > 0) {
+  if (work?.choice) {
+    const { branch, continueFrom } = work.choice;
     try {
-      deps.log("pushing");
-      await git.push(work.choice.branch);
+      // A retry's clean merge of the spec tip is not the agent's work, but the one-ticket merge needs it on origin.
+      if (work.newCommits > 0 || continueFrom && await git.countCommits(`refs/remotes/origin/${branch}`, branch) > 0) {
+        deps.log("pushing");
+        await git.push(branch);
+      }
     } catch (err) {
       deps.log("pushing", err);
       if (outcome.kind === "done") outcome = { kind: "failed", reason: "The commits could not be pushed." };
@@ -127,5 +131,6 @@ export async function buildTicket(
     try { await linear.postComment(ticket.id, comment); } catch (err) { deps.log("posting the outcome", err); }
   }
   if (restored) deps.state.write({ ...state, reported: true });
-  return result;
+  // The job then fails, so its cleanup step tries the restore again; the outcome file is already written.
+  return restored ? result : { ...result, restoreFailed: true };
 }

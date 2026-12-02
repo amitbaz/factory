@@ -137,7 +137,9 @@ async function main() {
     case "build": {
       const { TICKET } = z.object({ TICKET: json(waveEntry) }).parse(process.env);
       const outcomePath = join(env.RUNNER_TEMP, `outcome-${TICKET.issueId}.json`);
-      return (await buildTicket(payload, TICKET, { ...deps, outcome: { write: (o) => writeJson(outcomePath, o) } })).kind;
+      const r = await buildTicket(payload, TICKET, { ...deps, outcome: { write: (o) => writeJson(outcomePath, o) } });
+      // Exit 1 runs the job's cleanup step, which retries a failed restore.
+      return r.restoreFailed ? "failed" : r.kind;
     }
     case "merge": {
       const { WAVE, SPEC, OUTCOMES_DIR } = z.object({

@@ -141,6 +141,7 @@ jobs:
         with:
           name: outcome-${{ matrix.ticket.issueId }}
           path: ${{ runner.temp }}/outcome-${{ matrix.ticket.issueId }}.json
+          if-no-files-found: ignore
 
       - name: Report a failed run
         if: failure() || cancelled()
