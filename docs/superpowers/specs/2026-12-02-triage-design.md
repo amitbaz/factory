@@ -4,6 +4,8 @@ Status: approved by Amit Baz on 2026-12-02. Items marked **[call]** are Claude's
 
 Delegating an issue that has sub-issues builds the whole spec, with triage inside each ticket's builder job: see [the spec design](2026-12-02-spec-implement-design.md).
 
+Design approval in triage (`propose`), `ready-for-agent` removal, `Triage` → `Backlog` graduation, and `delegate` clearing on `human`/`wontfix` are specified in [the triage propose design](2026-12-02-triage-propose-design.md).
+
 ## Intent
 
 Amit's goal for the factory is that he only writes ideas and approves merges. Today a ticket reaches the implementer only after he has judged it ready and added `ready-for-agent` by hand. This piece adds **triage** as the first station: a delegated ticket is triaged the way Matt Pocock's `/triage` skill works, and a ticket triage finds ready goes on to a pull request in the same run, with nobody in between.

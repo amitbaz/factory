@@ -112,3 +112,14 @@ The spec: four sub-issues. `A`; `B` and `C` blocked by `A`, touching the same fi
 | Delegating `D` alone while the spec runs is refused with the spec sentence | **passed**: BAZ-124 got "Its spec BAZ-120 is being built by me…"; duplicate dispatches of the spec skipped with no writes |
 | The public logs, job outputs and artifacts searched for ticket text: none | **failed, known issue**: `actions/checkout` with `fetch-depth: 0` prints every `factory/…` branch, and branch names carry ticket-title slugs. Also true on `main` before specs. No descriptions, notes, questions or replies found in the logs of all eight runs |
 | Cancelling a spec run in GitHub during build: the built tickets and the spec are back in their prior state, nothing is dispatched, and the spec's session shows "The run was cancelled." | **passed on the second try**: BAZ-135. First, run [46946952412](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46946952412): everything was restored, but the merge job starts after the builders are cancelled with `cancelled()` false, so it reported them as failed. Fixed by passing `needs.build.result == 'cancelled'` as `RUN_CANCELLED`. Then run [46949139989](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46949139989): "The run was cancelled.", spec and tickets in Todo, no wave or PR. The `if: cancelled()` steps (a cancel during the merge job itself) are still untested |
+
+## Triage propose & removing ready-for-agent
+
+To be verified on `amitbaz/sandcastle-dummy`:
+
+| Check | Result |
+|---|---|
+| A ticket with `design` label pauses with `## Design Proposal`, removes `design`, graduates out of `Triage` to `Backlog`, and builds after a `"looks good"` reply | **pending** |
+| A small ticket without `design` goes straight from triage to PR without any `ready-for-agent` label in the workspace | **pending** |
+| A `human` or `wontfix` ticket started in `Triage` graduates to `Backlog` and clears `delegate` | **pending** |
+| A `needs-info` ticket started in `Triage` stays in `Triage` and keeps `delegate` | **pending** |
