@@ -66,7 +66,7 @@ export function buildPlanPrompt(spec: Ticket, wave: { ticket: Ticket; triaged: b
 const SAFE = {
   identifier: /^[A-Za-z0-9]+-\d+$/,
   id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
-  branch: /^[A-Za-z0-9._\/-]+$/,
+  branch: /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/, // never a leading -: git would read an option
 };
 
 // A ticket's branch, or (without identifier and id) another branch such as the default one.

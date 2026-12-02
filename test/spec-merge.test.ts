@@ -193,6 +193,17 @@ test("an error before the push: built tickets restored, one failing restore does
   assert.ok(r.w.logs.includes("restoring a ticket"));
 });
 
+test("an error after the push: tickets merged on the spec branch stay In Progress, spec restored, failed", async () => {
+  const t = merging([2]);
+  t.w.children = [uuid(2), uuid(3)];
+  t.w.fail.add("dispatch");
+  assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], t.deps), "failed");
+  assert.deepEqual(t.w.calls.slice(-7), [
+    `push:${SPEC_BRANCH}`, `delete:${br(2)}`, "thought", "dispatch", "state:SPEC-1:todo", "error", "save:SPEC-1:true",
+  ]);
+  assert.equal(t.w.tickets[uuid(2)].state.id, "prog");
+});
+
 test("dispatch payload holds ids only", async () => {
   const t = merging([2]);
   for (const id of [SPEC_ID, uuid(2), uuid(3), uuid(4)]) Object.assign(t.w.tickets[id], { title: HOSTILE, description: HOSTILE });

@@ -193,6 +193,8 @@ test("merge prompt: an unsafe identifier, id, branch or into throws SafeError", 
   bad({ branch: "amy/$(id)" });
   bad({ branch: "a`id`" });
   bad({}, "spec; id");
+  bad({ branch: "--upload-pack=x" }); // an option to git merge
+  bad({}, "-b");
   bad({}, "");
 });
 
