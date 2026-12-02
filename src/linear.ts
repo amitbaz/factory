@@ -1,5 +1,5 @@
 // Web standards only: this file runs in a Cloudflare worker and in a Node script.
-import type { Label } from "./conditions.ts";
+import { START_STATES, type Label } from "./conditions.ts";
 import { SafeError } from "./safe-error.ts";
 
 export const LINEAR_SCOPES = "read,write,app:assignable,app:mentionable";
@@ -179,7 +179,7 @@ export async function leftStartedAfter(gql: Gql, issueId: string, since: string)
     { id: issueId },
   );
   return issue.history.nodes.some((h) =>
-    h.fromState?.type === "started" && ["triage", "backlog", "unstarted"].includes(h.toState?.type ?? "") &&
+    h.fromState?.type === "started" && START_STATES.includes(h.toState?.type ?? "") &&
     Date.parse(h.createdAt) > Date.parse(since));
 }
 

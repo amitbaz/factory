@@ -22,7 +22,7 @@ function repoOf(label: Label): string | null {
   return null;
 }
 
-const START_STATES = ["triage", "backlog", "unstarted"];
+export const START_STATES = ["triage", "backlog", "unstarted"];
 
 // A run may be going, and moving the ticket stops it.
 const STARTED = "This ticket is In Progress or In Review. If a run is going, it did not get this message; " +
