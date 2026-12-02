@@ -746,8 +746,53 @@ test("triage comment failing for needs-info is best-effort", async () => {
   t.w.fail.add("comment");
   assert.equal(await t.run(), "needs-info");
   assert.ok(lines.includes("posting the triage comment failed: Error"));
+  for (const l of lines) assert.ok(STEPS.has(l) || STEPS.has(l.replace(/ failed: Error$/, "")), `unexpected log: ${l}`);
   assert.equal(t.last().type, "elicitation");
 });
+
+test("triage ready, posting the brief fails: failed, no label, no implement", async () => {
+  const t = world(); untriaged(t);
+  t.w.fail.add("comment");
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...TRIAGE_START, "comment", "state:todo", "error", "save:true"]);
+  assert.match(t.last().body, /actions\/runs\/1/);
+  assert.doesNotMatch(t.last().body, /secret/);
+  fixedLogs(t);
+});
+
+for (const [status, result] of [
+  ["ready", { status: "ready", brief: "## Agent Brief\nDo it." }],
+  ["needs-info", { status: "needs-info", notes: "Notes.", questions: "Which one?" }],
+] as const) {
+  test(`a stop from a poll still in flight as triage finishes ${status}: stopped, no implement`, async () => {
+    const t = world(); untriaged(t);
+    const real = t.deps.linear.getSession;
+    let releasePoll = () => {};
+    t.w.triage = async () => {
+      // The poll sees the stop but answers only after triage has returned.
+      t.deps.linear.getSession = async (id) => {
+        const seen = { ...(await real(id)), stopRequestedAt: "2026-12-01T10:00:30.000Z" };
+        await new Promise<void>((r) => { releasePoll = r; });
+        return seen;
+      };
+      await t.advance(MIN);
+      t.deps.linear.getSession = real;
+      return result;
+    };
+    const realComment = t.deps.linear.postComment;
+    t.deps.linear.postComment = async (id, body) => {
+      releasePoll();
+      await new Promise((r) => setImmediate(r));
+      return realComment(id, body);
+    };
+    assert.equal(await t.run(), "stopped");
+    assert.equal(t.last().body, STOPPED);
+    assert.ok(t.calls.includes("clearDelegate"));
+    for (const c of ["agent", `prepare:${BRANCH}`]) assert.ok(!t.calls.includes(c), c);
+    assert.ok(!t.calls.some((c) => c.startsWith("push:")));
+    fixedLogs(t);
+  });
+}
 
 test("rerun after ready-then-blocked skips triage and carries the brief", async () => {
   const t = world();
