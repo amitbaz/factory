@@ -176,6 +176,13 @@ test("merge prompt: the branch under INTO, then each exact command in order, wit
   assert.doesNotMatch(p, /\{\{\w+\}\}/);
 });
 
+test("merge prompt: a branch that is no ticket merges without a trailer", () => {
+  const p = buildMergePrompt([{ branch: "main" }], "amy/eng-0-spec");
+  assert.ok(p.includes('ITEMS (run in this order)\n1. git merge --no-ff -m "Merge main" main\n'));
+  assert.ok(!p.includes("Factory-Ticket: "));
+  assert.throws(() => buildMergePrompt([{ branch: "ma$(id)in" }], "amy/eng-0-spec"), { name: "SafeError" });
+});
+
 test("merge prompt: an unsafe identifier, id, branch or into throws SafeError", () => {
   const bad = (i: Partial<typeof mergeItems[number]>, into = "amy/eng-0-spec") =>
     assert.throws(() => buildMergePrompt([{ ...mergeItems[0], ...i }], into), (e: Error) => e.name === "SafeError" && !e.message.includes("$"));

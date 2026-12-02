@@ -58,6 +58,10 @@ test("git: prepares, continues, counts and rejects bad branch names, with hooks 
     assert.deepEqual(git.lookBranch("amy/abc"), { exists: false, pr: null });
     assert.equal(await git.prepareBranch({ branch: "amy/abc-2", continueFrom: false, openPr: null }), main);
     assert.equal(await git.prepareBranch({ branch: "amy/abc-1", continueFrom: true, openPr: null }), ahead);
+    assert.equal(await git.head("amy/abc-1"), ahead);
+    assert.equal(git.exists("amy/abc-1"), true);
+    assert.equal(git.exists("amy/abc"), false);
+    assert.throws(() => git.exists("a b"), { name: "SafeError" });
     assert.equal(await git.countCommits(main, "amy/abc-1"), 1);
     assert.equal(await git.countCommits(ahead, "amy/abc-1"), 0);
     assert.equal(await git.countCommits(null, "amy/abc-1"), 1); // null: from origin's default branch

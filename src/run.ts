@@ -8,15 +8,19 @@ import { implement, type Work } from "./implement.ts";
 import { triage, type TriageResult } from "./triage.ts";
 import { createWatch } from "./watch.ts";
 
-const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
-const CI_NOTE = "CI on this pull request waits for approval: the GitHub App token could not be made. Check the repository's FACTORY_APP_ID and FACTORY_APP_PRIVATE_KEY secrets, and that the App has the Pull requests (Read and write) permission, accepted on its installation. The run's log shows which failed.";
+export const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
+export const CI_NOTE = "CI on this pull request waits for approval: the GitHub App token could not be made. Check the repository's FACTORY_APP_ID and FACTORY_APP_PRIVATE_KEY secrets, and that the App has the Pull requests (Read and write) permission, accepted on its installation. The run's log shows which failed.";
 
 export const payloadSchema = z.object({
   issueId: z.uuid(),
   issueIdentifier: z.string(),
   sessionId: z.uuid(),
   requestedAt: z.iso.datetime({ offset: true }),
+  // A spec run's next wave: the spec's state before the run, and the tickets it set aside.
+  spec: z.object({ priorStateId: z.string(), setAside: z.array(z.string()) }).optional(),
 });
+export type Payload = z.infer<typeof payloadSchema>;
+export type SpecCarry = { priorStateId: string; setAside: string[] };
 
 export const runStateSchema = z.object({
   issueId: z.string(),
@@ -24,6 +28,8 @@ export const runStateSchema = z.object({
   todoStateId: z.string(),
   inProgressStateId: z.string().nullable(),
   reported: z.boolean(),
+  // A spec builder's ticket: the spec's session hears from the merge job, not from cleanup.
+  quiet: z.boolean().optional(),
 });
 export type RunState = z.infer<typeof runStateSchema>;
 
@@ -52,6 +58,9 @@ export type RunDeps = {
   linear: Linear;
   git: {
     lookBranch: Parameters<typeof chooseBranch>[1];
+    // On origin, without asking GitHub about PRs.
+    exists(branch: string): boolean;
+    head(branch: string): Promise<string>;
     // A new branch starts from origin's `base`, or its default branch.
     prepareBranch(choice: ReturnType<typeof chooseBranch>, base?: string): Promise<string>;
     // A null start counts from the default branch.
@@ -92,8 +101,16 @@ export type Kit = {
   log: RunDeps["log"];
 };
 
+// Sessions are reused, so a stop or dismissal from before the request belongs to an earlier run.
+export function sessionStopped(s: Pick<Awaited<ReturnType<Linear["getSession"]>>, "stopRequestedAt" | "dismissedAt">, requestedAt: string) {
+  const after = (at: string | null) => at !== null && Date.parse(at) > Date.parse(requestedAt);
+  return after(s.dismissedAt) || after(s.stopRequestedAt);
+}
+
 // Moves the ticket only if it is still where the run put it, so a person's move stands.
-async function leaveInProgress(linear: Pick<Linear, "getTicket" | "setState">, state: RunState, to: string) {
+export async function leaveInProgress(
+  linear: Pick<Linear, "getTicket" | "setState">, state: Pick<RunState, "issueId" | "inProgressStateId">, to: string,
+) {
   if (!state.inProgressStateId) return;
   const { state: current } = await linear.getTicket(state.issueId);
   if (current.id === state.inProgressStateId) await linear.setState(state.issueId, to);
@@ -108,10 +125,7 @@ export async function runTicket(
   const bestEffort = async (step: string, write: Promise<void>) => {
     try { await write; } catch (err) { deps.log(step, err); }
   };
-  // Sessions are reused, so an older stop or dismissal belongs to an earlier run.
-  const afterRequest = (at: string | null) => at !== null && Date.parse(at) > Date.parse(requestedAt);
-  const sessionStopped = (s: Awaited<ReturnType<Linear["getSession"]>>) =>
-    afterRequest(s.dismissedAt) || afterRequest(s.stopRequestedAt);
+  const stoppedSince = (s: Awaited<ReturnType<Linear["getSession"]>>) => sessionStopped(s, requestedAt);
 
   // Linear holds replies written during a run and delivers them after the closing message.
   // Without the delegate, such a reply cannot restart a stopped run.
@@ -128,7 +142,7 @@ export async function runTicket(
   if (!check.ok) return skip(check.missing.join(" "));
   if (!sameRepo(check.repo, deps.repo)) return skip("the repo label names another repository");
   if (await linear.leftStartedAfter(issueId, requestedAt)) return skip("this request is older than the last run's end");
-  if (sessionStopped(session)) {
+  if (stoppedSince(session)) {
     try {
       await removeDelegate();
       await linear.postActivity(sessionId, closing({ kind: "stopped" }, "", "", deps.runUrl));
@@ -147,7 +161,7 @@ export async function runTicket(
 
   const isStopped = async () => {
     const [t, s] = await Promise.all([linear.getTicket(issueId), linear.getSession(sessionId)]);
-    return t.delegateId !== me || t.state.id !== (inProgress ?? ticket.state).id || sessionStopped(s);
+    return t.delegateId !== me || t.state.id !== (inProgress ?? ticket.state).id || stoppedSince(s);
   };
 
   let stopped = false;
@@ -270,6 +284,7 @@ export async function cleanup(
   deps: { linear: Pick<Linear, "getTicket" | "setState" | "postActivity">; runUrl: string },
 ): Promise<void> {
   if (state?.reported) return;
+  if (state?.quiet) return leaveInProgress(deps.linear, state, state.todoStateId);
   try {
     if (state) await leaveInProgress(deps.linear, state, state.todoStateId);
   } finally {

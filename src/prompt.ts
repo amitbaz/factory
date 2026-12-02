@@ -69,12 +69,15 @@ const SAFE = {
   branch: /^[A-Za-z0-9._\/-]+$/,
 };
 
+// A ticket's branch, or (without identifier and id) another branch such as the default one.
+export type MergeItem = { branch: string } & ({ identifier: string; id: string } | { identifier?: undefined; id?: undefined });
+
 // The agent types these commands into a shell, so they carry only shell-safe tokens: no ticket title.
-export function buildMergePrompt(items: { branch: string; identifier: string; id: string }[], into: string): string {
-  const safe = SAFE.branch.test(into) && items.every((i) =>
-    SAFE.identifier.test(i.identifier) && SAFE.id.test(i.id) && SAFE.branch.test(i.branch));
+export function buildMergePrompt(items: MergeItem[], into: string): string {
+  const safe = SAFE.branch.test(into) && items.every((i) => SAFE.branch.test(i.branch) &&
+    (i.identifier === undefined && i.id === undefined || SAFE.identifier.test(i.identifier ?? "") && SAFE.id.test(i.id ?? "")));
   if (!safe) throw new SafeError("Unsafe merge item");
-  const list = items.map((i, n) =>
-    `${n + 1}. git merge --no-ff -m "Merge ${i.identifier}" -m "Factory-Ticket: ${i.id}" ${i.branch}`).join("\n");
+  const list = items.map((i, n) => `${n + 1}. git merge --no-ff ${i.id === undefined
+    ? `-m "Merge ${i.branch}"` : `-m "Merge ${i.identifier}" -m "Factory-Ticket: ${i.id}"`} ${i.branch}`).join("\n");
   return fill(templates.merge, { INTO: into, ITEMS: list });
 }

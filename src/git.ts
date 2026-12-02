@@ -71,19 +71,29 @@ export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
     if (!ok) throw new SafeError("Invalid branch name");
   }
 
+  function exists(branch: string) {
+    checkName(branch);
+    const ref = `refs/remotes/origin/${branch}`;
+    return git(["for-each-ref", "--format=%(refname)", ref]).split("\n").includes(ref);
+  }
+
   return {
+    exists,
     lookBranch(branch) {
-      checkName(branch);
-      const ref = `refs/remotes/origin/${branch}`;
+      const found = exists(branch);
       const rows = JSON.parse(gh([
         "--method", "GET", `repos/${c.repo}/pulls`,
         "-f", "state=all", "-f", `head=${c.repo.split("/")[0]}:${branch}`, "-f", "per_page=100",
         "--jq", "[.[] | {number, state, merged_at, repo: .head.repo.full_name}]",
       ])) as PrRow[];
       return {
-        exists: git(["for-each-ref", "--format=%(refname)", ref]).split("\n").includes(ref),
+        exists: found,
         pr: choosePr(rows, c.repo),
       };
+    },
+    async head(branch) {
+      checkName(branch);
+      return git(["rev-parse", "--verify", `refs/heads/${branch}`]);
     },
     async prepareBranch({ branch, continueFrom }, base) {
       checkName(branch);

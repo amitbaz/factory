@@ -30,14 +30,17 @@ export async function implement(
   try {
     const branch = ticket.branchName;
     work.choice = base === undefined ? chooseBranch(branch, git.lookBranch)
-      : { branch, continueFrom: git.lookBranch(branch).exists, openPr: null };
+      : { branch, continueFrom: git.exists(branch), openPr: null };
     start = await git.prepareBranch(work.choice, base);
     let mergeFirst: string | undefined;
-    // A conflict is left to the agent, with the spec branch available locally to merge.
-    if (base !== undefined && work.choice.continueFrom
-      && !(await git.merge(branch, `refs/remotes/origin/${base}`, `Merge ${base} into ${branch}`))) {
-      await git.track(base);
-      mergeFirst = base;
+    if (base !== undefined && work.choice.continueFrom) {
+      // The factory's own merge is not the agent's work, so new commits count from after it.
+      if (await git.merge(branch, `refs/remotes/origin/${base}`, `Merge ${base} into ${branch}`)) start = await git.head(branch);
+      else {
+        // A conflict is left to the agent, with the spec branch available locally to merge.
+        await git.track(base);
+        mergeFirst = base;
+      }
     }
     kit.log("running the agent");
     work.result = await kit.watch(branch,

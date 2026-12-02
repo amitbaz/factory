@@ -1,0 +1,127 @@
+// The build role: one ticket of a spec's wave, on its own runner. Triage when it needs it, then
+// implement on the ticket branch cut from the spec branch. The spec's session hears from the merge job.
+import { hasReadyLabel } from "./conditions.ts";
+import { pickStates } from "./linear.ts";
+import { chooseBranch, decideOutcome, type Outcome } from "./outcome.ts";
+import { implement, type Work } from "./implement.ts";
+import { leaveInProgress, sessionStopped, type Kit, type Payload, type RunState } from "./run.ts";
+import type { SpecDeps, WaveEntry } from "./spec-start.ts";
+import { notesText, outcomeComment } from "./spec-text.ts";
+import { triage } from "./triage.ts";
+import { createWatch } from "./watch.ts";
+
+// Ids and a fixed kind only: this is the build job's artifact.
+export type BuildOutcome = { issueId: string; kind: "built" | "set-aside" | "stopped"; priorStateId: string };
+
+// What a person reads on the ticket when it is set aside.
+const asked = (o: Outcome) =>
+  o.kind === "blocked" ? o.question : o.kind === "needs-info" ? o.questions : o.kind === "human" ? o.reason
+  : o.kind === "wontfix" ? o.explanation : o.kind === "failed" ? o.reason : "";
+
+export async function buildTicket(
+  payload: Payload, entry: WaveEntry, deps: SpecDeps & { outcome: { write(o: BuildOutcome): void } },
+): Promise<BuildOutcome> {
+  const { linear, git } = deps;
+  const { issueId: specId, sessionId, requestedAt } = payload;
+  const [me, spec, ticket, session] = await Promise.all([
+    linear.appUserId(), linear.getTicket(specId), linear.getTicket(entry.issueId), linear.getSession(sessionId),
+  ]);
+  const specInProgress = pickStates(spec.teamStates).inProgress;
+  const specStopped = (s: typeof spec, ss: typeof session) =>
+    s.delegateId !== me || s.state.id !== specInProgress?.id || sessionStopped(ss, requestedAt);
+
+  const { inProgress } = pickStates(ticket.teamStates);
+  // A built ticket that was not merged is still In Progress; its retry restores it to where new work waits.
+  const unstarted = ticket.teamStates.filter((s) => s.type === "unstarted").sort((a, b) => a.position - b.position)[0];
+  const priorStateId = ticket.state.type === "started" ? unstarted?.id ?? ticket.state.id : ticket.state.id;
+  const end = (kind: BuildOutcome["kind"]) => {
+    const o: BuildOutcome = { issueId: ticket.id, kind, priorStateId };
+    deps.outcome.write(o);
+    return o;
+  };
+  if (specStopped(spec, session)) return end("stopped");
+
+  const state: RunState = {
+    issueId: ticket.id, sessionId, todoStateId: priorStateId, inProgressStateId: inProgress?.id ?? null, reported: false, quiet: true,
+  };
+  deps.state.write(state);
+
+  const isStopped = async () => {
+    const [s, t, ss] = await Promise.all([linear.getTicket(specId), linear.getTicket(ticket.id), linear.getSession(sessionId)]);
+    return specStopped(s, ss) || t.state.id !== (inProgress ?? ticket.state).id;
+  };
+  const watch = createWatch({
+    linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log, setup: deps.setup,
+    progressPrefix: `${ticket.identifier}: `,
+  });
+  const kit: Kit = { me, messages: session.messages, log: deps.log, watch: watch.watch };
+
+  // The planner's notes count only as the app's own comment; a missing one means no notes.
+  const readNotes = async () => {
+    if (!entry.notesCommentId) return undefined;
+    try {
+      const c = await linear.getComment(entry.notesCommentId);
+      return c.authorId === me ? notesText(c.body) ?? undefined : undefined;
+    } catch (err) {
+      deps.log("reading the wave notes", err);
+      return undefined;
+    }
+  };
+
+  let triageEnd: Outcome | undefined;
+  let work: Work | undefined;
+  let error = false;
+  let stopped = false;
+  try {
+    if (inProgress) await linear.setState(ticket.id, inProgress.id);
+    let toImplement = ticket;
+    if (!hasReadyLabel(ticket.labels)) {
+      const t = await triage(ticket, kit, deps);
+      if ("kind" in t) triageEnd = t;
+      else {
+        toImplement = t;
+        if (await isStopped()) stopped = true;
+      }
+    }
+    stopped ||= watch.wasStopped();
+    if (!triageEnd && !stopped) {
+      const base = chooseBranch(spec.branchName, git.lookBranch).branch;
+      const extra = { spec: { identifier: spec.identifier, title: spec.title, description: spec.description }, notes: await readNotes() };
+      work = await implement(toImplement, kit, deps, isStopped, { base, extra });
+    }
+  } catch (err) {
+    error = true;
+    deps.log("the run", err);
+  }
+  stopped ||= watch.wasStopped();
+  if (work) {
+    error ||= work.error;
+    stopped ||= work.stopped;
+  }
+
+  let outcome: Outcome = triageEnd && !stopped ? triageEnd
+    : decideOutcome({ stopped, error, result: work?.result, commits: work?.toDeliver ?? 0 });
+  if (work?.choice && work.newCommits > 0) {
+    try {
+      deps.log("pushing");
+      await git.push(work.choice.branch);
+    } catch (err) {
+      deps.log("pushing", err);
+      if (outcome.kind === "done") outcome = { kind: "failed", reason: "The commits could not be pushed." };
+    }
+  }
+
+  const result = end(outcome.kind === "done" ? "built" : outcome.kind === "stopped" ? "stopped" : "set-aside");
+  try {
+    if (outcome.kind === "done") await linear.postComment(ticket.id, outcomeComment("built", outcome.summary));
+    else {
+      if (outcome.kind !== "stopped")
+        await linear.postComment(ticket.id, outcomeComment(outcome.kind === "failed" ? "failed" : "question", asked(outcome)));
+      await leaveInProgress(linear, state, priorStateId);
+    }
+    deps.state.write({ ...state, reported: true });
+  } catch (err) {
+    deps.log("reporting", err);
+  }
+  return result;
+}

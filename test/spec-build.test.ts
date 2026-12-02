@@ -1,0 +1,150 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildTicket } from "../src/spec-build.ts";
+import { notesComment, outcomeComment } from "../src/spec-text.ts";
+import { HOSTILE, IN_PROGRESS, ME, SPEC_BRANCH, SPEC_ID, TODO, payload, specWorld, uuid } from "./spec-fakes.ts";
+
+const p = { ...payload, spec: { priorStateId: "todo", setAside: [] } };
+const entry = { issueId: uuid(2), identifier: "SPEC-2", notesCommentId: "n1" };
+const T2 = "amy/spec-2";
+const MIN = 60_000;
+
+// A spec run going: the spec In Progress and its branch on origin, with notes for the wave.
+function building() {
+  const t = specWorld();
+  t.w.tickets[SPEC_ID].state = IN_PROGRESS;
+  t.w.remote.add(SPEC_BRANCH);
+  t.w.noteComments.n1 = { body: notesComment("Call it blockedOn."), authorId: ME };
+  return t;
+}
+const outcome = (kind: string, priorStateId = "todo") => ({ issueId: uuid(2), kind, priorStateId });
+
+test("ready ticket: branch from the spec branch, built comment, stays In Progress, outcome built", async () => {
+  const t = building();
+  assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("built"));
+  assert.deepEqual(t.w.calls, [
+    "save:SPEC-2:false", "state:SPEC-2:prog", `prepare:${T2}:${SPEC_BRANCH}`, `implement:${T2}`, `push:${T2}`, "comment:SPEC-2", "save:SPEC-2:true",
+  ]);
+  assert.deepEqual(t.w.outcomes, [outcome("built")]);
+  assert.deepEqual(t.w.saved[0], {
+    issueId: uuid(2), sessionId: payload.sessionId, todoStateId: "todo", inProgressStateId: "prog", reported: false, quiet: true,
+  });
+  assert.equal(t.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("built", "Built it."));
+  assert.equal(t.w.tickets[uuid(2)].state.id, "prog");
+  const prompt = t.w.agentInputs[0].prompt;
+  assert.ok(prompt.includes("WAVE NOTES\nCall it blockedOn.\n"));
+  assert.ok(prompt.includes("Identifier: SPEC-1\nTitle: The spec\n\nDescription:\nBuild it all."));
+  assert.ok(!t.w.activities.some((a) => a.type !== "thought"));
+  assert.equal(t.w.timers.size, 0);
+});
+
+test("notes not readable, or not the app's: built without notes", async () => {
+  for (const setup of [(t: ReturnType<typeof building>) => t.w.fail.add("getComment"),
+    (t: ReturnType<typeof building>) => { t.w.noteComments.n1.authorId = "person"; }]) {
+    const t = building();
+    setup(t);
+    assert.equal((await buildTicket(p, entry, t.deps)).kind, "built");
+    assert.ok(t.w.agentInputs[0].prompt.includes("WAVE NOTES\nNo wave notes.\n"));
+  }
+  const t = building();
+  t.w.fail.add("getComment");
+  await buildTicket(p, entry, t.deps);
+  assert.ok(t.w.logs.includes("reading the wave notes"));
+});
+
+test("untriaged ticket: triage first; needs-info: question comment, restored, set-aside", async () => {
+  const t = building();
+  t.w.tickets[uuid(2)].labels = [];
+  t.w.triage = async () => ({ status: "needs-info", notes: "Notes.", questions: "Which color?" });
+  assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("set-aside"));
+  assert.deepEqual(t.w.calls, [
+    "save:SPEC-2:false", "state:SPEC-2:prog", "prepare:factory-triage", "triage:factory-triage",
+    "comment:SPEC-2", "comment:SPEC-2", "state:SPEC-2:todo", "save:SPEC-2:true",
+  ]);
+  assert.equal(t.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("question", "Which color?"));
+});
+
+test("blocked or failed: comment, restored, set-aside", async () => {
+  const b = building();
+  b.w.implement = async () => ({ status: "blocked", question: "Which API?" });
+  b.w.newCommits = 0;
+  assert.deepEqual(await buildTicket(p, entry, b.deps), outcome("set-aside"));
+  assert.equal(b.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("question", "Which API?"));
+  assert.ok(!b.w.calls.some((c) => c.startsWith("push:")));
+
+  const f = building();
+  f.w.implement = async () => { throw new Error("secret"); };
+  assert.deepEqual(await buildTicket(p, entry, f.deps), outcome("set-aside"));
+  assert.equal(f.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("failed", "The run ended with an error."));
+  assert.deepEqual(f.w.calls.slice(-4), [`push:${T2}`, "comment:SPEC-2", "state:SPEC-2:todo", "save:SPEC-2:true"]);
+});
+
+test("retry of an existing ticket branch: spec tip merged in; conflict: prompt says merge first", async () => {
+  for (const clean of [true, false]) {
+    const t = building();
+    t.w.remote.add(T2);
+    if (!clean) t.w.mergeOk[`refs/remotes/origin/${SPEC_BRANCH}`] = false;
+    assert.equal((await buildTicket(p, entry, t.deps)).kind, "built");
+    assert.deepEqual(t.w.calls.slice(2, 5), [
+      `prepare:${T2}:${SPEC_BRANCH}`, `merge:${T2}<refs/remotes/origin/${SPEC_BRANCH}`, clean ? `implement:${T2}` : `track:${SPEC_BRANCH}`,
+    ]);
+    assert.equal(t.w.agentInputs[0].prompt.includes(`Merge this branch first: ${SPEC_BRANCH}`), !clean);
+  }
+});
+
+test("retry of a built ticket that is In Progress: prior state is the team's first unstarted state", async () => {
+  const t = building();
+  const LATER = { id: "later", name: "Later", type: "unstarted", position: 1.5 };
+  t.w.tickets[uuid(2)].teamStates = [LATER, ...t.w.tickets[uuid(2)].teamStates];
+  t.w.tickets[uuid(2)].state = IN_PROGRESS;
+  assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("built"));
+  assert.equal(t.w.saved[0].todoStateId, "todo");
+});
+
+test("stop on the spec during the build: partial commits pushed, restored, stopped", async () => {
+  const t = building();
+  t.w.implement = async () => {
+    t.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z";
+    await t.w.advance(2 * MIN);
+    assert.equal(t.w.agentSignal?.aborted, true);
+    throw new Error("aborted");
+  };
+  assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("stopped"));
+  assert.deepEqual(t.w.calls.slice(-3), [`push:${T2}`, "state:SPEC-2:todo", "save:SPEC-2:true"]);
+  assert.ok(!t.w.calls.some((c) => c.startsWith("comment:")));
+
+  // A person moving this one ticket stops its builder too.
+  const m = building();
+  m.w.implement = async () => {
+    m.w.tickets[uuid(2)].state = TODO;
+    await m.w.advance(2 * MIN);
+    throw new Error("aborted");
+  };
+  assert.deepEqual(await buildTicket(p, entry, m.deps), outcome("stopped"));
+  assert.ok(!m.w.calls.includes("state:SPEC-2:todo")); // the person's move stands
+});
+
+test("spec already stopped: stopped, no writes", async () => {
+  const cases: ((t: ReturnType<typeof building>) => void)[] = [
+    (t) => { t.w.session.stopRequestedAt = "2026-12-01T09:59:30.000Z"; },
+    (t) => { t.w.tickets[SPEC_ID].delegateId = null; },
+    (t) => { t.w.tickets[SPEC_ID].state = TODO; },
+  ];
+  for (const stop of cases) {
+    const t = building();
+    stop(t);
+    assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("stopped"));
+    assert.deepEqual(t.w.calls, []);
+    assert.deepEqual(t.w.outcomes, [outcome("stopped")]);
+  }
+});
+
+test("outcome file holds ids and a fixed kind only", async () => {
+  const t = building();
+  Object.assign(t.w.tickets[uuid(2)], { title: HOSTILE, description: HOSTILE });
+  t.w.tickets[SPEC_ID].title = HOSTILE;
+  await buildTicket(p, entry, t.deps);
+  const json = JSON.stringify(t.w.outcomes);
+  for (const part of HOSTILE.split(/\s+/)) assert.ok(!json.includes(part), part);
+  assert.match(json, /^[\w\-":,{}\[\]. ]*$/);
+});
