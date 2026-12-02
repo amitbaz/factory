@@ -6,14 +6,14 @@ Delegate a Linear ticket to `factory` and get a GitHub pull request. A Claude Co
 Linear: delegate a ticket to factory
   -> worker (Cloudflare): checks the ticket, asks your repository to start
   -> your repository: caller workflow -> this repository's factory.yml
-       triage (unless the ticket is ready-for-agent): Claude Code in a sandbox reads
-         the ticket and the code, then writes a brief or asks you a question
+       triage (unless already triaged ready, or labelled design): Claude Code in a sandbox
+         reads the ticket and the code, then proposes a design, writes a brief, or asks you
        implement: Claude Code in a sandbox builds it from the brief, commits
        bot pushes a branch, opens a pull request, ticket -> In Review
        progress, questions and the result appear in the Linear session
 ```
 
-The factory takes a ticket labelled `repo:owner/name`, in Todo, Backlog or Triage, and delegated to `factory`. It triages the ticket first, unless it already has `ready-for-agent`, then implements it into a pull request. Spec and review are planned.
+The factory takes a ticket labelled `repo:owner/name`, in Todo, Backlog or Triage, and delegated to `factory`. It triages the ticket first (pausing with a design proposal when non-trivial or labelled `design`, unless it already has an approved Agent Brief), then implements it into a pull request. Spec and review are planned.
 
 ## What it needs
 

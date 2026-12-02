@@ -31,7 +31,7 @@ const withHeading = (head: string, body: string) => {
 };
 
 const summaryOf = (brief: string) =>
-  /\*\*Summary:\*\*\s*(.+)/.exec(brief)?.[1]?.trim() || "Review the proposed design on the ticket.";
+  /\*\*Summary:\*\*[^\S\r\n]*(.+)/.exec(brief)?.[1]?.trim() || "Review the proposed design on the ticket.";
 
 export function triageComment(r: TriageResult): string {
   const body = r.status === "ready" ? withHeading(BRIEF_HEAD, r.brief)

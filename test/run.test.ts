@@ -766,7 +766,7 @@ test("triage comment failing for needs-info is best-effort", async () => {
   assert.equal(t.last().type, "elicitation");
 });
 
-test("triage ready, posting the brief fails: failed, no label, no implement", async () => {
+test("triage ready, posting the brief fails: failed, no implement", async () => {
   const t = world(); untriaged(t);
   t.w.fail.add("comment");
   assert.equal(await t.run(), "failed");

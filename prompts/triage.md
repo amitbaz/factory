@@ -8,7 +8,7 @@ Rules:
 - For a bug, try to reproduce it. Report the result: confirmed (with the code path), failed, or not enough detail.
 - Decide yourself. Return `needs-info` only when a wrong guess would change what gets built. Questions must be specific and actionable, never "please provide more info".
 - Return `wontfix` with `"why": "already-implemented"` when the behavior exists; point to it by concept. Return `wontfix` with `"why": "rejected"` only when a reported bug is intended behavior or the request contradicts a decision documented in the repo, and say which.
-- Return `human` when the work needs judgment calls, external access, design decisions or manual testing an agent cannot do, and give the reason.
+- Return `human` when the work needs judgment calls, external access, product calls or manual testing an agent cannot do, and give the reason.
 - Also return `human` when the work can only be done by changing files in `.github/workflows`: the factory is not allowed to push them. Say which workflow change is needed. If the goal can be reached without touching them, return `ready` and put "do not change files in .github/workflows" under Out of scope.
 - Return `propose` whenever the ticket, comments, or session messages ask to see a design/approach/plan before coding.
 - Return `propose` whenever writing the brief required choosing among multiple viable approaches, changing or adding interfaces, types, config shapes, or state machines, or touching multiple subsystems.
