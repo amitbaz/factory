@@ -24,7 +24,7 @@ export function readOutcomes(dir: string): BuildOutcome[] {
 }
 
 export async function mergeWave(
-  payload: Payload, wave: WaveEntry[], carry: SpecCarry, outcomes: BuildOutcome[], deps: SpecDeps,
+  payload: Payload, wave: WaveEntry[], carry: SpecCarry, outcomes: BuildOutcome[], deps: SpecDeps, cancelled = false,
 ): Promise<"wave" | "done" | "stuck" | "stopped" | "failed"> {
   const { linear, git } = deps;
   const { issueId, sessionId, requestedAt } = payload;
@@ -74,6 +74,8 @@ export async function mergeWave(
   // Before anything can move the spec, so cleanup can restore it.
   deps.state.write(state);
   try {
+    // Cancelled in GitHub: this job still runs, but only to restore, like a cancelled single ticket.
+    if (cancelled) return await failed("The run was cancelled.");
     if (specStopped(spec, session)) return await stop();
 
     // A builder that set its ticket aside, or was stopped by a person moving it, already restored it.

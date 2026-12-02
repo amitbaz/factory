@@ -157,6 +157,14 @@ test("stop: built tickets restored, no merge, no PR, no dispatch, delegate remov
   assert.ok(!a.w.calls.some((c) => c.startsWith("push:") || c === "dispatch"));
 });
 
+test("cancelled in GitHub: no comment, merge, push or dispatch; built tickets restored before the spec; failed", async () => {
+  const t = merging([2, 4]);
+  assert.equal(await mergeWave(p, [entry(2), entry(3), entry(4)], carry, [out(2), out(4)], t.deps, true), "failed");
+  assert.deepEqual(t.w.calls, ["save:SPEC-1:false", "state:SPEC-2:todo", "state:SPEC-4:todo", "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
+  assert.match(t.last().body, /^The run was cancelled\.\n\nRun: /);
+  assert.deepEqual(t.w.dispatched, []);
+});
+
 test("the spec branch cannot be pushed: built tickets restored, failed, nothing deleted or dispatched", async () => {
   const t = merging([2]);
   t.w.fail.add("push");

@@ -143,7 +143,7 @@ async function main() {
       const { WAVE, SPEC, OUTCOMES_DIR } = z.object({
         WAVE: json(z.array(waveEntry)), SPEC: json(payloadSchema.shape.spec.unwrap()), OUTCOMES_DIR: text,
       }).parse(process.env);
-      return mergeWave(payload, WAVE, SPEC, readOutcomes(OUTCOMES_DIR), deps);
+      return mergeWave(payload, WAVE, SPEC, readOutcomes(OUTCOMES_DIR), deps, process.env.RUN_CANCELLED === "true");
     }
   }
 }
