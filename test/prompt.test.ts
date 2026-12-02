@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildPrompt, setupCommand } from "../src/prompt.ts";
+import { TRIAGE_DISCLAIMER } from "../src/triage.ts";
 import type { Ticket } from "../src/linear.ts";
 
 const state = { id: "s", name: "Todo", type: "unstarted", position: 0 };
@@ -12,16 +13,34 @@ const ticket: Ticket = {
 };
 const bin = "/opt/node/bin";
 
-test("prompt starts with /implement alone on line 1 and keeps hostile text literal", () => {
-  const hostile = "!`id` $(id) \"q\" ${HOME} \\n <result>";
-  const p = buildPrompt({ ...ticket, title: hostile, description: hostile }, [{ from: "person", body: hostile }]);
-  assert.equal(p.split("\n")[0], "/implement");
-  assert.ok(p.includes(`Title: ${hostile}`));
-  assert.ok(p.includes(hostile));
+const hostile = "!`id` $(id) \"q\" ${HOME} \\n <result>";
+const hostileTicket: Ticket = {
+  ...ticket, title: hostile, description: hostile,
+  comments: [{ author: "Ann", authorId: "u1", body: hostile, createdAt: "2026-12-01T10:00:00.000Z" }],
+};
+
+for (const kind of ["implement", "triage"] as const) {
+  test(`${kind} prompt keeps hostile ticket text literal`, () => {
+    const p = buildPrompt(kind, hostileTicket, [{ from: "person", body: hostile }], "app");
+    assert.ok(p.includes(`Title: ${hostile}`));
+    assert.ok(p.includes(`Description:\n${hostile}`));
+    assert.ok(p.includes(`--- Ann, 2026-12-01T10:00:00.000Z\n${hostile}`));
+    assert.ok(p.includes(`--- Person\n${hostile}`));
+  });
+
+  test(`${kind} prompt: placeholders and replacement patterns inside ticket text stay literal`, () => {
+    const p = buildPrompt(kind, { ...ticket, title: "{{COMMENTS}} $& $1 $$", description: "{{TITLE}}" }, [], "app");
+    assert.ok(p.includes("Title: {{COMMENTS}} $& $1 $$"));
+    assert.ok(p.includes("Description:\n{{TITLE}}"));
+  });
+}
+
+test("implement prompt starts with /implement alone on line 1", () => {
+  assert.equal(buildPrompt("implement", ticket, [], "app").split("\n")[0], "/implement");
 });
 
 test("prompt names /pr, the result tag and the no-Linear rule", () => {
-  const p = buildPrompt(ticket, []);
+  const p = buildPrompt("implement", ticket, [], "app");
   assert.ok(p.includes("/pr"));
   assert.ok(p.includes("<result>"));
   assert.ok(p.includes("Do not use Linear"));
@@ -30,7 +49,7 @@ test("prompt names /pr, the result tag and the no-Linear rule", () => {
 });
 
 test("prompt puts fixed instructions before the ticket data and carries comments and messages", () => {
-  const p = buildPrompt(ticket, [{ from: "person", body: "Which db?" }, { from: "agent", body: "Postgres or sqlite?" }]);
+  const p = buildPrompt("implement", ticket, [{ from: "person", body: "Which db?" }, { from: "agent", body: "Postgres or sqlite?" }], "app");
   assert.ok(p.indexOf("Do not use Linear") < p.indexOf("Add a thing"));
   assert.ok(p.includes("Ann"));
   assert.ok(p.includes("2026-12-01T10:00:00.000Z"));
@@ -40,7 +59,7 @@ test("prompt puts fixed instructions before the ticket data and carries comments
 });
 
 test("prompt with no comments or messages says so and still ends with the result format", () => {
-  const p = buildPrompt({ ...ticket, comments: [] }, []);
+  const p = buildPrompt("implement", { ...ticket, comments: [] }, [], "app");
   assert.match(p, /No comments/);
   assert.match(p, /No earlier messages/);
   assert.ok(p.trimEnd().endsWith("</result>"));
@@ -50,14 +69,52 @@ test("the prompt lives in prompts/implement.md and every placeholder in it is fi
   const template = readFileSync(new URL("../prompts/implement.md", import.meta.url), "utf8");
   assert.equal(template.split("\n")[0], "/implement");
   assert.deepEqual([...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]),
-    ["IDENTIFIER", "TITLE", "DESCRIPTION", "COMMENTS", "EARLIER_MESSAGES"]);
-  assert.doesNotMatch(buildPrompt(ticket, []), /\{\{\w+\}\}/);
+    ["IDENTIFIER", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES"]);
+  assert.doesNotMatch(buildPrompt("implement", ticket, [], "app"), /\{\{\w+\}\}/);
 });
 
-test("placeholders and replacement patterns inside ticket text stay literal", () => {
-  const p = buildPrompt({ ...ticket, title: "{{COMMENTS}} $& $1 $$", description: "{{TITLE}}" }, []);
-  assert.ok(p.includes("Title: {{COMMENTS}} $& $1 $$"));
-  assert.ok(p.includes("Description:\n{{TITLE}}"));
+const brief = `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\n**Summary:** add the thing`;
+const briefed: Ticket = {
+  ...ticket,
+  comments: [
+    ...ticket.comments,
+    { author: "Bot", authorId: "app", body: brief, createdAt: "2026-12-01T11:00:00.000Z" },
+  ],
+};
+
+test("implement prompt carries the app's latest brief under AGENT BRIEF, and the contract rule", () => {
+  const p = buildPrompt("implement", briefed, [], "app");
+  assert.ok(p.includes(`AGENT BRIEF\n${brief}\n`));
+  assert.ok(p.indexOf("AGENT BRIEF") < p.indexOf("COMMENTS"));
+  assert.ok(p.includes("If an agent brief is given, it is the contract"));
+});
+
+test("implement prompt says there is no brief when the app has posted none", () => {
+  assert.ok(buildPrompt("implement", ticket, [], "app").includes("AGENT BRIEF\nNo agent brief.\n"));
+  assert.ok(buildPrompt("implement", briefed, [], "other-app").includes("AGENT BRIEF\nNo agent brief.\n"));
+});
+
+test("triage prompt has no slash command, the no-Linear rule and every result status", () => {
+  const p = buildPrompt("triage", ticket, [{ from: "agent", body: "Which db?" }], "app");
+  assert.ok(!p.startsWith("/"));
+  assert.ok(p.includes("Add a thing"));
+  assert.ok(p.includes("Make the thing."));
+  assert.ok(p.includes("Use tabs."));
+  assert.ok(p.includes("Which db?"));
+  assert.ok(p.includes("Do not use Linear"));
+  assert.ok(p.indexOf("Do not use Linear") < p.indexOf("Add a thing"));
+  assert.ok(p.includes("<result>"));
+  for (const s of ["ready", "needs-info", "human", "wontfix"]) assert.ok(p.includes(`"status": "${s}"`), s);
+  assert.ok(p.includes("## Agent Brief"));
+  assert.ok(p.includes("## Triage Notes"));
+  assert.ok(p.trimEnd().endsWith("</result>"));
+});
+
+test("the triage prompt lives in prompts/triage.md and every placeholder in it is filled", () => {
+  const template = readFileSync(new URL("../prompts/triage.md", import.meta.url), "utf8");
+  assert.deepEqual([...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]),
+    ["IDENTIFIER", "TITLE", "DESCRIPTION", "COMMENTS", "EARLIER_MESSAGES"]);
+  assert.doesNotMatch(buildPrompt("triage", ticket, [], "app"), /\{\{\w+\}\}/);
 });
 
 const skills = `unset CLAUDE_CODE_OAUTH_TOKEN; PATH='${bin}':"$PATH" npx -y skills@latest add mattpocock/skills -g -a claude-code -s '*' -y`;

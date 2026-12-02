@@ -146,7 +146,7 @@ export async function runTicket(
     });
     try {
       const result = await deps.runAgent({
-        branch, prompt: buildPrompt(ticket, session.messages), setup: deps.setup, signal: abort.signal,
+        branch, prompt: buildPrompt("implement", ticket, session.messages, me), setup: deps.setup, signal: abort.signal,
       });
       abort.signal.throwIfAborted();
       return result;

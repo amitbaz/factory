@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Ticket } from "./linear.ts";
+import { latestBrief } from "./triage.ts";
 
 const sh = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
@@ -16,10 +17,13 @@ export function setupCommand(rootFiles: string[], factoryNodeBin: string): strin
 
 // Read here and passed inline. Never use sandcastle's promptFile: it runs !`commands` found
 // in the prompt, and ticket text is untrusted.
-const template = readFileSync(new URL("../prompts/implement.md", import.meta.url), "utf8");
+const read = (name: string) => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), "utf8");
+const templates = { implement: read("implement"), triage: read("triage") };
 
 // Ticket text goes in verbatim, never escaped or altered.
-export function buildPrompt(ticket: Ticket, messages: { from: "person" | "agent"; body: string }[]): string {
+export function buildPrompt(
+  kind: "implement" | "triage", ticket: Ticket, messages: { from: "person" | "agent"; body: string }[], appUserId: string,
+): string {
   const comments = ticket.comments.length
     ? ticket.comments.map((c) => `--- ${c.author}, ${c.createdAt}\n${c.body}`).join("\n\n")
     : "No comments.";
@@ -28,8 +32,8 @@ export function buildPrompt(ticket: Ticket, messages: { from: "person" | "agent"
     : "No earlier messages.";
   const values: Record<string, string> = {
     IDENTIFIER: ticket.identifier, TITLE: ticket.title, DESCRIPTION: ticket.description,
-    COMMENTS: comments, EARLIER_MESSAGES: earlier,
+    BRIEF: latestBrief(ticket.comments, appUserId) ?? "No agent brief.", COMMENTS: comments, EARLIER_MESSAGES: earlier,
   };
   // One pass with a function, so placeholders or $-patterns inside ticket text stay literal.
-  return template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name]);
+  return templates[kind].replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name]);
 }
