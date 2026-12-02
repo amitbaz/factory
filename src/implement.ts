@@ -1,16 +1,18 @@
 import { secrets } from "./secrets.ts"; // first
+import { execFileSync } from "node:child_process";
 import { readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeCode, Output, run } from "@ai-hero/sandcastle";
 import { bwrap } from "@ai-hero/sandcastle/sandboxes/bwrap";
 import { z } from "zod";
-import { createGh, createGit, createPr } from "./git.ts";
+import { botIdentity, createGh, createGit, createPr } from "./git.ts";
+import { createGitHubApp } from "./github-app.ts";
 import { createLinear } from "./linear.ts";
 import { muted } from "./mute.ts";
 import { resultSchema } from "./outcome.ts";
 import { setupCommand } from "./prompt.ts";
 import { AGENT_TIMEOUT_MS, bindLinear, payloadSchema, runTicket } from "./run.ts";
-import { describeError } from "./safe-error.ts";
+import { describeError, SafeError } from "./safe-error.ts";
 
 // Step names and error classes only: this log is public on public repositories.
 const log = (step: string, err?: unknown) =>
@@ -26,8 +28,9 @@ process.on("uncaughtException", fail);
 const text = z.string().min(1);
 
 async function main() {
-  const { linearClientId, linearClientSecret, claudeToken, ghToken } = z.object({
+  const { linearClientId, linearClientSecret, claudeToken, ghToken, appId, appKey } = z.object({
     linearClientId: text, linearClientSecret: text, claudeToken: text, ghToken: text,
+    appId: text.optional(), appKey: text.optional(),
   }).parse(secrets);
   const env = z.object({
     PAYLOAD: text, TARGET_DIR: text, DEFAULT_BRANCH: text, FACTORY_NODE_BIN: text, RUNNER_TEMP: text,
@@ -41,6 +44,24 @@ async function main() {
   };
   const gh = createGh(config);
   const statePath = join(env.RUNNER_TEMP, "run-state.json");
+
+  // Opt-in: with both secrets the App opens the PR, so it can trigger the target's own workflows.
+  const useApp = Boolean(appId && appKey);
+  // Async, so a PKCS#1 key throws as a rejection the callers below already handle.
+  const app = async () => createGitHubApp(appId!, appKey!);
+  if (useApp) {
+    try {
+      const slug = await (await app()).appSlug();
+      const id = Number(gh([`users/${slug}[bot]`, "--jq", ".id"]));
+      if (!Number.isInteger(id) || id <= 0) throw new SafeError("GitHub App bot user id is not a positive integer");
+      const { name, email } = botIdentity(slug, id);
+      const opts = { stdio: "pipe", env: { PATH: process.env.PATH, HOME: process.env.HOME } } as const;
+      execFileSync("git", ["config", "--global", "user.name", name], opts);
+      execFileSync("git", ["config", "--global", "user.email", email], opts);
+    } catch (err) {
+      log("setting the App's git identity", err);
+    }
+  }
 
   return runTicket(payload, {
     linear: bindLinear(createLinear({ clientId: linearClientId, clientSecret: linearClientSecret })),
@@ -75,6 +96,11 @@ async function main() {
       return () => clearInterval(timer);
     },
     log,
+    appToken: useApp ? async () => {
+      const t = await (await app()).installationToken(env.GITHUB_REPOSITORY, { contents: "write", pull_requests: "write" });
+      if (!t) throw new SafeError("GitHub App is not installed on this repository");
+      return t;
+    } : undefined,
   });
 }
 
