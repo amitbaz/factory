@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkConditions, hasReadyLabel, sameRepo, type Checkable, type Label } from "../src/conditions.ts";
+import { checkConditions, designLabelId, hasDesignLabel, hasReadyLabel, sameRepo, type Checkable, type Label } from "../src/conditions.ts";
 
 const ready: Checkable = {
   delegateId: "app", stateType: "unstarted", parent: null, blockers: [],
@@ -26,6 +26,13 @@ for (const stateType of ["completed", "canceled"])
 test("hasReadyLabel", () => {
   assert.equal(hasReadyLabel([{ name: "ready-for-agent", parent: "Role" }]), true);
   assert.equal(hasReadyLabel([]), false);
+});
+test("hasDesignLabel and designLabelId", () => {
+  assert.equal(hasDesignLabel([{ id: "l1", name: "design", parent: null }]), true);
+  assert.equal(hasDesignLabel([{ name: "repo:acme/app", parent: null }]), false);
+  assert.equal(designLabelId([{ id: "l1", name: "design", parent: null }]), "l1");
+  assert.equal(designLabelId([{ name: "design", parent: null }]), null);
+  assert.equal(designLabelId([]), null);
 });
 test("each unmet condition is named", () => {
   const c = checkConditions({ ...ready, delegateId: null, stateType: "started", labels: [] }, "app");

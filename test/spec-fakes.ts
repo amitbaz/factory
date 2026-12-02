@@ -147,6 +147,10 @@ export function specWorld() {
         w.tickets[id].labels.push(READY);
         return true;
       },
+      removeLabel: async (id, labelId) => {
+        hit("removeLabel", `removeLabel:${labelId}`);
+        w.tickets[id].labels = w.tickets[id].labels.filter((l) => l.id !== labelId);
+      },
       addLink: async (_s, _label, url) => { assert.equal(url, RUN_URL); hit("link"); },
       postActivity: async (_s, a) => { hit(a.type); activities.push({ ...a, at: w.time }); },
     },

@@ -100,7 +100,7 @@ type IssueData = {
   inverseRelations: Relations;
   state: State;
   team: { states: { nodes: State[] } };
-  labels: { nodes: { name: string; parent: { name: string } | null }[] };
+  labels: { nodes: { id: string; name: string; parent: { name: string } | null }[] };
   comments: { nodes: { body: string; createdAt: string; user: { id: string; name: string } | null }[] };
 };
 
@@ -113,7 +113,7 @@ export async function getTicket(gql: Gql, issueId: string): Promise<Ticket> {
       ${BLOCKERS}
       state { ${STATE} }
       team { states(first: 100) { nodes { ${STATE} } } }
-      labels(first: 50) { nodes { name parent { name } } }
+      labels(first: 50) { nodes { id name parent { name } } }
       comments(first: 100) { nodes { body createdAt user { id name } } }
     } }`,
     { id: issueId },
@@ -133,7 +133,7 @@ export async function getTicket(gql: Gql, issueId: string): Promise<Ticket> {
     blockers: blockersOf(issue.inverseRelations),
     state: issue.state,
     teamStates: issue.team.states.nodes,
-    labels: issue.labels.nodes.map((l) => ({ name: l.name, parent: l.parent?.name ?? null })),
+    labels: issue.labels.nodes.map((l) => ({ id: l.id, name: l.name, parent: l.parent?.name ?? null })),
     // Linear returns connections newest first.
     comments: issue.comments.nodes
       .map((c) => ({ author: c.user?.name ?? "unknown", authorId: c.user?.id ?? null, body: c.body, createdAt: c.createdAt }))
@@ -217,6 +217,12 @@ export async function addLabel(gql: Gql, issueId: string, name: string): Promise
   return true;
 }
 
+export function removeLabel(gql: Gql, issueId: string, labelId: string): Promise<void> {
+  return mutate(gql, "issueRemoveLabel",
+    `mutation($id: String!, $labelId: String!) { issueRemoveLabel(id: $id, labelId: $labelId) { success } }`,
+    { id: issueId, labelId });
+}
+
 export function addEyes(gql: Gql, issueId: string): Promise<void> {
   return mutate(gql, "reactionCreate",
     `mutation($issueId: String!, $emoji: String!) { reactionCreate(input: { issueId: $issueId, emoji: $emoji }) { success } }`,
@@ -239,10 +245,12 @@ export async function leftStartedAfter(gql: Gql, issueId: string, since: string)
     Date.parse(h.createdAt) > Date.parse(since));
 }
 
-export function pickStates(states: State[]): { inProgress?: State; inReview?: State } {
-  const started = states.filter((s) => s.type === "started").sort((a, b) => a.position - b.position);
+export function pickStates(states: State[]): { inProgress?: State; inReview?: State; triaged?: State } {
+  const byPos = (type: string) => states.filter((s) => s.type === type).sort((a, b) => a.position - b.position);
+  const started = byPos("started");
   return {
     inProgress: started[0],
     inReview: started.find((s) => s.name.toLowerCase() === "in review"),
+    triaged: byPos("backlog")[0] ?? byPos("unstarted")[0],
   };
 }

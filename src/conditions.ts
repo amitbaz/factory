@@ -1,6 +1,6 @@
 import type { Ticket } from "./linear.ts";
 
-export type Label = { name: string; parent: string | null };
+export type Label = { id?: string; name: string; parent: string | null };
 export type Checkable = {
   delegateId: string | null; stateType: string; labels: Label[];
   parent: Ticket["parent"]; blockers: Ticket["blockers"];
@@ -9,6 +9,9 @@ export type Check = { ok: true; repo: string; ready: boolean } | { ok: false; mi
 
 export const READY_LABEL = "ready-for-agent";
 export const hasReadyLabel = (labels: Label[]): boolean => labels.some((l) => l.name === READY_LABEL);
+export const DESIGN_LABEL = "design";
+export const hasDesignLabel = (labels: Label[]): boolean => labels.some((l) => l.name === DESIGN_LABEL);
+export const designLabelId = (labels: Label[]): string | null => labels.find((l) => l.name === DESIGN_LABEL)?.id ?? null;
 
 const REPO = /^repo:([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/;
 

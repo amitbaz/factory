@@ -106,6 +106,10 @@ function world() {
         w.ticket.labels.push({ name: "ready-for-agent", parent: null });
         return true;
       },
+      removeLabel: async (_id, labelId) => {
+        hit("removeLabel", `removeLabel:${labelId}`);
+        w.ticket.labels = w.ticket.labels.filter((l) => l.id !== labelId);
+      },
       addLink: async (_s, _label, url) => { assert.equal(url, RUN_URL); hit("link"); },
       postActivity: async (_s, a) => { hit(a.type); activities.push({ ...a, at: w.time }); },
     },
