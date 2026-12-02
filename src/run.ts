@@ -10,6 +10,7 @@ const MINUTE = 60_000;
 export const AGENT_TIMEOUT_MS = 120 * MINUTE;
 const WATCH_MS = MINUTE;
 const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
+const CI_NOTE = "CI on this pull request waits for approval: the GitHub App token could not be made. Check that the App has the Pull requests (Read and write) permission and that its installation accepted it.";
 const PROGRESS_MS = 9 * MINUTE; // Linear needs one at least every 10.
 
 export const payloadSchema = z.object({
@@ -51,12 +52,14 @@ export type RunDeps = {
     prepareBranch(choice: ReturnType<typeof chooseBranch>): Promise<string>;
     // A null start counts from the default branch.
     countCommits(start: string | null, branch: string): Promise<number>;
-    push(branch: string): Promise<void>;
+    push(branch: string, token?: string): Promise<void>;
   };
   pr: {
-    create(a: { branch: string; title: string; body: string }): Promise<string>;
-    update(n: number, a: { title: string; body: string }): Promise<string>;
+    create(a: { branch: string; title: string; body: string }, token?: string): Promise<string>;
+    update(n: number, a: { title: string; body: string }, token?: string): Promise<string>;
   };
+  // Opt-in: a token for the push and PR of a finished run, so the PR's CI runs without approval.
+  appToken?: () => Promise<string>;
   runAgent(a: { branch: string; prompt: string; setup: string; signal: AbortSignal }): Promise<Result>;
   state: { write(s: RunState): void };
   setup: string;
@@ -182,10 +185,18 @@ export async function runTicket(
 
   let outcome: Outcome = decideOutcome({ stopped, error, result, commits: toDeliver });
   let note = "";
+  let ciNote = "";
+  let token: string | undefined;
+  if (outcome.kind === "done" && deps.appToken) {
+    try { token = await deps.appToken(); } catch (err) {
+      deps.log("making the App token", err);
+      ciNote = CI_NOTE;
+    }
+  }
   if (newCommits > 0) {
     try {
       deps.log("pushing");
-      await git.push(choice!.branch);
+      await git.push(choice!.branch, token);
     } catch (err) {
       deps.log("pushing", err);
       if (outcome.kind === "done") outcome = { kind: "failed", reason: "The commits could not be pushed." };
@@ -198,12 +209,12 @@ export async function runTicket(
     try {
       deps.log("opening the pull request");
       prUrl = choice!.openPr === null
-        ? await pr.create({ branch: choice!.branch, title, body })
-        : await pr.update(choice!.openPr, { title, body });
+        ? await pr.create({ branch: choice!.branch, title, body }, token)
+        : await pr.update(choice!.openPr, { title, body }, token);
     } catch (err) {
       deps.log("opening the pull request", err);
       outcome = { kind: "failed", reason: "The commits were pushed, but the pull request could not be opened or updated." };
-      if (choice!.openPr === null) outcome.reason += ` ${PR_SETTING}`;
+      if (choice!.openPr === null && !token) outcome.reason += ` ${PR_SETTING}`;
     }
   }
 
@@ -211,7 +222,7 @@ export async function runTicket(
     const to = outcome.kind === "done" ? inReview?.id : state.todoStateId;
     if (to) await leaveInProgress(linear, state, to);
     if (outcome.kind === "stopped") await removeDelegate();
-    await linear.postActivity(sessionId, closing(outcome, note, prUrl, deps.runUrl));
+    await linear.postActivity(sessionId, closing(outcome, note, prUrl, deps.runUrl, ciNote));
     deps.state.write({ ...state, reported: true });
   } catch (err) {
     deps.log("reporting", err);
@@ -220,9 +231,9 @@ export async function runTicket(
   return outcome.kind;
 }
 
-function closing(outcome: Outcome, note: string, prUrl: string, runUrl: string): Parameters<Linear["postActivity"]>[1] {
+function closing(outcome: Outcome, note: string, prUrl: string, runUrl: string, ciNote = ""): Parameters<Linear["postActivity"]>[1] {
   switch (outcome.kind) {
-    case "done": return { type: "response", body: `${outcome.summary}\n\n${prUrl}` };
+    case "done": return { type: "response", body: [outcome.summary, prUrl, ciNote].filter(Boolean).join("\n\n") };
     case "blocked": return { type: "elicitation", body: [outcome.question, note].filter(Boolean).join("\n\n") };
     case "stopped": return { type: "response", body: ["Stopped. To start again, delegate this ticket to me again.", note].filter(Boolean).join(" ") };
     case "failed": return {

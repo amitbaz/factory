@@ -90,7 +90,7 @@ export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
     async countCommits(start, branch) {
       return Number(git(["rev-list", "--count", `${start ?? `refs/remotes/origin/${c.defaultBranch}`}..refs/heads/${branch}`]));
     },
-    async push(branch: string, token?: string) {
+    async push(branch, token) {
       const { args, env } = pushCommand(c.serverUrl, c.repo, token ?? c.token, branch);
       git(args, env);
     },
@@ -99,11 +99,11 @@ export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
 
 export function createPr(c: GitConfig, gh: Gh): RunDeps["pr"] {
   return {
-    async create({ branch, title, body }: { branch: string; title: string; body: string }, token?: string) {
+    async create({ branch, title, body }, token) {
       return gh(["--method", "POST", `repos/${c.repo}/pulls`, "--jq", ".html_url"],
         { title, body, head: branch, base: c.defaultBranch }, token);
     },
-    async update(n: number, { title, body }: { title: string; body: string }, token?: string) {
+    async update(n, { title, body }, token) {
       return gh(["--method", "PATCH", `repos/${c.repo}/pulls/${n}`, "--jq", ".html_url"], { title, body }, token);
     },
   };
