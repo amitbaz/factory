@@ -229,3 +229,14 @@ test("a GraphQL error message from Linear never reaches the log", async () => {
   assert.ok(logged().includes("factory:"));
   assert.ok(!logged().includes("GQL-TICKET-TEXT"));
 });
+
+test("a ticket under a spec with an open blocker is refused with the blockers sentence", async () => {
+  const s = setup({ issue: {
+    parent: { id: "p", identifier: "ENG-9", delegate: null, state: { type: "unstarted" } },
+    inverseRelations: { nodes: [{ type: "blocks", issue: { id: "b", identifier: "ENG-2", state: { type: "unstarted" } } }] },
+  } });
+  await post(event(), s.deps);
+  assert.equal(s.dispatches.length, 0);
+  assert.equal(s.activities[0].type, "elicitation");
+  assert.ok(s.activities[0].body.includes("Finish its blockers first (ENG-2), or delegate the spec ENG-9 to build them together."));
+});
