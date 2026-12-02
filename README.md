@@ -11,7 +11,7 @@ Linear: delegate a ticket to factory
        progress, questions and the result appear in the Linear session
 ```
 
-This first piece, `implement`, turns a ticket that is Todo, labelled `ready-for-agent` and `repo:owner/name`, and delegated to `factory` into a pull request. Triage, spec and review are planned.
+The factory takes a ticket labelled `repo:owner/name`, in Todo, Backlog or Triage, and delegated to `factory`. It triages the ticket first, unless it already has `ready-for-agent`, then implements it into a pull request. Spec and review are planned.
 
 ## What it needs
 

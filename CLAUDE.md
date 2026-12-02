@@ -28,7 +28,7 @@ A Linear ticket becomes a pull request across three processes that share only Li
 Seams that take several files to see:
 
 - **Conditions run twice.** `src/conditions.ts` is used by the worker and again by `run.ts`, because tickets change between dispatch and start, and anyone with write access can dispatch.
-- **Ticket state is the lock.** A run moves the ticket from Todo to In Progress. `requestedAt` (the webhook's own time) is compared with later moves, stops and dismissals, since Linear sessions are reused across runs.
+- **Ticket state is the lock.** A run moves the ticket from the state it was in (Todo, Backlog or Triage) to In Progress. `requestedAt` (the webhook's own time) is compared with later moves, stops and dismissals, since Linear sessions are reused across runs.
 - **Stations.** A person's action starts a run; everything the factory does by itself stays in that run.
 - **`run-state.json`** in `RUNNER_TEMP` is how `implement.ts` tells `cleanup.ts` what to restore. It is written before the ticket moves, and `reported` becomes true only after the final Linear writes.
 - **Order matters on stop.** The app removes itself as delegate before posting its closing message, because Linear holds replies during a run and delivers them on that message.
