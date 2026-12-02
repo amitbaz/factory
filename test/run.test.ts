@@ -38,6 +38,7 @@ function world() {
     newCommits: 1,
     ahead: 1, // of the default branch
     exists: false,
+    workflowPatch: null as string | null,
     logs: [] as string[],
     tokens: [] as (string | undefined)[],
     left: false,
@@ -115,6 +116,7 @@ function world() {
       prepareBranch: async (c) => { hit("prepare", `prepare:${c.branch}`); return "start-sha"; },
       countCommits: async (start) => { if (start === null) return w.ahead; assert.equal(start, "start-sha"); return w.newCommits; },
       push: async (branch, token) => { w.tokens.push(token); hit("push", `push:${branch}`); },
+      workflowPatch: async () => w.workflowPatch ?? null,
       track: async () => {},
       merge: async () => true,
       trailers: async () => [],
@@ -359,6 +361,26 @@ test("push throws on done: Todo, error, failed", async () => {
   assert.equal(await t.run(), "failed");
   assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
   assert.doesNotMatch(t.last().body, /secret/);
+});
+
+test("push refused for a workflow change: error says why and carries the patch, fenced", async () => {
+  const t = world();
+  t.w.fail.add("push");
+  t.w.workflowPatch = "--- a/.github/workflows/ci.yml\n+  run: echo ```x```";
+  assert.equal(await t.run(), "failed");
+  const body = t.last().body;
+  assert.match(body, /^The commits could not be pushed\.\n\nThey change files in \.github\/workflows/);
+  assert.ok(body.includes("````diff\n--- a/.github/workflows/ci.yml\n+  run: echo ```x```\n````"));
+  assert.match(body, /Reply to try again\.$/);
+});
+
+test("push refused for a workflow change too large to show: says so, no patch", async () => {
+  const t = world();
+  t.w.fail.add("push");
+  t.w.workflowPatch = "x".repeat(30_001);
+  assert.equal(await t.run(), "failed");
+  assert.match(t.last().body, /too large to show here/);
+  assert.doesNotMatch(t.last().body, /xxx/);
 });
 
 test("opening the PR throws: Todo, error, failed", async () => {

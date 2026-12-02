@@ -66,6 +66,7 @@ export function specWorld() {
     trailers: {} as Record<string, string[]>,
     mergeOk: {} as Record<string, boolean>,
     contains: false,
+    workflowPatch: null as string | null,
     newCommits: 1,
     toDeliver: 1,
     ahead: 0, // a ticket branch's commits over origin's copy of it
@@ -157,6 +158,7 @@ export function specWorld() {
       countCommits: async (start, b) => start === `refs/remotes/origin/${b}` ? w.ahead
         : start?.startsWith("refs/remotes/origin/") || start === null ? w.toDeliver : w.newCommits,
       push: async (b, token) => { w.tokens.push(token); hit("push", `push:${b}`); },
+      workflowPatch: async () => w.workflowPatch ?? null,
       track: async (b) => { calls.push(`track:${b}`); },
       merge: async (into, from, message) => {
         hit("merge", `merge:${into}<${from}`);

@@ -5,7 +5,7 @@ import { hasReadyLabel } from "./conditions.ts";
 import { pickStates } from "./linear.ts";
 import { chooseBranch, decideOutcome, type Outcome } from "./outcome.ts";
 import { implement, type Work } from "./implement.ts";
-import { leaveInProgress, sessionStopped, type Kit, type Payload, type RunState } from "./run.ts";
+import { leaveInProgress, sessionStopped, workflowNote, type Kit, type Payload, type RunState } from "./run.ts";
 import type { SpecDeps, WaveEntry } from "./spec-start.ts";
 import { notesText, outcomeComment } from "./spec-text.ts";
 import { triage } from "./triage.ts";
@@ -105,6 +105,7 @@ export async function buildTicket(
 
   let outcome: Outcome = triageEnd && !stopped ? triageEnd
     : decideOutcome({ stopped, error, result: work?.result, commits: work?.toDeliver ?? 0 });
+  let note = "";
   if (work?.choice) {
     const { branch, continueFrom } = work.choice;
     try {
@@ -116,6 +117,7 @@ export async function buildTicket(
     } catch (err) {
       deps.log("pushing", err);
       if (outcome.kind === "done") outcome = { kind: "failed", reason: "The commits could not be pushed." };
+      note = await workflowNote(git, branch, deps.log);
     }
   }
 
@@ -127,7 +129,7 @@ export async function buildTicket(
   }
   if (outcome.kind !== "stopped") {
     const comment = outcome.kind === "done" ? outcomeComment("built", outcome.summary)
-      : outcomeComment(outcome.kind === "failed" ? "failed" : "question", asked(outcome));
+      : outcomeComment(outcome.kind === "failed" ? "failed" : "question", [asked(outcome), note].filter(Boolean).join("\n\n"));
     try { await linear.postComment(ticket.id, comment); } catch (err) { deps.log("posting the outcome", err); }
   }
   if (restored) deps.state.write({ ...state, reported: true });

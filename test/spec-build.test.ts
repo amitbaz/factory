@@ -79,6 +79,16 @@ test("blocked or failed: comment, restored, set-aside", async () => {
   assert.deepEqual(f.w.calls.slice(-4), [`push:${T2}`, "state:SPEC-2:todo", "comment:SPEC-2", "save:SPEC-2:true"]);
 });
 
+test("push refused for a workflow change: failed comment says why and carries the patch", async () => {
+  const b = building();
+  b.w.fail.add("push");
+  b.w.workflowPatch = "--- a/.github/workflows/ci.yml";
+  assert.deepEqual(await buildTicket(p, entry, b.deps), outcome("set-aside"));
+  const body = b.w.tickets[uuid(2)].comments.at(-1)!.body;
+  assert.ok(body.startsWith(outcomeComment("failed", "The commits could not be pushed.\n\nThey change files in .github/workflows")));
+  assert.ok(body.endsWith("```diff\n--- a/.github/workflows/ci.yml\n```"));
+});
+
 test("the outcome comment fails: ticket restored first, still set-aside", async () => {
   const t = building();
   t.w.implement = async () => ({ status: "blocked", question: "Which API?" });

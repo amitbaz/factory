@@ -158,6 +158,14 @@ export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
       git(args, env);
       git(["update-ref", `refs/remotes/origin/${branch}`, `refs/heads/${branch}`]);
     },
+    // The commits not on origin, as one patch, when any of them touches a workflow file.
+    async workflowPatch(branch) {
+      checkName(branch);
+      const unpushed = [`refs/heads/${branch}`, "--not", "--remotes=origin"];
+      if (!git(["log", "--format=%H", ...unpushed, "--", ".github/workflows"])) return null;
+      const oldest = git(["rev-list", "--topo-order", "--reverse", ...unpushed]).split("\n")[0];
+      return git(["diff", `${oldest}^`, `refs/heads/${branch}`]);
+    },
   };
 }
 
