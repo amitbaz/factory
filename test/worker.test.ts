@@ -24,7 +24,7 @@ const issue = (over: Record<string, unknown> = {}) => ({
   delegate: { id: "app" }, parent: null, inverseRelations: { nodes: [] },
   state: { id: "s1", name: "Todo", type: "unstarted", position: 0 },
   team: { states: { nodes: [] } },
-  labels: { nodes: [{ name: "ready-for-agent", parent: null }, { name: "repo:acme/app", parent: null }] },
+  labels: { nodes: [{ name: "repo:acme/app", parent: null }] },
   comments: { nodes: [] },
   ...over,
 });

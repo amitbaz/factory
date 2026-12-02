@@ -203,20 +203,6 @@ export async function postComment(gql: Gql, issueId: string, body: string): Prom
   return res.commentCreate.comment.id;
 }
 
-// False when no label of that exact name belongs to the workspace or the ticket's team.
-export async function addLabel(gql: Gql, issueId: string, name: string): Promise<boolean> {
-  const { issue } = await gql<{ issue: { team: { id: string } } }>(
-    `query($id: String!) { issue(id: $id) { team { id } } }`, { id: issueId });
-  const { issueLabels } = await gql<{ issueLabels: { nodes: { id: string; team: { id: string } | null }[] } }>(
-    `query($name: String!) { issueLabels(filter: { name: { eq: $name } }) { nodes { id team { id } } } }`, { name });
-  const label = issueLabels.nodes.find((l) => !l.team || l.team.id === issue.team.id);
-  if (!label) return false;
-  await mutate(gql, "issueAddLabel",
-    `mutation($id: String!, $labelId: String!) { issueAddLabel(id: $id, labelId: $labelId) { success } }`,
-    { id: issueId, labelId: label.id });
-  return true;
-}
-
 export function removeLabel(gql: Gql, issueId: string, labelId: string): Promise<void> {
   return mutate(gql, "issueRemoveLabel",
     `mutation($id: String!, $labelId: String!) { issueRemoveLabel(id: $id, labelId: $labelId) { success } }`,

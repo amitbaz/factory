@@ -134,7 +134,6 @@ const makeHarness = (result: TriageResult, overrides: Partial<RunDeps["linear"]>
   const linear = {
     postComment: async (issueId: string, body: string) => { calls.push({ method: "postComment", args: [issueId, body] }); return "c1"; },
     removeLabel: async (issueId: string, labelId: string) => { calls.push({ method: "removeLabel", args: [issueId, labelId] }); },
-    addLabel: async (issueId: string, name: string) => { calls.push({ method: "addLabel", args: [issueId, name] }); return true; },
     getTicket: async (issueId: string) => { calls.push({ method: "getTicket", args: [issueId] }); return freshTicket; },
     ...overrides,
   } as unknown as RunDeps["linear"];
@@ -176,7 +175,7 @@ test("triage treats removeLabel failure as non-fatal and still returns propose",
   assert.ok(logs.includes("removing the design label"));
 });
 
-test("triage ready posts Agent Brief and re-reads getTicket without calling addLabel", async () => {
+test("triage ready posts Agent Brief and re-reads getTicket", async () => {
   const { calls, freshTicket, kit, deps } = makeHarness({
     status: "ready",
     brief: "## Agent Brief\nDo the work.",
@@ -188,5 +187,4 @@ test("triage ready posts Agent Brief and re-reads getTicket without calling addL
   assert.ok(posted);
   assert.ok((posted.args[1] as string).startsWith(`${TRIAGE_DISCLAIMER}\n\n## Agent Brief\n\n`));
   assert.deepEqual(calls.filter((c) => c.method === "getTicket"), [{ method: "getTicket", args: ["i1"] }]);
-  assert.deepEqual(calls.filter((c) => c.method === "addLabel"), []);
 });

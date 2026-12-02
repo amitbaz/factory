@@ -1,7 +1,7 @@
 // The start role: a delegated issue with open sub-issues is a spec. This job brings the spec
 // branch up to date, picks the next wave of tickets and hands their ids to the build jobs.
 import { z } from "zod";
-import { checkConditions, forRepo, hasReadyLabel, sameRepo } from "./conditions.ts";
+import { checkConditions, forRepo, hasDesignLabel, sameRepo } from "./conditions.ts";
 import { planWave } from "./graph.ts";
 import { pickStates, type Child } from "./linear.ts";
 import { chooseBranch } from "./outcome.ts";
@@ -9,6 +9,7 @@ import { buildMergePrompt, buildPlanPrompt } from "./prompt.ts";
 import { runTicket, sessionStopped, type AgentInput, type Linear, type Payload, type RunDeps, type RunState, type SpecCarry } from "./run.ts";
 import { finishSpec, type Finish } from "./spec-finish.ts";
 import { latestOutcome, notesComment } from "./spec-text.ts";
+import { isTriagedReady } from "./triage.ts";
 import { createWatch } from "./watch.ts";
 
 export const planSchema = z.object({
@@ -154,7 +155,7 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
         await git.prepareBranch({ branch: PLAN_BRANCH, continueFrom: false, openPr: null }, choice.branch);
         deps.log("running the planner");
         const plan = planSchema.parse(await watch.watch(PLAN_BRANCH,
-          buildPlanPrompt(spec, tickets.map((ticket) => ({ ticket, triaged: hasReadyLabel(ticket.labels) })), me),
+          buildPlanPrompt(spec, tickets.map((ticket) => ({ ticket, triaged: isTriagedReady(ticket.comments, me) && !hasDesignLabel(ticket.labels) })), me),
           PLAN_TIMEOUT_MS, deps.runPlan));
         const held = new Set(plan.holdBack.map((h) => h.identifier));
         wave = wave.filter((c) => !held.has(c.identifier));

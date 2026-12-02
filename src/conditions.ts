@@ -5,10 +5,8 @@ export type Checkable = {
   delegateId: string | null; stateType: string; labels: Label[];
   parent: Ticket["parent"]; blockers: Ticket["blockers"];
 };
-export type Check = { ok: true; repo: string; ready: boolean } | { ok: false; missing: string[] };
+export type Check = { ok: true; repo: string } | { ok: false; missing: string[] };
 
-export const READY_LABEL = "ready-for-agent";
-export const hasReadyLabel = (labels: Label[]): boolean => labels.some((l) => l.name === READY_LABEL);
 export const DESIGN_LABEL = "design";
 export const hasDesignLabel = (labels: Label[]): boolean => labels.some((l) => l.name === DESIGN_LABEL);
 export const designLabelId = (labels: Label[]): string | null => labels.find((l) => l.name === DESIGN_LABEL)?.id ?? null;
@@ -62,7 +60,7 @@ export function checkConditions(ticket: Checkable, appUserId: string): Check {
       missing.push(`Finish its blockers first (${open.map((b) => b.identifier).join(", ")}), or delegate the spec ${parent.identifier} to build them together.`);
   }
   if (missing.length > 0) return { ok: false, missing };
-  return { ok: true, repo: repos[0], ready: hasReadyLabel(ticket.labels) };
+  return { ok: true, repo: repos[0] };
 }
 
 export function sameRepo(a: string, b: string): boolean {

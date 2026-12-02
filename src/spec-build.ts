@@ -1,14 +1,14 @@
 // The build role: one ticket of a spec's wave, on its own runner. Triage when it needs it, then
 // implement on the ticket branch cut from the spec branch. The spec's session hears from the merge job.
 import { z } from "zod";
-import { hasReadyLabel } from "./conditions.ts";
+import { hasDesignLabel } from "./conditions.ts";
 import { pickStates } from "./linear.ts";
 import { chooseBranch, decideOutcome, type Outcome } from "./outcome.ts";
 import { implement, type Work } from "./implement.ts";
 import { leaveInProgress, sessionStopped, workflowNote, type Kit, type Payload, type RunState } from "./run.ts";
 import type { SpecDeps, WaveEntry } from "./spec-start.ts";
 import { notesText, outcomeComment } from "./spec-text.ts";
-import { triage } from "./triage.ts";
+import { isTriagedReady, triage } from "./triage.ts";
 import { createWatch } from "./watch.ts";
 
 // Ids and a fixed kind only: this is the build job's artifact.
@@ -19,8 +19,8 @@ export type BuildOutcome = z.infer<typeof buildOutcomeSchema>;
 
 // What a person reads on the ticket when it is set aside.
 const asked = (o: Outcome) =>
-  o.kind === "blocked" ? o.question : o.kind === "needs-info" ? o.questions : o.kind === "human" ? o.reason
-  : o.kind === "wontfix" ? o.explanation : o.kind === "failed" ? o.reason : "";
+  o.kind === "propose" ? o.proposal : o.kind === "blocked" ? o.question : o.kind === "needs-info" ? o.questions
+  : o.kind === "human" ? o.reason : o.kind === "wontfix" ? o.explanation : o.kind === "failed" ? o.reason : "";
 
 export async function buildTicket(
   payload: Payload, entry: WaveEntry, deps: SpecDeps & { outcome: { write(o: BuildOutcome): void } },
@@ -79,7 +79,7 @@ export async function buildTicket(
   try {
     if (inProgress) await linear.setState(ticket.id, inProgress.id);
     let toImplement = ticket;
-    if (!hasReadyLabel(ticket.labels)) {
+    if (!(isTriagedReady(ticket.comments, me) && !hasDesignLabel(ticket.labels))) {
       const t = await triage(ticket, kit, deps);
       if ("kind" in t) triageEnd = t;
       else {

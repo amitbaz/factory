@@ -2,7 +2,7 @@ import { z } from "zod";
 import { addLink, getSession, postActivity } from "./agent-session.ts";
 import { checkConditions, hasDesignLabel, sameRepo } from "./conditions.ts";
 import type { DispatchPayload } from "./github-app.ts";
-import { addEyes, addLabel, appUserId, clearDelegate, getChildren, getComment, getTicket, leftStartedAfter, pickStates, postComment, removeLabel, setState, type Gql } from "./linear.ts";
+import { addEyes, appUserId, clearDelegate, getChildren, getComment, getTicket, leftStartedAfter, pickStates, postComment, removeLabel, setState, type Gql } from "./linear.ts";
 import { chooseBranch, decideOutcome, type Outcome, type resultSchema } from "./outcome.ts";
 import { implement, type Work } from "./implement.ts";
 import { isTriagedReady, triage, type TriageResult } from "./triage.ts";
@@ -62,7 +62,6 @@ export const bindLinear = (gql: Gql) => ({
   clearDelegate: (issueId: string) => clearDelegate(gql, issueId),
   addEyes: (issueId: string) => addEyes(gql, issueId),
   postComment: (issueId: string, body: string) => postComment(gql, issueId, body),
-  addLabel: (issueId: string, name: string) => addLabel(gql, issueId, name),
   removeLabel: (issueId: string, labelId: string) => removeLabel(gql, issueId, labelId),
   addLink: (sessionId: string, label: string, url: string) => addLink(gql, sessionId, label, url),
   postActivity: (sessionId: string, a: Parameters<typeof postActivity>[2]) => postActivity(gql, sessionId, a),

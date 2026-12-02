@@ -51,7 +51,6 @@ function world() {
     agentInput: undefined as { branch: string; prompt: string; setup: string } | undefined,
     triageInput: undefined as { branch: string; prompt: string; setup: string } | undefined,
     comments: [] as string[],
-    labelMissing: false,
     ticket: {
       id: payload.issueId, identifier: "ABC-1", title: "Add it", description: "Please `!id` $(id)",
       url: "u", branchName: "amy/abc-1-add-it", delegateId: ME as string | null, parent: null, blockers: [], state: TODO, teamStates: ALL,
@@ -103,12 +102,6 @@ function world() {
         w.comments.push(body);
         w.ticket.comments.push({ author: "factory", authorId: ME, body, createdAt: "2026-12-01T10:01:00.000Z" });
         return "c1";
-      },
-      addLabel: async () => {
-        hit("label");
-        if (w.labelMissing) return false;
-        w.ticket.labels.push({ name: "ready-for-agent", parent: null });
-        return true;
       },
       removeLabel: async (_id, labelId) => {
         hit("removeLabel", `removeLabel:${labelId}`);

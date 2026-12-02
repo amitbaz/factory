@@ -6,7 +6,7 @@ import type { Pr } from "../src/outcome.ts";
 import type { Payload, RunState } from "../src/run.ts";
 import type { BuildOutcome } from "../src/spec-build.ts";
 import type { SpecDeps } from "../src/spec-start.ts";
-import type { TriageResult } from "../src/triage.ts";
+import { TRIAGE_DISCLAIMER, type TriageResult } from "../src/triage.ts";
 
 export const ME = "app-user";
 export const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };
@@ -31,7 +31,6 @@ export const payload: Payload = {
 };
 
 const REPO_LABEL = { name: "acme/app", parent: "repo" };
-const READY = { name: "ready-for-agent", parent: null };
 
 // SPEC-1 with SPEC-2 (ready), SPEC-3 (ready, blocked by SPEC-2) and SPEC-4 (ready).
 export function specWorld() {
@@ -42,7 +41,8 @@ export function specWorld() {
   const ticket = (n: number, o: Partial<Ticket> = {}): Ticket => ({
     id: uuid(n), identifier: `SPEC-${n}`, title: `Ticket ${n}`, description: `Do ${n}.`, url: "u",
     branchName: `amy/spec-${n}`, delegateId: null, parent: { id: SPEC_ID, identifier: "SPEC-1", delegateId: ME, stateType: "unstarted" },
-    blockers: [], state: TODO, teamStates: ALL, labels: [READY], comments: [], ...o,
+    blockers: [], state: TODO, teamStates: ALL, labels: [],
+    comments: [{ author: "factory", authorId: ME, body: `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nDo it.`, createdAt: "2026-12-01T09:00:00.000Z" }], ...o,
   });
   const w = {
     calls, activities, saved, timers,
@@ -141,11 +141,6 @@ export function specWorld() {
         const cid = `comment-${Object.keys(w.noteComments).length + 1}`;
         w.noteComments[cid] = { body, authorId: ME };
         return cid;
-      },
-      addLabel: async (id) => {
-        hit("label", `label:${name(id)}`);
-        w.tickets[id].labels.push(READY);
-        return true;
       },
       removeLabel: async (id, labelId) => {
         hit("removeLabel", `removeLabel:${labelId}`);

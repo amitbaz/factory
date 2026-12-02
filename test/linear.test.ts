@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, clearDelegate, addEyes,
-  leftStartedAfter, pickStates, postComment, addLabel, removeLabel, getChildren, getComment, type Gql,
+  leftStartedAfter, pickStates, postComment, removeLabel, getChildren, getComment, type Gql,
 } from "../src/linear.ts";
 import { SafeError } from "../src/safe-error.ts";
 import { postActivity, addLink, getSession } from "../src/agent-session.ts";
@@ -263,31 +263,6 @@ test("postComment sends commentCreate with the body verbatim", async () => {
   assert.match(calls[0].query, /commentCreate/);
   assert.deepEqual(calls[0].variables, { issueId: "i1", body: "Hi **there**\n- x" });
   await assert.rejects(postComment(fakeGql({ commentCreate: { success: false } }).gql, "i", "b"), SafeError);
-});
-
-test("addLabel picks the workspace or the team's label, never another team's", async () => {
-  const nodes = [
-    { id: "other", team: { id: "t2" } },
-    { id: "mine", team: { id: "t1" } },
-    { id: "ws", team: null },
-  ];
-  const a = fakeGql({ issue: { team: { id: "t1" } } }, { issueLabels: { nodes } }, { issueAddLabel: { success: true } });
-  assert.equal(await addLabel(a.gql, "i1", "ready"), true);
-  assert.match(a.calls[1].query, /issueLabels\(filter: \{ name: \{ eq: \$name \} \}\)/);
-  assert.deepEqual(a.calls[1].variables, { name: "ready" });
-  assert.match(a.calls[2].query, /issueAddLabel/);
-  assert.equal((a.calls[2].variables as { labelId: string }).labelId, "mine");
-  const b = fakeGql({ issue: { team: { id: "t1" } } }, { issueLabels: { nodes: [nodes[0], nodes[2]] } }, { issueAddLabel: { success: true } });
-  await addLabel(b.gql, "i1", "ready");
-  assert.deepEqual(b.calls[2].variables, { id: "i1", labelId: "ws" });
-});
-
-test("addLabel returns false and sends no mutation when no label fits", async () => {
-  const a = fakeGql({ issue: { team: { id: "t1" } } }, { issueLabels: { nodes: [{ id: "other", team: { id: "t2" } }] } });
-  assert.equal(await addLabel(a.gql, "i1", "ready"), false);
-  assert.equal(a.calls.length, 2);
-  assert.ok(a.calls.every((c) => !/mutation/.test(c.query)));
-  await assert.rejects(addLabel(fakeGql({ issue: { team: { id: "t1" } } }, { issueLabels: { nodes: [{ id: "x", team: null }] } }, { issueAddLabel: { success: false } }).gql, "i", "ready"), SafeError);
 });
 
 test("removeLabel sends issueRemoveLabel and throws SafeError on failure", async () => {
