@@ -46,5 +46,5 @@ On `amitbaz/sandcastle-dummy`, with the caller pointed at the `app-token-ci` bra
 | A finished run's new PR is authored by `<app>[bot]` and its CI starts without approval | **pass**: [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46873182699), PR 8 by `factory-amitbaz[bot]`, [CI](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46873383692) ran and passed |
 | A finished run's push to an open PR starts CI without approval | **pass**: PR 7, [CI](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46872756992) ran on the App's push; the earlier push with `GITHUB_TOKEN` was held |
 | Commits are authored by `<slug>[bot]` | **pass**: commits on PRs 6, 7 and 8 by `factory-amitbaz[bot]` |
-| The delegating person can approve the App's PR | **not tested** |
+| The delegating person can approve the App's PR | **pass**: the delegating person's approval of PR 8 was accepted |
 | A finished run opens a PR on a branch an earlier partial run pushed with `GITHUB_TOKEN`: does CI start? | **not tested**: the blocking run in the test made no commits, so nothing was pushed |
