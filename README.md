@@ -26,3 +26,5 @@ The factory takes a ticket labelled `repo:owner/name`, in Todo, Backlog or Triag
 ## Get started
 
 Follow [docs/setup.md](docs/setup.md). It takes about half an hour and links straight to the pages that create the apps.
+
+test
