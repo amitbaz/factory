@@ -125,7 +125,7 @@ Do this once for every repository you installed the GitHub App on. In a clone of
 3. On GitHub open the repository's **Settings > Actions > General**, scroll to **Workflow permissions**, and tick **Allow GitHub Actions to create and approve pull requests**. Save. Without the two secrets of step 6.5, this is needed: the pull request is opened with the workflow's own token. With them, it is still needed when a run falls back to that token.
 4. The caller points at `amitbaz/factory/.github/workflows/implement.yml@main`, which follows every later change to this repository. Change `@main` to a release tag once one exists, or to a full commit SHA, which cannot be moved. A tag can be moved by the repository's owner. Even then, Claude Code, pnpm and the skills are installed at their latest versions on each run.
 
-5. Optional, to let CI start by itself. Without it, CI on each pull request waits for someone with write access to approve it. With it, a finished run's pull request is opened with a token from your GitHub App, and CI starts at once. The author is still the App's bot, so you can approve the pull request. Run each command on its own and paste the value when it asks.
+5. Optional, to let CI start by itself. Without it, CI on each pull request waits for someone with write access to approve it. With it, a finished run's pull request is opened with a token from your GitHub App, and CI starts at once. The author is the App's bot, not you, so you can approve the pull request. Run each command on its own and paste the value when it asks.
 
    If you copied `examples/implement-ticket.yml` before this was added, copy it again: the caller must pass the two secrets on.
 
@@ -141,7 +141,7 @@ Do this once for every repository you installed the GitHub App on. In a clone of
    openssl pkcs8 -topk8 -nocrypt -in KEY.pem | gh secret set FACTORY_APP_PRIVATE_KEY
    ```
 
-   Use the name of the `.pem` file in place of `KEY.pem`. Step 4 told you to delete that file. Keep it until every repository has the secret, or generate a new key on the App's page. The App needs Contents and Pull requests set to Read and write (step 1). Blocked, stopped and failed runs still push with the workflow's token, so unfinished work does not start CI.
+   Use the name of the `.pem` file in place of `KEY.pem`. Section 4 ("Give the worker its five secrets") told you to delete that file. Keep it until every repository has the secret, or generate a new key on the App's page. The App needs Contents and Pull requests set to Read and write (step 1). Blocked, stopped and failed runs still push with the workflow's token, so unfinished work does not start CI.
 
 ## 7. Create the labels in Linear
 
@@ -184,7 +184,7 @@ Make one `repo:` label for each repository.
 - **With the App secrets, a finished run's push also starts your `push` workflows,** not just the pull request ones. Blocked, stopped and failed runs push with the workflow's token and start nothing.
 - **The agent's network is open.** The sandbox hides your other files and every secret except the Claude token, but an agent following instructions planted in a ticket could still send the repository's code, or that token, to the internet. This is a known, accepted risk. Delegate only tickets you trust, and remember that anyone in the Linear workspace who can delegate can start a run.
 - **A malformed result fails the run.** If the agent's final answer cannot be read, the run is reported as failed. Reply in the session to try again.
-- **Changes to `.github/workflows` fail.** The workflow's token may not push them, so such a run ends as an error.
+- **Changes to `.github/workflows` fail.** Neither the workflow's token nor the App's token may push them (the App has no Workflows permission on purpose), so such a run ends as an error.
 - **Pin the caller** to a release tag or a full commit SHA instead of `main` (step 6.4).
 
 The design is in [docs/superpowers/specs/2026-12-01-linear-implement-design.md](superpowers/specs/2026-12-01-linear-implement-design.md).

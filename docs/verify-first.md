@@ -41,4 +41,5 @@ On a real repository with `FACTORY_APP_ID` and `FACTORY_APP_PRIVATE_KEY` set:
 | Check | Result |
 |---|---|
 | A finished run's PR is authored by `<app>[bot]`, its CI starts without approval, and the delegating person can approve it. | **not tested** |
+| Commits on a finished run are authored by `<slug>[bot]`. | **not tested** |
 | A finished run pushes nothing new and opens a PR on a branch that an earlier partial run pushed with `GITHUB_TOKEN`: does the PR opened with the App token still start CI? | **not tested** |

@@ -39,7 +39,7 @@ export function createGitHubApp(appId: string, privateKeyPem: string, fetchFn: t
 
   // null when the App is not installed on the repo.
   async function installationToken(repo: string, permissions: Record<string, "read" | "write">): Promise<string | null> {
-    // repo's path segments were validated by checkConditions.
+    // repo's path segments are validated by the worker (checkConditions); the runner passes GITHUB_REPOSITORY.
     const jwt = await appJwt();
     const inst = await call(`${API}/repos/${repo}/installation`, jwt);
     if (inst.status === 404) return null;

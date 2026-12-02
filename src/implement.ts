@@ -47,6 +47,7 @@ async function main() {
 
   // Opt-in: with both secrets the App opens the PR, so it can trigger the target's own workflows.
   const useApp = Boolean(appId && appKey);
+  if (Boolean(appId) !== Boolean(appKey)) log("App secrets: only one of FACTORY_APP_ID and FACTORY_APP_PRIVATE_KEY is set");
   // Async, so a PKCS#1 key throws as a rejection the callers below already handle.
   const app = async () => createGitHubApp(appId!, appKey!);
   if (useApp) {

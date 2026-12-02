@@ -584,6 +584,12 @@ test("App: opening the PR with the App token fails: no hint about the Actions se
   assert.ok(!t.last().body.includes(PR_SETTING));
 });
 
+test("App: the token cannot be made and opening the PR fails: the Actions setting hint stays", async () => {
+  const t = world(); withApp(t, true); t.w.fail.add("create");
+  assert.equal(await t.run(), "failed");
+  assert.ok(t.last().body.includes(PR_SETTING));
+});
+
 test("no App: push and PR get no token", async () => {
   const t = world();
   assert.equal(await t.run(), "done");
