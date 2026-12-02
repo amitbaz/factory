@@ -34,12 +34,17 @@ Linear holds a reply while a run is going and delivers it when the run ends. Aft
 
 Not covered: if removing the delegate fails, or the GitHub job is cancelled, cleanup's error message can still release the reply.
 
-## App token (issue #5), not yet tested
+## App token (issue #5)
 
-On a real repository with `FACTORY_APP_ID` and `FACTORY_APP_PRIVATE_KEY` set:
+On `amitbaz/sandcastle-dummy`, with the caller pointed at the `app-token-ci` branch:
 
 | Check | Result |
 |---|---|
-| A finished run's PR is authored by `<app>[bot]`, its CI starts without approval, and the delegating person can approve it. | **not tested** |
-| Commits on a finished run are authored by `<slug>[bot]`. | **not tested** |
-| A finished run pushes nothing new and opens a PR on a branch that an earlier partial run pushed with `GITHUB_TOKEN`: does the PR opened with the App token still start CI? | **not tested** |
+| Without the two secrets, nothing changes | **pass**: [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46869150539), PR 4 by `github-actions[bot]`, CI held for approval, `Result: done` |
+| Secrets set, Pull requests permission not accepted: falls back | **pass**: [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46871203338) logged `GitHub token request failed: HTTP 422`, PR 6 by `github-actions[bot]`, CI held |
+| A wrong `FACTORY_APP_ID` falls back too | **pass**: [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46869864719) logged HTTP 401 for both the App lookup and the token, PR 5 opened. The fallback note then named only the permission; it now names the two secrets as well |
+| A finished run's new PR is authored by `<app>[bot]` and its CI starts without approval | **pass**: [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46873182699), PR 8 by `factory-amitbaz[bot]`, [CI](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46873383692) ran and passed |
+| A finished run's push to an open PR starts CI without approval | **pass**: PR 7, [CI](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46872756992) ran on the App's push; the earlier push with `GITHUB_TOKEN` was held |
+| Commits are authored by `<slug>[bot]` | **pass**: commits on PRs 6, 7 and 8 by `factory-amitbaz[bot]` |
+| The delegating person can approve the App's PR | **not tested** |
+| A finished run opens a PR on a branch an earlier partial run pushed with `GITHUB_TOKEN`: does CI start? | **not tested**: the blocking run in the test made no commits, so nothing was pushed |
