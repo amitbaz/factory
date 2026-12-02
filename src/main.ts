@@ -11,10 +11,10 @@ import { createLinear } from "./linear.ts";
 import { muted } from "./mute.ts";
 import { resultSchema } from "./outcome.ts";
 import { setupCommand } from "./prompt.ts";
-import { IMPLEMENT_TIMEOUT_MS } from "./implement.ts";
+import { IMPLEMENT_MODEL, IMPLEMENT_TIMEOUT_MS } from "./implement.ts";
 import { bindLinear, payloadSchema, runTicket } from "./run.ts";
 import { describeError, SafeError } from "./safe-error.ts";
-import { TRIAGE_TIMEOUT_MS, triageSchema } from "./triage.ts";
+import { TRIAGE_MODEL, TRIAGE_TIMEOUT_MS, triageSchema } from "./triage.ts";
 
 // Step names and error classes only: this log is public on public repositories.
 const log = (step: string, err?: unknown) =>
@@ -67,14 +67,14 @@ async function main() {
     }
   }
 
-  // One sandboxed agent run; the stations differ only in branch, prompt, output schema and time limit.
+  // One sandboxed agent run; the stations differ only in branch, prompt, model, output schema and time limit.
   const runSandboxed = <T>(
     { branch, prompt, setup, signal }: { branch: string; prompt: string; setup: string; signal: AbortSignal },
-    schema: z.ZodType<T>, timeoutMs: number,
+    model: string, schema: z.ZodType<T>, timeoutMs: number,
   ): Promise<T> => muted(async () => (await run({
     cwd: env.TARGET_DIR,
     // Capture follows symlinks out of the sandbox and a retry copies the file back in, so a hostile agent could read host files.
-    agent: claudeCode("claude-opus-5-5", { captureSessions: false }),
+    agent: claudeCode(model, { captureSessions: false }),
     sandbox: bwrap({ env: { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } }),
     branchStrategy: { type: "branch", branch },
     prompt,
@@ -89,8 +89,8 @@ async function main() {
     linear: bindLinear(createLinear({ clientId: linearClientId, clientSecret: linearClientSecret })),
     git: createGit(config, gh),
     pr: createPr(config, gh),
-    runImplement: (a) => runSandboxed(a, resultSchema, IMPLEMENT_TIMEOUT_MS),
-    runTriage: (a) => runSandboxed(a, triageSchema, TRIAGE_TIMEOUT_MS),
+    runImplement: (a) => runSandboxed(a, IMPLEMENT_MODEL, resultSchema, IMPLEMENT_TIMEOUT_MS),
+    runTriage: (a) => runSandboxed(a, TRIAGE_MODEL, triageSchema, TRIAGE_TIMEOUT_MS),
     state: {
       // Renamed into place, so a cancelled job never leaves half a file for cleanup.
       write(s) {
