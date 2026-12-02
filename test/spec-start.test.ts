@@ -84,6 +84,22 @@ test("continuation for a spec no longer In Progress: skipped, no writes", async 
   assert.deepEqual(t.w.calls, []);
 });
 
+test("a continuation from another repo is skipped with no writes", async () => {
+  for (const labels of [[{ name: "other/app", parent: "repo" }], [], [{ name: "acme/app", parent: "repo" }, { name: "other/app", parent: "repo" }]]) {
+    const t = specWorld();
+    running(t);
+    t.w.tickets[SPEC_ID].labels = labels;
+    assert.deepEqual(await startRun(cont(), t.deps), { mode: "ended", result: "skipped" });
+    assert.deepEqual(t.w.calls, []);
+    assert.deepEqual(t.w.logs, ["skipped: the repo label names another repository"]);
+  }
+  const t = specWorld();
+  running(t);
+  t.deps.repo = "Other/App";
+  assert.deepEqual(await startRun(cont(), t.deps), { mode: "ended", result: "skipped" });
+  assert.deepEqual(t.w.calls, []);
+});
+
 test("continuation, spec In Progress but undelegated: stopped, spec restored, closing message", async () => {
   const t = specWorld();
   running(t);
@@ -197,14 +213,15 @@ test("planner throws: wave goes on without notes", async () => {
   }
 });
 
-test("all merged and PR open: response with the PR link, no state change", async () => {
+test("all merged and PR open: response with the PR link, no sync, push, agent or state change", async () => {
   const t = specWorld();
   t.w.remote.add(SPEC_BRANCH);
   t.w.prs[SPEC_BRANCH] = { number: 7, state: "OPEN" };
   t.w.trailers[SPEC_BRANCH] = t.w.children.slice();
   for (const id of t.w.children) t.w.tickets[id].state = IN_PROGRESS;
+  t.w.mergeOk["refs/remotes/origin/main"] = false; // a sync would run the merger agent
   assert.deepEqual(await startRun(payload, t.deps), { mode: "ended", result: "done" });
-  assert.deepEqual(t.w.calls, ["save:SPEC-1:false", `prepare:${SPEC_BRANCH}`, SYNC, `push:${SPEC_BRANCH}`, "response"]);
+  assert.deepEqual(t.w.calls, ["save:SPEC-1:false", `prepare:${SPEC_BRANCH}`, "response"]);
   assert.ok(t.last().body.includes(PR_URL));
 });
 

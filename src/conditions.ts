@@ -27,6 +27,14 @@ function repoOf(label: Label): string | null {
   return null;
 }
 
+export const reposOf = (labels: Label[]): string[] => labels.map(repoOf).filter((r): r is string => r !== null);
+
+// One repo label, naming this repository: the rule every run applies before it writes anything.
+export function forRepo(labels: Label[], repo: string): boolean {
+  const repos = reposOf(labels);
+  return repos.length === 1 && sameRepo(repos[0], repo);
+}
+
 export const START_STATES = ["triage", "backlog", "unstarted"];
 
 // A run may be going, and moving the ticket stops it.
@@ -39,7 +47,7 @@ export function checkConditions(ticket: Checkable, appUserId: string): Check {
   if (!delegated) missing.push("Delegate the ticket to this app.");
   if (delegated && ticket.stateType === "started") missing.push(STARTED);
   else if (!START_STATES.includes(ticket.stateType)) missing.push("Move the ticket to Todo, Backlog or Triage.");
-  const repos = ticket.labels.map(repoOf).filter((r): r is string => r !== null);
+  const repos = reposOf(ticket.labels);
   if (repos.length === 0) missing.push("Add a repo label such as repo:owner/name.");
   if (repos.length > 1) missing.push(`Keep only one repo label (found ${repos.length}).`);
   const { parent } = ticket;

@@ -73,7 +73,7 @@ test("git: prepares, continues, counts and rejects bad branch names, with hooks 
   } finally { rmSync(dir, { recursive: true }); }
 });
 
-test("git: prepareBranch from a base, merge, trailers, contains and track", async () => {
+test("git: prepareBranch from a base, merge, first-parent trailers, contains and track", async () => {
   const dir = mkdtempSync(join(tmpdir(), "factory-git-"));
   try {
     const sh = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" }).toString().trim();
@@ -97,7 +97,10 @@ test("git: prepareBranch from a base, merge, trailers, contains and track", asyn
     // A new ticket branch starts at the spec branch.
     assert.equal(await git.prepareBranch({ branch: "t", continueFrom: false, openPr: null }, "spec"), spec);
     sh("checkout", "-q", "t");
-    const ticketTip = commit("c", "1\n");
+    commit("c", "1\n");
+    // A ticket branch's own commit can carry any trailer; only the spec branch's own merges count.
+    sh("commit", "-q", "--allow-empty", "-m", "c2\n\nFactory-Ticket: u-9");
+    const ticketTip = sh("rev-parse", "HEAD");
     sh("checkout", "-q", "main");
     assert.equal(await git.contains("spec", ticketTip), false);
     assert.equal(await git.merge("spec", "t", mergeMessage({ id: "u-1", identifier: "ENG-2", title: "Add it" })), true);

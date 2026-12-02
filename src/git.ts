@@ -110,23 +110,26 @@ export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
       checkName(into);
       checkName(from);
       const dir = join(c.tempDir, `factory-merge-${randomUUID()}`);
-      git(["worktree", "add", "-q", dir, into]);
+      // LFS files stay pointers: a merge needs no content, and a missing LFS object must not fail it.
+      const lfs = { GIT_LFS_SKIP_SMUDGE: "1" };
+      git(["worktree", "add", "-q", dir, into], lfs);
       try {
         try {
-          git(["-C", dir, "merge", "-q", "--no-ff", "-m", message, from]);
+          git(["-C", dir, "merge", "-q", "--no-ff", "-m", message, from], lfs);
           return true;
         } catch (err) {
           // Only a merge left in progress, a conflict, is an answer; anything else is an error.
-          try { git(["-C", dir, "merge", "--abort"]); } catch { throw err; }
+          try { git(["-C", dir, "merge", "--abort"], lfs); } catch { throw err; }
           return false;
         }
       } finally {
         git(["worktree", "remove", "--force", dir]);
       }
     },
+    // First parent only: the spec branch's own merges. A ticket branch's commits can carry any trailer.
     async trailers(branch) {
       checkName(branch);
-      return git(["log", "--format=%(trailers:key=Factory-Ticket,valueonly)", `refs/heads/${branch}`])
+      return git(["log", "--first-parent", "--format=%(trailers:key=Factory-Ticket,valueonly)", `refs/heads/${branch}`])
         .split("\n").map((l) => l.trim()).filter(Boolean);
     },
     async contains(branch, ref) {

@@ -1,7 +1,7 @@
 // The start role: a delegated issue with open sub-issues is a spec. This job brings the spec
 // branch up to date, picks the next wave of tickets and hands their ids to the build jobs.
 import { z } from "zod";
-import { checkConditions, hasReadyLabel, sameRepo } from "./conditions.ts";
+import { checkConditions, forRepo, hasReadyLabel, sameRepo } from "./conditions.ts";
 import { planWave } from "./graph.ts";
 import { pickStates, type Child } from "./linear.ts";
 import { chooseBranch } from "./outcome.ts";
@@ -68,7 +68,8 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
   const skip = (why: string): StartResult => { deps.log(`skipped: ${why}`); return { mode: "ended", result: "skipped" }; };
 
   // A fresh request is checked first, so an issue it does not apply to keeps its delegate and hears nothing.
-  // A continuation applies while the spec is In Progress; from then on it always ends with a message.
+  // A continuation applies while the spec is In Progress and its repo label names this repo; from then on
+  // it always ends with a message.
   if (!payload.spec) {
     const check = checkConditions({ ...spec, stateType: spec.state.type }, me);
     if (!check.ok) return skip(check.missing.join(" "));
@@ -76,6 +77,8 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
     if (await linear.leftStartedAfter(issueId, requestedAt)) return skip("this request is older than the last run's end");
   } else if (!inProgress || spec.state.id !== inProgress.id) {
     return skip("the spec is not In Progress");
+  } else if (!forRepo(spec.labels, deps.repo)) {
+    return skip("the repo label names another repository");
   }
 
   // Where the spec should be; anywhere else means a person moved it.
@@ -94,12 +97,23 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
   try {
     if (spec.delegateId !== me || sessionStopped(session, requestedAt)) return await ended({ kind: "stopped" });
     choice = chooseBranch(spec.branchName, git.lookBranch);
+    // A ref update only: the spec branch as origin holds it.
     await git.prepareBranch(choice);
+    const merged = new Set(await git.trailers(choice.branch));
     // Every ticket closed during the run: what merged is the spec's result.
     if (!open) {
-      const merged = new Set(await git.trailers(choice.branch));
       return await ended(children.some((c) => merged.has(c.id))
         ? { kind: "done" } : { kind: "failed", reason: "The spec has no open tickets left." });
+    }
+    // The default-branch sync merges no ticket, so the wave can be planned before it.
+    const graph = planWave(children, { merged, setAside: new Set(carry.setAside), ours: await oursOf(children, merged, me, linear) });
+    // Before the sync, so a finished spec gets no merge, push or agent.
+    if (!payload.spec && graph.done && choice.openPr !== null) {
+      await linear.postActivity(sessionId, {
+        type: "response",
+        body: `Every ticket of this spec is already merged. Its pull request: https://github.com/${deps.repo}/pull/${choice.openPr}`,
+      });
+      return { mode: "ended", result: "done" };
     }
     // A blocker finished outside the spec, or a ticket shipped alone, must be there before its dependents are built.
     if (choice.continueFrom) {
@@ -117,17 +131,6 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
     }
     deps.log("pushing");
     await git.push(choice.branch);
-
-    const merged = new Set(await git.trailers(choice.branch));
-    const graph = planWave(children, { merged, setAside: new Set(carry.setAside), ours: await oursOf(children, merged, me, linear) });
-
-    if (!payload.spec && graph.done && choice.openPr !== null) {
-      await linear.postActivity(sessionId, {
-        type: "response",
-        body: `Every ticket of this spec is already merged. Its pull request: https://github.com/${deps.repo}/pull/${choice.openPr}`,
-      });
-      return { mode: "ended", result: "done" };
-    }
 
     if (!payload.spec) {
       await bestEffort("adding the reaction", linear.addEyes(issueId));
