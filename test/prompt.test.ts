@@ -1,14 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildPrompt, setupCommand } from "../src/prompt.ts";
+import { buildMergePrompt, buildPlanPrompt, buildPrompt, setupCommand } from "../src/prompt.ts";
 import { TRIAGE_DISCLAIMER } from "../src/triage.ts";
 import type { Ticket } from "../src/linear.ts";
 
 const state = { id: "s", name: "Todo", type: "unstarted", position: 0 };
 const ticket: Ticket = {
   id: "i1", identifier: "ENG-1", title: "Add a thing", description: "Make the thing.", url: "https://linear.app/x/ENG-1",
-  branchName: "eng-1-add-a-thing", delegateId: "app", state, teamStates: [state], labels: [],
+  branchName: "eng-1-add-a-thing", delegateId: "app", parent: null, blockers: [], state, teamStates: [state], labels: [],
   comments: [{ author: "Ann", authorId: "u1", body: "Use tabs.", createdAt: "2026-12-01T10:00:00.000Z" }],
 };
 const bin = "/opt/node/bin";
@@ -26,6 +26,12 @@ for (const kind of ["implement", "triage"] as const) {
     assert.ok(p.includes(`Description:\n${hostile}`));
     assert.ok(p.includes(`--- Ann, 2026-12-01T10:00:00.000Z\n${hostile}`));
     assert.ok(p.includes(`--- Person\n${hostile}`));
+  });
+
+  test(`${kind} prompt keeps a hostile spec literal`, () => {
+    const p = buildPrompt(kind, ticket, [], "app", { spec: { identifier: "ENG-0", title: hostile, description: hostile } });
+    assert.ok(p.includes(`SPEC\nIdentifier: ENG-0\nTitle: ${hostile}\n\nDescription:\n${hostile}\n`));
+    assert.ok(p.indexOf("\nSPEC\n") < p.lastIndexOf("RESULT FORMAT"));
   });
 
   test(`${kind} prompt: placeholders and replacement patterns inside ticket text stay literal`, () => {
@@ -69,7 +75,7 @@ test("the prompt lives in prompts/implement.md and every placeholder in it is fi
   const template = readFileSync(new URL("../prompts/implement.md", import.meta.url), "utf8");
   assert.equal(template.split("\n")[0], "/implement");
   assert.deepEqual([...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]),
-    ["IDENTIFIER", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES"]);
+    ["IDENTIFIER", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES", "SPEC", "WAVE_NOTES", "MERGE_FIRST"]);
   assert.doesNotMatch(buildPrompt("implement", ticket, [], "app"), /\{\{\w+\}\}/);
 });
 
@@ -114,8 +120,82 @@ test("triage prompt has no slash command, the no-Linear rule and every result st
 test("the triage prompt lives in prompts/triage.md and every placeholder in it is filled", () => {
   const template = readFileSync(new URL("../prompts/triage.md", import.meta.url), "utf8");
   assert.deepEqual([...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]),
-    ["IDENTIFIER", "TITLE", "DESCRIPTION", "COMMENTS", "EARLIER_MESSAGES"]);
+    ["IDENTIFIER", "TITLE", "DESCRIPTION", "COMMENTS", "EARLIER_MESSAGES", "SPEC"]);
   assert.doesNotMatch(buildPrompt("triage", ticket, [], "app"), /\{\{\w+\}\}/);
+});
+
+test("implement prompt: no spec, no notes and nothing first by default", () => {
+  const p = buildPrompt("implement", ticket, [], "app");
+  assert.ok(p.includes("SPEC\nNo spec.\n"));
+  assert.ok(p.includes("WAVE NOTES\nNo wave notes.\n"));
+  assert.ok(p.includes("BEFORE YOU START\nNothing.\n"));
+  assert.ok(buildPrompt("triage", ticket, [], "app").includes("SPEC\nNo spec.\n"));
+});
+
+test("implement prompt carries hostile notes and the merge-first branch verbatim, and their rules", () => {
+  const p = buildPrompt("implement", ticket, [], "app", { notes: hostile, mergeFirst: "amy/eng-0-spec" });
+  assert.ok(p.includes(`WAVE NOTES\n${hostile}\n`));
+  assert.ok(p.includes("BEFORE YOU START\nMerge this branch first: amy/eng-0-spec\n"));
+  assert.ok(p.includes("The spec is context: do not build other parts of it."));
+  assert.ok(p.includes("Wave notes are binding"));
+  assert.ok(p.includes("git merge <that branch>"));
+});
+
+const untriaged: Ticket = { ...ticket, id: "i3", identifier: "ENG-3", title: "Third", description: hostile, comments: [] };
+
+test("plan prompt: the spec, every ticket with its brief, untriaged ones marked", () => {
+  const p = buildPlanPrompt({ ...ticket, identifier: "ENG-0", title: "The spec", description: hostile },
+    [{ ticket: briefed, triaged: true }, { ticket: untriaged, triaged: false }], "app");
+  assert.ok(!p.startsWith("/"));
+  assert.ok(p.includes(`SPEC\nIdentifier: ENG-0\nTitle: The spec\n\nDescription:\n${hostile}\n`));
+  assert.ok(p.includes("--- ENG-1\nTitle: Add a thing\n"));
+  assert.ok(p.includes(brief));
+  assert.ok(p.includes(`--- ENG-3 (not triaged yet)\nTitle: Third\n\nDescription:\n${hostile}\n\nAgent brief:\nNo agent brief.`));
+  assert.ok(p.indexOf("ENG-1") < p.indexOf("ENG-3"));
+  assert.ok(p.includes('"holdBack"'));
+  assert.ok(p.trimEnd().endsWith("</result>"));
+  assert.doesNotMatch(p, /\{\{\w+\}\}/);
+});
+
+const U1 = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+const U2 = "7f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+const mergeItems = [{ branch: "amy/eng-1-add-it", identifier: "ENG-1", id: U1 }, { branch: "amy/eng-2", identifier: "ENG-2", id: U2 }];
+
+test("merge prompt: the branch under INTO, then each exact command in order, with no ticket title", () => {
+  const p = buildMergePrompt(mergeItems, "amy/eng-0-spec");
+  assert.ok(!p.startsWith("/"));
+  assert.ok(p.includes("INTO\namy/eng-0-spec\n"));
+  const first = `1. git merge --no-ff -m "Merge ENG-1" -m "Factory-Ticket: ${U1}" amy/eng-1-add-it`;
+  const second = `2. git merge --no-ff -m "Merge ENG-2" -m "Factory-Ticket: ${U2}" amy/eng-2`;
+  assert.ok(p.includes(`${first}\n${second}\n`));
+  assert.ok(p.indexOf("\nINTO\n") < p.indexOf(first));
+  assert.ok(p.includes("git commit --no-edit"));
+  assert.ok(!p.includes("Add it"));
+  assert.ok(p.includes('"unmergedReason"'));
+  assert.ok(p.trimEnd().endsWith("</result>"));
+  assert.doesNotMatch(p, /\{\{\w+\}\}/);
+});
+
+test("merge prompt: a branch that is no ticket merges without a trailer", () => {
+  const p = buildMergePrompt([{ branch: "main" }], "amy/eng-0-spec");
+  assert.ok(p.includes('ITEMS (run in this order)\n1. git merge --no-ff -m "Merge main" main\n'));
+  assert.ok(!p.includes("Factory-Ticket: "));
+  assert.throws(() => buildMergePrompt([{ branch: "ma$(id)in" }], "amy/eng-0-spec"), { name: "SafeError" });
+});
+
+test("merge prompt: an unsafe identifier, id, branch or into throws SafeError", () => {
+  const bad = (i: Partial<typeof mergeItems[number]>, into = "amy/eng-0-spec") =>
+    assert.throws(() => buildMergePrompt([{ ...mergeItems[0], ...i }], into), (e: Error) => e.name === "SafeError" && !e.message.includes("$"));
+  bad({ identifier: "ENG-1$(id)" });
+  bad({ identifier: "ENG 1" });
+  bad({ id: "u-1" });
+  bad({ id: `${U1}" x` });
+  bad({ branch: "amy/$(id)" });
+  bad({ branch: "a`id`" });
+  bad({}, "spec; id");
+  bad({ branch: "--upload-pack=x" }); // an option to git merge
+  bad({}, "-b");
+  bad({}, "");
 });
 
 const skills = `unset CLAUDE_CODE_OAUTH_TOKEN; PATH='${bin}':"$PATH" npx -y skills@latest add mattpocock/skills -g -a claude-code -s '*' -y`;

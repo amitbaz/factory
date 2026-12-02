@@ -2,6 +2,8 @@
 
 Status: approved by Amit Baz on 2026-12-01. Items marked **[call]** are Claude's proposals; everything else was decided by Amit Baz or is a documented fact.
 
+Delegating an issue that has sub-issues builds the whole spec: see [the spec design](2026-12-02-spec-implement-design.md).
+
 ## Intent
 
 The factory is an event-driven SDLC pipeline: delegating a Linear ticket triggers sandboxed Claude Code agents in GitHub Actions that take issues from triage and spec to reviewed pull requests. This document covers the first piece, **`implement`**: a ticket that is Todo, `ready-for-agent` and delegated to `factory` becomes a PR.

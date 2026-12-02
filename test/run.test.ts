@@ -49,7 +49,7 @@ function world() {
     labelMissing: false,
     ticket: {
       id: payload.issueId, identifier: "ABC-1", title: "Add it", description: "Please `!id` $(id)",
-      url: "u", branchName: "amy/abc-1-add-it", delegateId: ME as string | null, state: TODO, teamStates: ALL,
+      url: "u", branchName: "amy/abc-1-add-it", delegateId: ME as string | null, parent: null, blockers: [], state: TODO, teamStates: ALL,
       labels: [{ name: "ready-for-agent", parent: null }, { name: "acme/app", parent: "repo" }],
       comments: [],
     } as Ticket,
@@ -81,6 +81,8 @@ function world() {
     linear: {
       appUserId: async () => ME,
       getTicket: async () => { if (w.fail.has("getTicket")) throw new Error("x"); return structuredClone(w.ticket); },
+      getChildren: async () => [],
+      getComment: async () => ({ body: "", authorId: null }),
       getSession: async () => structuredClone(w.session),
       leftStartedAfter: async (_id, since) => {
         assert.equal(since, payload.requestedAt); return w.left;
@@ -95,6 +97,7 @@ function world() {
         hit("comment");
         w.comments.push(body);
         w.ticket.comments.push({ author: "factory", authorId: ME, body, createdAt: "2026-12-01T10:01:00.000Z" });
+        return "c1";
       },
       addLabel: async () => {
         hit("label");
@@ -107,9 +110,17 @@ function world() {
     },
     git: {
       lookBranch: (branch) => ({ exists: (w.exists || w.pr !== null) && branch === w.ticket.branchName, pr: branch === w.ticket.branchName ? w.pr : null }),
+      exists: () => w.exists,
+      head: async () => "head-sha",
       prepareBranch: async (c) => { hit("prepare", `prepare:${c.branch}`); return "start-sha"; },
       countCommits: async (start) => { if (start === null) return w.ahead; assert.equal(start, "start-sha"); return w.newCommits; },
       push: async (branch, token) => { w.tokens.push(token); hit("push", `push:${branch}`); },
+      track: async () => {},
+      merge: async () => true,
+      trailers: async () => [],
+      contains: async () => false,
+      deleteRemote: async () => {},
+      dispatch: async () => {},
     },
     pr: {
       create: async (a, token) => { w.tokens.push(token); hit("create"); assert.deepEqual(a, { branch: w.ticket.branchName, title: "Title", body: "Body" }); return PR_URL; },

@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { botIdentity, choosePr, createGit, pushCommand } from "../src/git.ts";
 import { muted } from "../src/mute.ts";
+import { mergeMessage } from "../src/spec-text.ts";
 
 const pr = (number: number, state: "open" | "closed", merged_at: string | null = null, repo: string | null = "acme/app") =>
   ({ number, state, merged_at, repo });
@@ -57,6 +58,10 @@ test("git: prepares, continues, counts and rejects bad branch names, with hooks 
     assert.deepEqual(git.lookBranch("amy/abc"), { exists: false, pr: null });
     assert.equal(await git.prepareBranch({ branch: "amy/abc-2", continueFrom: false, openPr: null }), main);
     assert.equal(await git.prepareBranch({ branch: "amy/abc-1", continueFrom: true, openPr: null }), ahead);
+    assert.equal(await git.head("amy/abc-1"), ahead);
+    assert.equal(git.exists("amy/abc-1"), true);
+    assert.equal(git.exists("amy/abc"), false);
+    assert.throws(() => git.exists("a b"), { name: "SafeError" });
     assert.equal(await git.countCommits(main, "amy/abc-1"), 1);
     assert.equal(await git.countCommits(ahead, "amy/abc-1"), 0);
     assert.equal(await git.countCommits(null, "amy/abc-1"), 1); // null: from origin's default branch
@@ -66,6 +71,88 @@ test("git: prepares, continues, counts and rejects bad branch names, with hooks 
     // The current branch is never overwritten.
     await assert.rejects(async () => git.prepareBranch({ branch: "main", continueFrom: false, openPr: null }));
   } finally { rmSync(dir, { recursive: true }); }
+});
+
+test("git: prepareBranch from a base, merge, first-parent trailers, contains and track", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-git-"));
+  try {
+    const sh = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" }).toString().trim();
+    sh("init", "-q", "-b", "main");
+    sh("config", "user.name", "t");
+    sh("config", "user.email", "t@t");
+    const commit = (file: string, text: string) => {
+      writeFileSync(join(dir, file), text);
+      sh("add", file);
+      sh("commit", "-q", "-m", file);
+      return sh("rev-parse", "HEAD");
+    };
+    const main = commit("a", "1\n");
+    sh("update-ref", "refs/remotes/origin/main", main);
+    sh("checkout", "-q", "-b", "spec");
+    const spec = commit("b", "1\n");
+    sh("update-ref", "refs/remotes/origin/spec", spec);
+    sh("checkout", "-q", "main");
+    const git = createGit({ targetDir: dir, tempDir: dir, repo: "acme/app", serverUrl: "https://github.com", defaultBranch: "main", token: "t" }, () => "[]");
+
+    // A new ticket branch starts at the spec branch.
+    assert.equal(await git.prepareBranch({ branch: "t", continueFrom: false, openPr: null }, "spec"), spec);
+    sh("checkout", "-q", "t");
+    commit("c", "1\n");
+    // A ticket branch's own commit can carry any trailer; only the spec branch's own merges count.
+    sh("commit", "-q", "--allow-empty", "-m", "c2\n\nFactory-Ticket: u-9");
+    const ticketTip = sh("rev-parse", "HEAD");
+    sh("checkout", "-q", "main");
+    assert.equal(await git.contains("spec", ticketTip), false);
+    assert.equal(await git.merge("spec", "t", mergeMessage({ id: "u-1", identifier: "ENG-2", title: "Add it" })), true);
+    assert.deepEqual(await git.trailers("spec"), ["u-1"]);
+    assert.equal(await git.contains("spec", ticketTip), true);
+    assert.equal(sh("rev-parse", "HEAD"), main); // the main checkout never moves
+
+    // A conflicting merge returns false, leaves `into` as it was and no worktree behind.
+    sh("checkout", "-q", "-b", "x", spec);
+    commit("b", "x\n");
+    sh("checkout", "-q", "main");
+    sh("branch", "y", spec);
+    sh("checkout", "-q", "y");
+    commit("b", "y\n");
+    sh("checkout", "-q", "main");
+    const before = sh("rev-parse", "refs/heads/y");
+    assert.equal(await git.merge("y", "x", "m"), false);
+    assert.equal(sh("rev-parse", "refs/heads/y"), before);
+    assert.equal(sh("worktree", "list").split("\n").length, 1);
+    assert.equal(sh("status", "--porcelain"), "");
+
+    await git.track("spec");
+    assert.equal(sh("rev-parse", "refs/heads/spec"), spec);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+test("git: push moves origin's tracking ref too", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-git-"));
+  try {
+    const sh = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, stdio: "pipe" }).toString().trim();
+    execFileSync("git", ["init", "-q", "--bare", join(dir, "remote", "acme", "app.git")], { stdio: "pipe" });
+    sh("init", "-q", "-b", "main");
+    sh("commit", "-q", "--allow-empty", "-m", "1");
+    sh("branch", "amy/abc-1");
+    const git = createGit({ targetDir: dir, tempDir: dir, repo: "acme/app", serverUrl: `file://${join(dir, "remote")}`, defaultBranch: "main", token: "t" }, () => "[]");
+    await git.push("amy/abc-1");
+    assert.equal(sh("rev-parse", "refs/remotes/origin/amy/abc-1"), sh("rev-parse", "refs/heads/amy/abc-1"));
+    assert.equal(execFileSync("git", ["rev-parse", "refs/heads/amy/abc-1"], { cwd: join(dir, "remote", "acme", "app.git") }).toString().trim(),
+      sh("rev-parse", "refs/heads/amy/abc-1"));
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+test("git: deleteRemote pushes an empty source with the push's auth; dispatch posts through gh", async () => {
+  const del = pushCommand("https://github.com", "acme/app", "tok", "b", true);
+  assert.deepEqual(del.args, ["push", "https://github.com/acme/app.git", ":refs/heads/b"]);
+  assert.equal(del.env.GIT_CONFIG_VALUE_0, pushCommand("https://github.com", "acme/app", "tok", "b").env.GIT_CONFIG_VALUE_0);
+  const seen: unknown[] = [];
+  const git = createGit({ targetDir: ".", tempDir: ".", repo: "acme/app", serverUrl: "https://github.com", defaultBranch: "main", token: "t" },
+    (args, input) => { seen.push(args, input); return ""; });
+  const p = { issueId: "i", issueIdentifier: "A-1", sessionId: "s", requestedAt: "2026-12-01T10:00:00.000Z" };
+  await git.dispatch(p);
+  assert.deepEqual(seen, [["--method", "POST", "repos/acme/app/dispatches"], { event_type: "factory-ticket", client_payload: p }]);
 });
 
 test("muted: nothing is written while it runs, and writing is restored after a rejection", async () => {

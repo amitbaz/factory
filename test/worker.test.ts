@@ -21,7 +21,7 @@ const event = (over: Record<string, unknown> = {}) => ({
 
 const issue = (over: Record<string, unknown> = {}) => ({
   id: "iss", identifier: "ENG-1", title: "t", description: "d", url: "u", branchName: "b",
-  delegate: { id: "app" },
+  delegate: { id: "app" }, parent: null, inverseRelations: { nodes: [] },
   state: { id: "s1", name: "Todo", type: "unstarted", position: 0 },
   team: { states: { nodes: [] } },
   labels: { nodes: [{ name: "ready-for-agent", parent: null }, { name: "repo:acme/app", parent: null }] },
@@ -228,4 +228,15 @@ test("a GraphQL error message from Linear never reaches the log", async () => {
   await post(event(), { ...s.deps, gql: createLinear({ clientId: "i", clientSecret: "s" }, fetchFn) });
   assert.ok(logged().includes("factory:"));
   assert.ok(!logged().includes("GQL-TICKET-TEXT"));
+});
+
+test("a ticket under a spec with an open blocker is refused with the blockers sentence", async () => {
+  const s = setup({ issue: {
+    parent: { id: "p", identifier: "ENG-9", delegate: null, state: { type: "unstarted" } },
+    inverseRelations: { nodes: [{ type: "blocks", issue: { id: "b", identifier: "ENG-2", state: { type: "unstarted" } } }] },
+  } });
+  await post(event(), s.deps);
+  assert.equal(s.dispatches.length, 0);
+  assert.equal(s.activities[0].type, "elicitation");
+  assert.ok(s.activities[0].body.includes("Finish its blockers first (ENG-2), or delegate the spec ENG-9 to build them together."));
 });

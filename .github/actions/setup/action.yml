@@ -1,0 +1,49 @@
+name: Factory setup
+description: Node, the factory's dependencies and the sandbox, after factory/ and target/ are checked out.
+
+runs:
+  using: composite
+  steps:
+    # The factory's own scripts always run on this Node, whatever Node the target pins below.
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: 24
+
+    - name: Record the factory's Node
+      shell: bash
+      run: echo "FACTORY_NODE_BIN=$(dirname "$(command -v node)")" >> "$GITHUB_ENV"
+
+    - name: Install factory dependencies
+      shell: bash
+      working-directory: factory
+      run: npm ci
+
+    # bwrap exposes the PATH directories read-only, so these must be on PATH before the run.
+    - name: Install Claude Code and pnpm
+      shell: bash
+      run: npm install -g @anthropic-ai/claude-code pnpm
+
+    # Installed later, so first on PATH: the target's tools use its version.
+    - name: Use the target's Node
+      if: hashFiles('target/.nvmrc') != ''
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: target/.nvmrc
+
+    - name: Install bubblewrap
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y bubblewrap
+
+    # ubuntu-latest blocks bwrap's user namespaces without this.
+    - name: Allow bwrap user namespaces (AppArmor)
+      shell: bash
+      run: |
+        printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap %s flags=(unconfined) {\n  userns,\n}\n' "$(command -v bwrap)" | sudo tee /etc/apparmor.d/bwrap >/dev/null && sudo apparmor_parser -r /etc/apparmor.d/bwrap
+
+    - name: Set git identity
+      shell: bash
+      run: |
+        git config --global user.name factory
+        git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"

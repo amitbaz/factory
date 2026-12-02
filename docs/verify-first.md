@@ -72,3 +72,43 @@ On `amitbaz/sandcastle-dummy`, with the worker deployed from the `triage` branch
 Seen on BAZ-111: Linear also shows the session's messages as comments by the app (replies in the session's thread). They don't start with the disclaimer, so `latestBrief` never takes one for a brief.
 
 Known gap: if the best-effort comment on a needs-info outcome fails, the session still says the triage notes are on the ticket.
+
+## Spec waves
+
+### The workflow spike
+
+On `amitbaz/sandcastle-dummy`, with throwaway `spike-caller.yml` (`repository_dispatch` `spike-wave`, calls `./.github/workflows/spike-waves.yml`) and `spike-waves.yml` (`workflow_call`: `start`, a two-leg `build` matrix where leg `b` fails after uploading, `merge`) on the default branch, on 2026-12-02. Both files are removed again. `repository_dispatch` runs only the default branch's workflows, so the spike could not live on a branch.
+
+| Check | Result |
+|---|---|
+| A matrix built from a job output (`fromJSON(needs.start.outputs.wave)`), inside a reusable workflow called from `repository_dispatch` | **pass**: [run 1](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46905823788) ran `build (a)` and `build (b)` from the `start` output |
+| `merge` runs although leg `b` failed, and sees both artifacts | **pass**: `build (b)` failed, `merge` ran with `if: always() && needs.start.result == 'success'`, and `download-artifact` with `pattern: outcome-*` logged `Found 2 artifact(s)` (`outcome-a`, `outcome-b`). The run's own conclusion is `failure` |
+| A dispatch with `GITHUB_TOKEN` (`contents: write` on the caller) starts the next run | **pass**: `merge` of run 1 dispatched `n=1`, which started [run 2](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46905919291) as a `repository_dispatch` run. Run 2 dispatched `n=2` the same way ([run 4](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906196054)); `n>=2` did not dispatch. `n` reached the script through `env` and went out as a number with `-F` |
+| `concurrency` with `queue: max`: two pending runs both wait and run in order | **pass**: with run 2 running, [run 3](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46905980473) (`n=5`, sent by hand) and run 4 (`n=2`, dispatched by run 2) were both `pending`. Run 3 started when run 2 finished, run 4 when run 3 finished. Nothing was cancelled. The workflow parser accepts `queue: max`, but actionlint does not know the key (`unexpected key "queue" for "concurrency" section`) |
+| The same without `queue: max`: which pending run is cancelled | The newest pending run replaces the older one: with `n=5` running, [`n=6`](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906950015) was **cancelled** when `n=7` arrived, and [`n=7`](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906992673) ran after [`n=5`](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906906407) |
+
+Known limit: `getChildren` reads the first 50 sub-issues. A spec with more builds only those 50, and the query's complexity at that size has not been checked against Linear's limit.
+
+Known issue: a cancel during the merge job's own setup, or during "Merge the wave" before the push, leaves the built tickets In Progress (cleanup restores only the spec). Move them to Todo by hand.
+
+Two things the spike showed that the plan has to account for:
+
+- `download-artifact` with `merge-multiple: true` puts every artifact into one directory. Both legs wrote `outcome.json`, so only one survived (`{"id": "b"}`) even though two artifacts were found. Give each leg's file a name that carries its id, or skip `merge-multiple`.
+- A push that adds a file whose only trigger is `workflow_call` makes GitHub show one failed run for that file ("workflow file issue"). It is noise from the push, not from the dispatch runs.
+
+### Real tickets
+
+On `amitbaz/sandcastle-dummy`, on 2026-12-02, with the caller pointed at `factory.yml@spec-implement` and the worker deployed from this branch. GitHub had an Actions and webhooks incident that day: dispatches arrived 6 to 30 minutes late, and one reply never became a run.
+
+The spec: four sub-issues. `A`; `B` and `C` blocked by `A`, touching the same file; `D` blocked by `B` and `C`; `C` without `ready-for-agent`.
+
+| Check | Result |
+|---|---|
+| Waves `A`, then `B` and `C` (planner notes on the spec, two builder jobs in parallel), then `D`; one PR closing all five; spec and tickets In Review | **passed**: BAZ-120, runs [46925414781](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46925414781), [46926691380](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46926691380) (BAZ-123 triaged in its builder), [46928355235](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46928355235); [PR 13](https://github.com/amitbaz/sandcastle-dummy/pull/13), CI green |
+| The `B` and `C` conflict is resolved by the merger agent, and the spec branch has four `Factory-Ticket` trailers | **passed**: conflict in `src/greet.ts` and its test resolved. Git appended `# Conflicts` lines after the trailer in one merge message; it still reads as merged |
+| `inverseRelations` returns the blockers set in Linear | **passed**, with blockers set through Linear's MCP rather than its UI |
+| A second spec where one ticket's description asks a question the agent cannot settle: the others are built, one elicitation, then a reply finishes it | **passed on the second try**. BAZ-125: the planner told the builder to use a placeholder, so nothing was asked ([PR 14](https://github.com/amitbaz/sandcastle-dummy/pull/14), to be closed); fixed in `prompts/plan.md`. BAZ-128: BAZ-130 built and merged, BAZ-131 set aside, one question in the spec's session (run [46933909374](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46933909374)); the reply rebuilt only BAZ-131 and opened [PR 15](https://github.com/amitbaz/sandcastle-dummy/pull/15) with the given slogan (run [46939441680](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46939441680)) |
+| A stop during a wave: every builder aborted, no PR, no further wave | **passed**: BAZ-129, run [46936334232](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46936334232). Delegate removed while both builders ran; each reported `stopped` within 10 s, merge reported `stopped`, no PR, spec and tickets back in Todo, "Stopped." in the session |
+| Delegating `D` alone while the spec runs is refused with the spec sentence | **passed**: BAZ-124 got "Its spec BAZ-120 is being built by me…"; duplicate dispatches of the spec skipped with no writes |
+| The public logs, job outputs and artifacts searched for ticket text: none | **failed, known issue**: `actions/checkout` with `fetch-depth: 0` prints every `factory/…` branch, and branch names carry ticket-title slugs. Also true on `main` before specs. No descriptions, notes, questions or replies found in the logs of all eight runs |
+| Cancelling a spec run in GitHub during build: the built tickets and the spec are back in their prior state, nothing is dispatched, and the spec's session shows "The run was cancelled." | **passed on the second try**: BAZ-135. First, run [46946952412](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46946952412): everything was restored, but the merge job starts after the builders are cancelled with `cancelled()` false, so it reported them as failed. Fixed by passing `needs.build.result == 'cancelled'` as `RUN_CANCELLED`. Then run [46949139989](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46949139989): "The run was cancelled.", spec and tickets in Todo, no wave or PR. The `if: cancelled()` steps (a cancel during the merge job itself) are still untested |

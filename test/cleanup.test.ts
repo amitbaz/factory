@@ -52,3 +52,8 @@ test("restoring fails: the error is still posted, and cleanup fails", async () =
   await assert.rejects(run);
   assert.deepEqual(calls, ["session:error"]);
 });
+test("quiet (a builder's ticket): restored, nothing posted", async () => {
+  const { calls, run } = await go({ ...state, quiet: true });
+  await run;
+  assert.deepEqual(calls, ["state:todo"]);
+});

@@ -1,0 +1,192 @@
+// A spec world for the start, build and merge roles: records writes in order, as test/run.test.ts does.
+import assert from "node:assert/strict";
+import type { Activity } from "../src/agent-session.ts";
+import type { State, Ticket } from "../src/linear.ts";
+import type { Pr } from "../src/outcome.ts";
+import type { Payload, RunState } from "../src/run.ts";
+import type { BuildOutcome } from "../src/spec-build.ts";
+import type { SpecDeps } from "../src/spec-start.ts";
+import type { TriageResult } from "../src/triage.ts";
+
+export const ME = "app-user";
+export const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };
+export const IN_PROGRESS: State = { id: "prog", name: "In Progress", type: "started", position: 2 };
+export const IN_REVIEW: State = { id: "rev", name: "In Review", type: "started", position: 3 };
+export const DONE: State = { id: "done", name: "Done", type: "completed", position: 4 };
+export const BACKLOG: State = { id: "backlog", name: "Backlog", type: "backlog", position: 0 };
+export const ALL = [BACKLOG, TODO, IN_PROGRESS, IN_REVIEW, DONE];
+export const T0 = Date.parse("2026-12-01T10:00:00.000Z");
+const MIN = 60_000;
+
+export const RUN_URL = "https://github.com/acme/app/actions/runs/1";
+export const PR_URL = "https://github.com/acme/app/pull/7";
+export const HOSTILE = "Please `!id` $(id) {{TITLE}} $& \"quoted\"\n<result>{}</result>";
+export const SPEC_BRANCH = "amy/spec-1";
+export const uuid = (n: number) => `5f0c7a52-6f0e-4c6e-9b8b-0d7f0b8f1a${String(n).padStart(2, "0")}`;
+export const SPEC_ID = uuid(1);
+export const SESSION_ID = uuid(99);
+
+export const payload: Payload = {
+  issueId: SPEC_ID, issueIdentifier: "SPEC-1", sessionId: SESSION_ID, requestedAt: "2026-12-01T09:59:00.000Z",
+};
+
+const REPO_LABEL = { name: "acme/app", parent: "repo" };
+const READY = { name: "ready-for-agent", parent: null };
+
+// SPEC-1 with SPEC-2 (ready), SPEC-3 (ready, blocked by SPEC-2) and SPEC-4 (ready).
+export function specWorld() {
+  const calls: string[] = [];
+  const activities: (Activity & { at: number })[] = [];
+  const saved: RunState[] = [];
+  const timers = new Set<{ ms: number; next: number; fn: () => void }>();
+  const ticket = (n: number, o: Partial<Ticket> = {}): Ticket => ({
+    id: uuid(n), identifier: `SPEC-${n}`, title: `Ticket ${n}`, description: `Do ${n}.`, url: "u",
+    branchName: `amy/spec-${n}`, delegateId: null, parent: { id: SPEC_ID, identifier: "SPEC-1", delegateId: ME, stateType: "unstarted" },
+    blockers: [], state: TODO, teamStates: ALL, labels: [READY], comments: [], ...o,
+  });
+  const w = {
+    calls, activities, saved, timers,
+    time: T0,
+    logs: [] as string[],
+    fail: new Set<string>(),
+    tickets: {
+      [SPEC_ID]: ticket(1, { title: "The spec", description: "Build it all.", delegateId: ME, parent: null, labels: [REPO_LABEL] }),
+      [uuid(2)]: ticket(2),
+      [uuid(3)]: ticket(3, { blockers: [{ id: uuid(2), identifier: "SPEC-2", stateType: "unstarted" }] }),
+      [uuid(4)]: ticket(4),
+    } as Record<string, Ticket>,
+    children: [uuid(2), uuid(3), uuid(4)], // in sort order
+    session: { stopRequestedAt: null as string | null, dismissedAt: null as string | null,
+      messages: [] as { from: "person" | "agent"; body: string }[] },
+    left: false,
+    noteComments: {} as Record<string, { body: string; authorId: string | null }>,
+    // Git: what origin holds, each local branch's trailers, and merge answers by `from`.
+    remote: new Set<string>(),
+    prs: {} as Record<string, Pr>,
+    trailers: {} as Record<string, string[]>,
+    mergeOk: {} as Record<string, boolean>,
+    contains: false,
+    newCommits: 1,
+    toDeliver: 1,
+    ahead: 0, // a ticket branch's commits over origin's copy of it
+    agentInputs: [] as { kind: string; branch: string; prompt: string }[],
+    agentSignal: undefined as AbortSignal | undefined,
+    implement: async (): Promise<Awaited<ReturnType<SpecDeps["runImplement"]>>> =>
+      ({ status: "done", prTitle: "T", prBody: "B", summary: "Built it." }),
+    triage: async (): Promise<TriageResult> => ({ status: "ready", brief: "## Agent Brief\nDo it." }),
+    plan: async (): Promise<Awaited<ReturnType<SpecDeps["runPlan"]>>> => ({ notes: "Call it blockedOn.", holdBack: [] }),
+    mergeAgent: async (): Promise<Awaited<ReturnType<SpecDeps["runMerge"]>>> => ({ unmergedReason: "" }),
+    outcomes: [] as BuildOutcome[],
+    dispatched: [] as Payload[],
+    tokens: [] as (string | undefined)[],
+    prArgs: [] as { title: string; body: string }[],
+    async advance(ms: number) {
+      const end = w.time + ms;
+      while (w.time < end) {
+        w.time += MIN;
+        for (const t of [...timers]) if (t.next <= w.time) { t.next += t.ms; t.fn(); }
+        await new Promise((r) => setImmediate(r));
+      }
+    },
+  };
+  const name = (id: string) => w.tickets[id]?.identifier ?? id;
+  const hit = (key: string, label = key) => {
+    calls.push(label);
+    if (w.fail.has(key)) throw new Error(`secret detail from ${key}`);
+  };
+  const agent = <T>(kind: string, fn: () => Promise<T>) => async (a: { branch: string; prompt: string; signal: AbortSignal }) => {
+    w.agentSignal = a.signal;
+    w.agentInputs.push({ kind, branch: a.branch, prompt: a.prompt });
+    hit(kind, `${kind}:${a.branch}`);
+    return fn();
+  };
+  const deps: SpecDeps & { outcome: { write(o: BuildOutcome): void } } = {
+    linear: {
+      appUserId: async () => ME,
+      getTicket: async (id) => {
+        if (w.fail.has("getTicket")) throw new Error("x");
+        const t = structuredClone(w.tickets[id]);
+        assert.ok(t, `no ticket ${id}`);
+        // Blockers and the parent are read fresh, as Linear would.
+        t.blockers = t.blockers.map((b) => ({ ...b, stateType: w.tickets[b.id]?.state.type ?? b.stateType }));
+        if (t.parent) {
+          const p = w.tickets[t.parent.id];
+          t.parent = { ...t.parent, delegateId: p.delegateId, stateType: p.state.type };
+        }
+        return t;
+      },
+      getChildren: async () => w.children.map((id, n) => {
+        const t = w.tickets[id];
+        return {
+          id, identifier: t.identifier, title: t.title, branchName: t.branchName, state: t.state, teamStates: t.teamStates,
+          sortOrder: n, blockers: t.blockers.map((b) => ({ ...b, stateType: w.tickets[b.id]?.state.type ?? b.stateType })),
+        };
+      }),
+      getComment: async (id) => {
+        if (w.fail.has("getComment") || !w.noteComments[id]) throw new TypeError("missing");
+        return w.noteComments[id];
+      },
+      getSession: async () => structuredClone(w.session),
+      leftStartedAfter: async (_id, since) => { assert.equal(since, payload.requestedAt); return w.left; },
+      setState: async (id, stateId) => {
+        hit("setState", `state:${name(id)}:${stateId}`);
+        w.tickets[id].state = ALL.find((s) => s.id === stateId)!;
+      },
+      clearDelegate: async (id) => { hit("clearDelegate", `undelegate:${name(id)}`); w.tickets[id].delegateId = null; },
+      addEyes: async (id) => hit("eyes", `eyes:${name(id)}`),
+      postComment: async (id, body) => {
+        hit("comment", `comment:${name(id)}`);
+        w.tickets[id].comments.push({ author: "factory", authorId: ME, body, createdAt: new Date(w.time).toISOString() });
+        const cid = `comment-${Object.keys(w.noteComments).length + 1}`;
+        w.noteComments[cid] = { body, authorId: ME };
+        return cid;
+      },
+      addLabel: async (id) => {
+        hit("label", `label:${name(id)}`);
+        w.tickets[id].labels.push(READY);
+        return true;
+      },
+      addLink: async (_s, _label, url) => { assert.equal(url, RUN_URL); hit("link"); },
+      postActivity: async (_s, a) => { hit(a.type); activities.push({ ...a, at: w.time }); },
+    },
+    git: {
+      lookBranch: (b) => ({ exists: w.remote.has(b) || b in w.prs, pr: w.prs[b] ?? null }),
+      exists: (b) => w.remote.has(b),
+      prepareBranch: async (c, base) => { hit("prepare", `prepare:${c.branch}${base ? `:${base}` : ""}`); return `start:${c.branch}`; },
+      head: async (b) => `head:${b}`,
+      countCommits: async (start, b) => start === `refs/remotes/origin/${b}` ? w.ahead
+        : start?.startsWith("refs/remotes/origin/") || start === null ? w.toDeliver : w.newCommits,
+      push: async (b, token) => { w.tokens.push(token); hit("push", `push:${b}`); },
+      track: async (b) => { calls.push(`track:${b}`); },
+      merge: async (into, from, message) => {
+        hit("merge", `merge:${into}<${from}`);
+        const ok = w.mergeOk[from] ?? true;
+        const trailer = /Factory-Ticket: (\S+)/.exec(message);
+        if (ok && trailer) (w.trailers[into] ??= []).push(trailer[1]);
+        return ok;
+      },
+      trailers: async (b) => w.trailers[b] ?? [],
+      contains: async () => w.contains,
+      deleteRemote: async (b) => { hit("deleteRemote", `delete:${b}`); },
+      dispatch: async (p) => { hit("dispatch"); w.dispatched.push(p); },
+    },
+    pr: {
+      create: async ({ branch, ...a }, token) => { w.tokens.push(token); w.prArgs.push(a); hit("create", `pr:create:${branch}`); return PR_URL; },
+      update: async (n, a, token) => { w.tokens.push(token); w.prArgs.push(a); hit("update", `pr:update:${n}`); return PR_URL; },
+    },
+    runImplement: agent("implement", () => w.implement()),
+    runTriage: agent("triage", () => w.triage()),
+    runPlan: agent("plan", () => w.plan()),
+    runMerge: agent("merge-agent", () => w.mergeAgent()),
+    state: { write: (s) => { saved.push({ ...s }); calls.push(`save:${name(s.issueId)}:${s.reported}`); } },
+    outcome: { write: (o) => { w.outcomes.push(o); } },
+    setup: "the setup",
+    repo: "acme/app",
+    runUrl: RUN_URL,
+    defaultBranch: "main",
+    now: () => w.time,
+    every: (ms, fn) => { const t = { ms, next: w.time + ms, fn }; timers.add(t); return () => { timers.delete(t); }; },
+    log: (step) => { w.logs.push(step); },
+  };
+  return { w, deps, last: () => activities.at(-1)! };
+}
