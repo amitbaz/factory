@@ -71,3 +71,20 @@ On `amitbaz/sandcastle-dummy`, with the worker deployed from the `triage` branch
 Seen on BAZ-111: Linear also shows the session's messages as comments by the app (replies in the session's thread). They don't start with the disclaimer, so `latestBrief` never takes one for a brief.
 
 Known gap: if the best-effort comment on a needs-info outcome fails, the session still says the triage notes are on the ticket.
+
+## Spec waves
+
+On `amitbaz/sandcastle-dummy`, with throwaway `spike-caller.yml` (`repository_dispatch` `spike-wave`, calls `./.github/workflows/spike-waves.yml`) and `spike-waves.yml` (`workflow_call`: `start`, a two-leg `build` matrix where leg `b` fails after uploading, `merge`) on the default branch, on 2026-12-02. Both files are removed again. `repository_dispatch` runs only the default branch's workflows, so the spike could not live on a branch.
+
+| Check | Result |
+|---|---|
+| A matrix built from a job output (`fromJSON(needs.start.outputs.wave)`), inside a reusable workflow called from `repository_dispatch` | **pass**: [run 1](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46905823788) ran `build (a)` and `build (b)` from the `start` output |
+| `merge` runs although leg `b` failed, and sees both artifacts | **pass**: `build (b)` failed, `merge` ran with `if: always() && needs.start.result == 'success'`, and `download-artifact` with `pattern: outcome-*` logged `Found 2 artifact(s)` (`outcome-a`, `outcome-b`). The run's own conclusion is `failure` |
+| A dispatch with `GITHUB_TOKEN` (`contents: write` on the caller) starts the next run | **pass**: `merge` of run 1 dispatched `n=1`, which started [run 2](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46905919291) as a `repository_dispatch` run. Run 2 dispatched `n=2` the same way ([run 4](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906196054)); `n>=2` did not dispatch. `n` reached the script through `env` and went out as a number with `-F` |
+| `concurrency` with `queue: max`: two pending runs both wait and run in order | **pass**: with run 2 running, [run 3](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46905980473) (`n=5`, sent by hand) and run 4 (`n=2`, dispatched by run 2) were both `pending`. Run 3 started when run 2 finished, run 4 when run 3 finished. Nothing was cancelled. The workflow parser accepts `queue: max`, but actionlint does not know the key (`unexpected key "queue" for "concurrency" section`) |
+| The same without `queue: max`: which pending run is cancelled | The newest pending run replaces the older one: with `n=5` running, [`n=6`](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906950015) was **cancelled** when `n=7` arrived, and [`n=7`](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906992673) ran after [`n=5`](https://github.com/amitbaz/sandcastle-dummy/actions/runs/46906906407) |
+
+Two things the spike showed that the plan has to account for:
+
+- `download-artifact` with `merge-multiple: true` puts every artifact into one directory. Both legs wrote `outcome.json`, so only one survived (`{"id": "b"}`) even though two artifacts were found. Give each leg's file a name that carries its id, or skip `merge-multiple`.
+- A push that adds a file whose only trigger is `workflow_call` makes GitHub show one failed run for that file ("workflow file issue"). It is noise from the push, not from the dispatch runs.
