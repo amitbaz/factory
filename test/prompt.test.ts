@@ -8,7 +8,7 @@ const state = { id: "s", name: "Todo", type: "unstarted", position: 0 };
 const ticket: Ticket = {
   id: "i1", identifier: "ENG-1", title: "Add a thing", description: "Make the thing.", url: "https://linear.app/x/ENG-1",
   branchName: "eng-1-add-a-thing", delegateId: "app", state, teamStates: [state], labels: [],
-  comments: [{ author: "Ann", body: "Use tabs.", createdAt: "2026-12-01T10:00:00.000Z" }],
+  comments: [{ author: "Ann", authorId: "u1", body: "Use tabs.", createdAt: "2026-12-01T10:00:00.000Z" }],
 };
 const bin = "/opt/node/bin";
 

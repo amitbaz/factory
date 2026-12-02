@@ -84,6 +84,8 @@ function world() {
       },
       clearDelegate: async () => { hit("clearDelegate"); w.ticket.delegateId = null; },
       addEyes: async () => hit("eyes"),
+      postComment: async () => hit("comment"),
+      addLabel: async () => { hit("label"); return true; },
       addLink: async (_s, _label, url) => { assert.equal(url, RUN_URL); hit("link"); },
       postActivity: async (_s, a) => { hit(a.type); activities.push({ ...a, at: w.time }); },
     },
