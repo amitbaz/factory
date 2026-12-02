@@ -102,7 +102,7 @@ Do not request a token with a different list of scopes later: Linear then cancel
 
 Do this once for every repository you installed the GitHub App on. In a clone of it:
 
-1. Copy [`examples/implement-ticket.yml`](../examples/implement-ticket.yml) to `.github/workflows/implement-ticket.yml` in the repository and commit it **to the default branch**. A workflow that is not on the default branch is not started.
+1. Copy [`examples/factory.yml`](../examples/factory.yml) to `.github/workflows/factory.yml` in the repository and commit it **to the default branch**. A workflow that is not on the default branch is not started.
 2. Add three secrets. Run each command on its own and paste the value when it asks. Do not paste several at once: the next command would be taken as the value.
 
    The Linear client ID from step 3:
@@ -123,11 +123,13 @@ Do this once for every repository you installed the GitHub App on. In a clone of
    gh secret set CLAUDE_CODE_OAUTH_TOKEN
    ```
 3. On GitHub open the repository's **Settings > Actions > General**, scroll to **Workflow permissions**, and tick **Allow GitHub Actions to create and approve pull requests**. Save. Without the two secrets of step 6.5, this is needed: the pull request is opened with the workflow's own token. With them, it is still needed when a run falls back to that token.
-4. The caller points at `amitbaz/factory/.github/workflows/implement.yml@main`, which follows every later change to this repository. Change `@main` to a release tag once one exists, or to a full commit SHA, which cannot be moved. A tag can be moved by the repository's owner. Even then, Claude Code, pnpm and the skills are installed at their latest versions on each run.
+4. The caller points at `amitbaz/factory/.github/workflows/factory.yml@main`, which follows every later change to this repository. Change `@main` to a release tag once one exists, or to a full commit SHA, which cannot be moved. A tag can be moved by the repository's owner. Even then, Claude Code, pnpm and the skills are installed at their latest versions on each run.
+
+   Set up before the triage station? The caller was renamed: delete `.github/workflows/implement-ticket.yml`, copy `examples/factory.yml` in its place, and redeploy the worker (`npx wrangler deploy`), which now asks for `factory-ticket`. Do both together: an old caller and a new worker, or the reverse, start nothing.
 
 5. Optional, to let CI start by itself. Without it, CI on each pull request waits for someone with write access to approve it. With it, a finished run's pull request is opened with a token from your GitHub App, and CI starts at once. The author is the App's bot, not you, so you can approve the pull request. Run each command on its own and paste the value when it asks.
 
-   If you copied `examples/implement-ticket.yml` before this was added, copy it again: the caller must pass the two secrets on.
+   If you copied `examples/factory.yml` before this was added, copy it again: the caller must pass the two secrets on.
 
    The GitHub App ID from step 1:
 

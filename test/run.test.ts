@@ -56,7 +56,7 @@ function world() {
     session: { stopRequestedAt: null as string | null, dismissedAt: null as string | null,
       messages: [] as { from: "person" | "agent"; body: string }[] },
     pr: null as { number: number; state: "OPEN" | "CLOSED" | "MERGED" } | null,
-    agent: async (): Promise<Awaited<ReturnType<RunDeps["runAgent"]>>> => doneResult,
+    agent: async (): Promise<Awaited<ReturnType<RunDeps["runImplement"]>>> => doneResult,
     triage: async (): Promise<TriageResult> => ({ status: "ready", brief: "## Agent Brief\nDo it." }),
     // Runs the timers minute by minute, as the clock would.
     async advance(ms: number) {
@@ -115,7 +115,7 @@ function world() {
       create: async (a, token) => { w.tokens.push(token); hit("create"); assert.deepEqual(a, { branch: w.ticket.branchName, title: "Title", body: "Body" }); return PR_URL; },
       update: async (n, a, token) => { w.tokens.push(token); hit("update", `update:${n}`); assert.equal(a.title, "Title"); return PR_URL; },
     },
-    runAgent: async ({ signal, ...input }) => { w.agentSignal = signal; w.agentInput = input; hit("agent"); return w.agent(); },
+    runImplement: async ({ signal, ...input }) => { w.agentSignal = signal; w.agentInput = input; hit("agent"); return w.agent(); },
     runTriage: async ({ signal, ...input }) => { w.agentSignal = signal; w.triageInput = input; hit("triage"); return w.triage(); },
     state: { write: (s) => { saved.push({ ...s }); calls.push(`save:${s.reported}`); } },
     setup: "the setup",
@@ -621,7 +621,7 @@ const untriaged = (t: ReturnType<typeof world>) => {
   t.w.ticket.labels = t.w.ticket.labels.filter((l) => l.name !== "ready-for-agent");
 };
 const TRIAGE_START = ["save:false", "eyes", "state:prog", "link", "thought", "prepare:factory-triage", "triage"];
-const STEPS = new Set(["running triage", "running the agent", "the run", "pushing", "opening the pull request", "posting the triage comment"]);
+const STEPS = new Set(["::group::Triage", "::group::Implement", "::endgroup::", "running triage", "running the agent", "the run", "pushing", "opening the pull request", "posting the triage comment"]);
 const fixedLogs = (t: ReturnType<typeof world>) => { for (const l of t.logs) assert.ok(STEPS.has(l), `unexpected log: ${l}`); };
 const notImplemented = (t: ReturnType<typeof world>) => {
   for (const c of ["label", "agent", `prepare:${BRANCH}`]) assert.ok(!t.calls.includes(c), c);
@@ -650,6 +650,8 @@ test("triage ready: comment, label, re-read, implement, PR", async () => {
   assert.match(t.w.triageInput!.prompt, /Please `!id` \$\(id\)/);
   assert.equal(t.w.agentInput?.branch, BRANCH);
   assert.ok(t.w.agentInput!.prompt.includes("Do it."));
+  assert.deepEqual(t.logs, ["::group::Triage", "running triage", "::endgroup::",
+    "::group::Implement", "running the agent", "::endgroup::", "pushing", "opening the pull request"]);
   fixedLogs(t);
 });
 
@@ -713,6 +715,8 @@ test("triage malformed (runTriage rejects): failed, no push, error with run URL"
   assert.deepEqual(t.calls, [...TRIAGE_START, "state:todo", "error", "save:true"]);
   assert.match(t.last().body, /actions\/runs\/1/);
   assert.doesNotMatch(t.last().body, /secret/);
+  // A station that throws still closes its log section.
+  assert.deepEqual(t.logs, ["::group::Triage", "running triage", "::endgroup::", "the run"]);
   fixedLogs(t);
 });
 

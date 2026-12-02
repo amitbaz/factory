@@ -5,8 +5,10 @@ Delegate a Linear ticket to `factory` and get a GitHub pull request. A Claude Co
 ```
 Linear: delegate a ticket to factory
   -> worker (Cloudflare): checks the ticket, asks your repository to start
-  -> your repository: caller workflow -> this repository's implement.yml
-       Claude Code in a sandbox: implements the ticket, commits
+  -> your repository: caller workflow -> this repository's factory.yml
+       triage (unless the ticket is ready-for-agent): Claude Code in a sandbox reads
+         the ticket and the code, then writes a brief or asks you a question
+       implement: Claude Code in a sandbox builds it from the brief, commits
        bot pushes a branch, opens a pull request, ticket -> In Review
        progress, questions and the result appear in the Linear session
 ```
