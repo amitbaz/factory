@@ -53,3 +53,9 @@ The target repo can be public and ticket text is untrusted. These hold the trust
 - Why something works this way, or before changing behavior: `docs/superpowers/specs/2026-12-01-linear-implement-design.md`. Its "What happens" table is the contract for each outcome.
 - What is proven on real services, untested, or a known issue: `docs/verify-first.md`.
 - Linear, GitHub App, worker and target-repo setup: `docs/setup.md`. Update it with any change a person setting up would notice.
+
+## Agent skills
+
+### Issue tracker
+
+Linear, workspace Baz Studio, team BAZ, project Factory. See `docs/agents/issue-tracker.md`.

@@ -16,7 +16,9 @@ export const planSchema = z.object({
 });
 export const mergeSchema = z.object({ unmergedReason: z.string() });
 export const PLAN_BRANCH = "factory-plan";
+export const PLAN_MODEL = "claude-sonnet-5-5";
 export const PLAN_TIMEOUT_MS = 30 * 60_000;
+export const MERGE_MODEL = "claude-opus-5-5";
 export const MERGE_TIMEOUT_MS = 60 * 60_000;
 
 // Ids only: these travel through job outputs, which the public log can show.

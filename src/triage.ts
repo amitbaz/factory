@@ -6,6 +6,7 @@ import { buildPrompt } from "./prompt.ts";
 import type { Kit, RunDeps } from "./run.ts";
 
 export const TRIAGE_BRANCH = "factory-triage";
+export const TRIAGE_MODEL = "claude-sonnet-5-5";
 export const TRIAGE_TIMEOUT_MS = 30 * 60_000;
 const LABEL_MISSING = 'Triage found the ticket ready, but this workspace has no "ready-for-agent" label. Create it in Linear, then reply.';
 const LABEL_NOT_ON_TICKET = 'Triage found the ticket ready, but the "ready-for-agent" label is not on it.';
