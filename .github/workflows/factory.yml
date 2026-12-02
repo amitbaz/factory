@@ -167,6 +167,59 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      # The cancel path: after a cancel this job still starts, but steps without a status check are skipped.
+      # These only restore the built tickets and the spec; mergeWave merges and dispatches nothing.
+      # First, so a cancel during the merge step below is left to cleanup instead.
+      - if: cancelled()
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+
+      # main.ts lists the target's files before any role runs.
+      - if: cancelled()
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: target
+          persist-credentials: false
+
+      - if: cancelled()
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Record the factory's Node
+        if: cancelled()
+        run: echo "FACTORY_NODE_BIN=$(dirname "$(command -v node)")" >> "$GITHUB_ENV"
+
+      - name: Install factory dependencies
+        if: cancelled()
+        working-directory: factory
+        run: npm ci
+
+      - name: Restore after a cancel
+        if: cancelled()
+        timeout-minutes: 15
+        working-directory: factory
+        env:
+          FACTORY_ROLE: merge
+          RUN_CANCELLED: "true"
+          LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
+          LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          FACTORY_APP_ID: ${{ secrets.FACTORY_APP_ID }}
+          FACTORY_APP_PRIVATE_KEY: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          WAVE: ${{ needs.start.outputs.wave }}
+          SPEC: ${{ needs.start.outputs.spec }}
+          OUTCOMES_DIR: ${{ runner.temp }}/outcomes
+          TARGET_DIR: ${{ github.workspace }}/target
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: 'exec "$FACTORY_NODE_BIN/node" --import tsx src/main.ts'
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
