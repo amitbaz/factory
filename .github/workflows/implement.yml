@@ -26,7 +26,7 @@ concurrency:
 jobs:
   implement:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 180
     steps:
       # factory/ is this repository at the revision the caller asked for.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,8 +82,8 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       # Shorter than the job's, so the report step below still gets to run.
-      - name: Implement the ticket
-        timeout-minutes: 140
+      - name: Triage and implement the ticket
+        timeout-minutes: 170
         working-directory: factory
         env:
           LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
