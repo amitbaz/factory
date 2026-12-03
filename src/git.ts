@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { sameRepo } from "./conditions.ts";
 import type { Pr } from "./outcome.ts";
-import type { RunDeps } from "./run.ts";
+import type { GitDeps, PrDeps } from "./foreman.ts";
 import { SafeError } from "./safe-error.ts";
 
 export type GitConfig = {
@@ -60,7 +60,7 @@ export function createGh(c: GitConfig): Gh {
     });
 }
 
-export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
+export function createGit(c: GitConfig, gh: Gh): GitDeps {
   const git = (args: string[], env?: Record<string, string>) =>
     exec("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: c.targetDir, env });
 
@@ -169,7 +169,7 @@ export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
   };
 }
 
-export function createPr(c: GitConfig, gh: Gh): RunDeps["pr"] {
+export function createPr(c: GitConfig, gh: Gh): PrDeps {
   return {
     async create({ branch, title, body }, token) {
       return gh(["--method", "POST", `repos/${c.repo}/pulls`, "--jq", ".html_url"],

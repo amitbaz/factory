@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { createLinear } from "./linear.ts";
-import { bindLinear, cleanup, payloadSchema, runStateSchema, type RunState } from "./run.ts";
+import { bindLinear, cleanup, payloadSchema, runStateSchema, type RunState } from "./foreman.ts";
 import { describeError } from "./safe-error.ts";
 
 function fail(err: unknown): never {
