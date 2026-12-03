@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTicket } from "../src/spec-build.ts";
-import { notesComment, outcomeComment } from "../src/spec-text.ts";
-import { HOSTILE, IN_PROGRESS, ME, SPEC_BRANCH, SPEC_ID, TODO, payload, specWorld, uuid } from "./spec-fakes.ts";
+import { buildTicket } from "../../../src/lines/ship-spec/build.ts";
+import { notesComment, outcomeComment } from "../../../src/lines/ship-spec/text.ts";
+import { HOSTILE, IN_PROGRESS, ME, SPEC_BRANCH, SPEC_ID, TODO, payload, specWorld, uuid } from "./fakes.ts";
 
 const p = { ...payload, spec: { priorStateId: "todo", setAside: [] } };
 const entry = { issueId: uuid(2), identifier: "SPEC-2", notesCommentId: "n1" };

@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runTicket, payloadSchema, type RunDeps, type RunState } from "../src/run.ts";
-import type { Activity } from "../src/agent-session.ts";
-import type { State, Ticket } from "../src/linear.ts";
-import { describeError } from "../src/safe-error.ts";
-import { TRIAGE_DISCLAIMER, type TriageResult } from "../src/stations/triage.ts";
+import type { Activity } from "../../src/agent-session.ts";
+import { payloadSchema, type RunState } from "../../src/foreman.ts";
+import type { State, Ticket } from "../../src/linear.ts";
+import { shipTicket, type ShipTicketDeps } from "../../src/lines/ship-ticket.ts";
+import { describeError } from "../../src/safe-error.ts";
+import { TRIAGE_DISCLAIMER, type TriageResult } from "../../src/stations/triage.ts";
 
 const ME = "app-user";
 const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };
@@ -60,7 +61,7 @@ function world() {
     session: { stopRequestedAt: null as string | null, dismissedAt: null as string | null,
       messages: [] as { from: "person" | "agent"; body: string }[] },
     pr: null as { number: number; state: "OPEN" | "CLOSED" | "MERGED" } | null,
-    agent: async (): Promise<Awaited<ReturnType<RunDeps["runImplement"]>>> => doneResult,
+    agent: async (): Promise<Awaited<ReturnType<ShipTicketDeps["runImplement"]>>> => doneResult,
     triage: async (): Promise<TriageResult> => ({ status: "ready", brief: "## Agent Brief\nDo it." }),
     // Runs the timers minute by minute, as the clock would.
     async advance(ms: number) {
@@ -81,7 +82,7 @@ function world() {
     calls.push(label);
     if (w.fail.has(name)) throw new Error(`secret detail from ${name}`);
   };
-  const deps: RunDeps = {
+  const deps: ShipTicketDeps = {
     linear: {
       appUserId: async () => ME,
       getTicket: async () => { if (w.fail.has("getTicket")) throw new Error("x"); return structuredClone(w.ticket); },
@@ -139,7 +140,7 @@ function world() {
     every: (ms, fn) => { const t = { ms, next: w.time + ms, fn }; timers.add(t); return () => { timers.delete(t); }; },
     log: (step) => { w.logs.push(step); },
   };
-  return { ...w, w, deps, run: () => runTicket(payload, deps), last: () => activities.at(-1)! };
+  return { ...w, w, deps, run: () => shipTicket(payload, deps), last: () => activities.at(-1)! };
 }
 
 const BRANCH = "amy/abc-1-add-it";

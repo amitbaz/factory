@@ -1,4 +1,4 @@
-import type { AgentInput, Kit, Linear, RunDeps } from "./run.ts";
+import type { AgentInput, Kit, Linear } from "./foreman.ts";
 
 const MINUTE = 60_000;
 const WATCH_MS = MINUTE;
@@ -8,7 +8,7 @@ const PROGRESS_MS = 9 * MINUTE; // Linear needs one at least every 10.
 // and keeps the session alive with progress thoughts.
 export function createWatch(o: {
   linear: Pick<Linear, "postActivity">; sessionId: string; isStopped: () => Promise<boolean>;
-  now: () => number; every: RunDeps["every"]; log: RunDeps["log"]; setup: string; progressPrefix?: string;
+  now: () => number; every: (ms: number, fn: () => void) => () => void; log: Kit["log"]; setup: string; progressPrefix?: string;
 }): { watch: Kit["watch"]; wasStopped(): boolean } {
   let stopped = false;
   async function watch<T>(

@@ -1,4 +1,4 @@
-import type { Child } from "./linear.ts";
+import type { Child } from "../../linear.ts";
 
 export const MAX_WAVE = 5;
 

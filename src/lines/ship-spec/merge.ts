@@ -2,16 +2,16 @@
 // then starts the next wave or ends the spec. "Merged" is read from the spec branch's trailers only.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { leaveInProgress, sessionStopped, type Payload, type RunState, type SpecCarry } from "../../foreman.ts";
+import { pickStates, type Child } from "../../linear.ts";
+import { chooseBranch } from "../../outcome.ts";
+import { merge } from "../../stations/merge.ts";
+import { createWatch } from "../../watch.ts";
+import { buildOutcomeSchema, type BuildOutcome } from "./build.ts";
+import { finishSpec, type Finish } from "./finish.ts";
 import { planWave } from "./graph.ts";
-import { pickStates, type Child } from "./linear.ts";
-import { chooseBranch } from "./outcome.ts";
-import { leaveInProgress, sessionStopped, type Payload, type RunState, type SpecCarry } from "./run.ts";
-import { buildOutcomeSchema, type BuildOutcome } from "./spec-build.ts";
-import { finishSpec, type Finish } from "./spec-finish.ts";
-import { oursOf, type SpecDeps, type WaveEntry } from "./spec-start.ts";
-import { mergeMessage, outcomeComment } from "./spec-text.ts";
-import { merge } from "./stations/merge.ts";
-import { createWatch } from "./watch.ts";
+import { oursOf, type ShipSpecDeps, type WaveEntry } from "./start.ts";
+import { mergeMessage, outcomeComment } from "./text.ts";
 
 // One file per builder. A builder that crashed left none, and an unreadable one counts the same:
 // its ticket has no outcome.
@@ -24,7 +24,7 @@ export function readOutcomes(dir: string): BuildOutcome[] {
 }
 
 export async function mergeWave(
-  payload: Payload, wave: WaveEntry[], carry: SpecCarry, outcomes: BuildOutcome[], deps: SpecDeps, cancelled = false,
+  payload: Payload, wave: WaveEntry[], carry: SpecCarry, outcomes: BuildOutcome[], deps: ShipSpecDeps, cancelled = false,
 ): Promise<"wave" | "done" | "stuck" | "stopped" | "failed"> {
   const { linear, git } = deps;
   const { issueId, sessionId, requestedAt } = payload;

@@ -5,6 +5,8 @@ import {
   addEyes, appUserId, clearDelegate, getChildren, getComment, getTicket,
   leftStartedAfter, postComment, removeLabel, setState, type Gql,
 } from "./linear.ts";
+import { startSpecWave, type ShipSpecDeps, type SpecWaveResult } from "./lines/ship-spec/start.ts";
+import { shipTicket, type ShipTicketDeps, type ShipTicketResult } from "./lines/ship-ticket.ts";
 import type { chooseBranch } from "./outcome.ts";
 
 export const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
@@ -145,4 +147,24 @@ export type LineId = "ship-ticket" | "ship-spec";
 export function selectLine(input: { isSpecContinuation: boolean; hasOpenChildren: boolean }): LineId {
   if (input.isSpecContinuation || input.hasOpenChildren) return "ship-spec";
   return "ship-ticket";
+}
+
+export type { ShipSpecDeps, ShipTicketDeps, ShipTicketResult, SpecWaveResult };
+export type ForemanDeps = ShipSpecDeps;
+export type StartResult = { mode: "ticket"; result: ShipTicketResult } | SpecWaveResult;
+
+const isFinishedState = (type: string) => type === "completed" || type === "canceled";
+
+export async function startOrder(payload: Payload, deps: ForemanDeps): Promise<StartResult> {
+  if (payload.spec) {
+    selectLine({ isSpecContinuation: true, hasOpenChildren: false });
+    return startSpecWave(payload, deps);
+  }
+  const children = await deps.linear.getChildren(payload.issueId);
+  const line = selectLine({
+    isSpecContinuation: false,
+    hasOpenChildren: children.some((c) => !isFinishedState(c.state.type)),
+  });
+  if (line === "ship-spec") return startSpecWave(payload, deps, children);
+  return { mode: "ticket", result: await shipTicket(payload, deps) };
 }

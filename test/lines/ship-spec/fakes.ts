@@ -1,12 +1,12 @@
-// A spec world for the start, build and merge roles: records writes in order, as test/run.test.ts does.
+// A spec world for the start, build and merge roles: records writes in order, as test/lines/ship-ticket.test.ts does.
 import assert from "node:assert/strict";
-import type { Activity } from "../src/agent-session.ts";
-import type { State, Ticket } from "../src/linear.ts";
-import type { Pr } from "../src/outcome.ts";
-import type { Payload, RunState } from "../src/run.ts";
-import type { BuildOutcome } from "../src/spec-build.ts";
-import type { SpecDeps } from "../src/spec-start.ts";
-import { TRIAGE_DISCLAIMER, type TriageResult } from "../src/stations/triage.ts";
+import type { Activity } from "../../../src/agent-session.ts";
+import type { Payload, RunState } from "../../../src/foreman.ts";
+import type { State, Ticket } from "../../../src/linear.ts";
+import type { BuildOutcome } from "../../../src/lines/ship-spec/build.ts";
+import type { ShipSpecDeps } from "../../../src/lines/ship-spec/start.ts";
+import type { Pr } from "../../../src/outcome.ts";
+import { TRIAGE_DISCLAIMER, type TriageResult } from "../../../src/stations/triage.ts";
 
 export const ME = "app-user";
 export const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };
@@ -72,11 +72,11 @@ export function specWorld() {
     ahead: 0, // a ticket branch's commits over origin's copy of it
     agentInputs: [] as { kind: string; branch: string; prompt: string }[],
     agentSignal: undefined as AbortSignal | undefined,
-    implement: async (): Promise<Awaited<ReturnType<SpecDeps["runImplement"]>>> =>
+    implement: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runImplement"]>>> =>
       ({ status: "done", prTitle: "T", prBody: "B", summary: "Built it." }),
     triage: async (): Promise<TriageResult> => ({ status: "ready", brief: "## Agent Brief\nDo it." }),
-    plan: async (): Promise<Awaited<ReturnType<SpecDeps["runPlan"]>>> => ({ notes: "Call it blockedOn.", holdBack: [] }),
-    mergeAgent: async (): Promise<Awaited<ReturnType<SpecDeps["runMerge"]>>> => ({ unmergedReason: "" }),
+    plan: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runPlan"]>>> => ({ notes: "Call it blockedOn.", holdBack: [] }),
+    mergeAgent: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runMerge"]>>> => ({ unmergedReason: "" }),
     outcomes: [] as BuildOutcome[],
     dispatched: [] as Payload[],
     tokens: [] as (string | undefined)[],
@@ -101,7 +101,7 @@ export function specWorld() {
     hit(kind, `${kind}:${a.branch}`);
     return fn();
   };
-  const deps: SpecDeps & { outcome: { write(o: BuildOutcome): void } } = {
+  const deps: ShipSpecDeps & { outcome: { write(o: BuildOutcome): void } } = {
     linear: {
       appUserId: async () => ME,
       getTicket: async (id) => {

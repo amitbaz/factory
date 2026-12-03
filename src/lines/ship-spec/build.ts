@@ -1,16 +1,16 @@
 // The build role: one ticket of a spec's wave, on its own runner. Triage when it needs it, then
 // implement on the ticket branch cut from the spec branch. The spec's session hears from the merge job.
 import { z } from "zod";
-import { hasDesignLabel } from "./conditions.ts";
-import { pickStates } from "./linear.ts";
-import { chooseBranch, decideOutcome, type Outcome, type WontfixWhy } from "./outcome.ts";
-import { implement, type Work } from "./stations/implement.ts";
-import { leaveInProgress, sessionStopped, workflowNote, type Kit, type Payload, type RunState } from "./run.ts";
-import type { SpecDeps, WaveEntry } from "./spec-start.ts";
-import type { PromptExtra } from "./prompt.ts";
-import { notesText, outcomeComment, type OutcomeKind } from "./spec-text.ts";
-import { isTriagedReady, triage } from "./stations/triage.ts";
-import { createWatch } from "./watch.ts";
+import { hasDesignLabel } from "../../conditions.ts";
+import { leaveInProgress, sessionStopped, workflowNote, type Kit, type Payload, type RunState } from "../../foreman.ts";
+import { pickStates } from "../../linear.ts";
+import { chooseBranch, decideOutcome, type Outcome, type WontfixWhy } from "../../outcome.ts";
+import type { PromptExtra } from "../../prompt.ts";
+import { implement, type Work } from "../../stations/implement.ts";
+import { isTriagedReady, triage } from "../../stations/triage.ts";
+import { createWatch } from "../../watch.ts";
+import type { ShipSpecDeps, WaveEntry } from "./start.ts";
+import { notesText, outcomeComment, type OutcomeKind } from "./text.ts";
 
 // Ids and a fixed kind only: this is the build job's artifact.
 export const buildOutcomeSchema = z.object({
@@ -37,7 +37,7 @@ const commentKind = (o: Outcome): OutcomeKind =>
   : o.kind === "wontfix" ? "wontfix" : "question";
 
 export async function buildTicket(
-  payload: Payload, entry: WaveEntry, deps: SpecDeps & { outcome: { write(o: BuildOutcome): void } },
+  payload: Payload, entry: WaveEntry, deps: ShipSpecDeps & { outcome: { write(o: BuildOutcome): void } },
 ): Promise<BuildOutcome & { restoreFailed?: true }> {
   const { linear, git } = deps;
   const { issueId: specId, sessionId, requestedAt } = payload;

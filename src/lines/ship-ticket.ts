@@ -1,26 +1,19 @@
 import type { z } from "zod";
-import { checkConditions, hasDesignLabel, sameRepo } from "./conditions.ts";
+import { checkConditions, hasDesignLabel, sameRepo } from "../conditions.ts";
 import {
-  CI_NOTE, PR_SETTING, bindLinear, cleanup, leaveInProgress, payloadSchema, runStateSchema,
-  sessionStopped, workflowNote,
-  type AgentInput, type GitDeps, type Kit, type Linear, type Payload, type PrDeps, type RunState, type SpecCarry,
-} from "./foreman.ts";
-import type { DispatchPayload } from "./github-app.ts";
-import { pickStates } from "./linear.ts";
-import { decideOutcome, type Outcome, type resultSchema } from "./outcome.ts";
-import { implement, type Work } from "./stations/implement.ts";
-import { isTriagedReady, triage, type TriageResult } from "./stations/triage.ts";
-import { createWatch } from "./watch.ts";
-
-export {
-  CI_NOTE, PR_SETTING, bindLinear, cleanup, leaveInProgress, payloadSchema, runStateSchema,
-  sessionStopped, workflowNote,
-  type AgentInput, type Kit, type Linear, type Payload, type RunState, type SpecCarry,
-};
+  CI_NOTE, PR_SETTING, leaveInProgress, sessionStopped, workflowNote,
+  type AgentInput, type GitDeps, type Kit, type Linear, type PrDeps, type RunState,
+} from "../foreman.ts";
+import type { DispatchPayload } from "../github-app.ts";
+import { pickStates } from "../linear.ts";
+import { decideOutcome, type Outcome, type resultSchema } from "../outcome.ts";
+import { implement, type Work } from "../stations/implement.ts";
+import { isTriagedReady, triage, type TriageResult } from "../stations/triage.ts";
+import { createWatch } from "../watch.ts";
 
 type Result = z.infer<typeof resultSchema>;
 
-export type RunDeps = {
+export type ShipTicketDeps = {
   linear: Linear;
   git: GitDeps;
   pr: PrDeps;
@@ -38,9 +31,12 @@ export type RunDeps = {
   log(step: string, err?: unknown): void;
 };
 
-export async function runTicket(
-  payload: DispatchPayload, deps: RunDeps,
-): Promise<"done" | "skipped" | "blocked" | "stopped" | "failed" | "propose" | "needs-info" | "human" | "wontfix"> {
+export type ShipTicketResult =
+  | "done" | "skipped" | "blocked" | "stopped" | "failed" | "propose" | "needs-info" | "human" | "wontfix";
+
+export async function shipTicket(
+  payload: DispatchPayload, deps: ShipTicketDeps,
+): Promise<ShipTicketResult> {
   const { linear, git, pr } = deps;
   const { issueId, sessionId, requestedAt } = payload;
 

@@ -1,24 +1,24 @@
 // The start role: a delegated issue with open sub-issues is a spec. This job brings the spec
 // branch up to date, picks the next wave of tickets and hands their ids to the build jobs.
-import { checkConditions, forRepo, sameRepo } from "./conditions.ts";
+import { checkConditions, forRepo, sameRepo } from "../../conditions.ts";
+import { sessionStopped, type AgentInput, type Linear, type Payload, type RunState, type SpecCarry } from "../../foreman.ts";
+import { pickStates, type Child } from "../../linear.ts";
+import { chooseBranch } from "../../outcome.ts";
+import { merge, type MergeResult } from "../../stations/merge.ts";
+import { plan, type PlanResult } from "../../stations/plan.ts";
+import { createWatch } from "../../watch.ts";
+import type { ShipTicketDeps } from "../ship-ticket.ts";
+import { finishSpec, type Finish } from "./finish.ts";
 import { planWave } from "./graph.ts";
-import { pickStates, type Child } from "./linear.ts";
-import { chooseBranch } from "./outcome.ts";
-import { runTicket, sessionStopped, type AgentInput, type Linear, type Payload, type RunDeps, type RunState, type SpecCarry } from "./run.ts";
-import { finishSpec, type Finish } from "./spec-finish.ts";
-import { latestOutcome, notesComment } from "./spec-text.ts";
-import { merge, type MergeResult } from "./stations/merge.ts";
-import { plan, type PlanResult } from "./stations/plan.ts";
-import { createWatch } from "./watch.ts";
+import { latestOutcome, notesComment } from "./text.ts";
 
 // Ids only: these travel through job outputs, which the public log can show.
 export type WaveEntry = { issueId: string; identifier: string; notesCommentId: string | null };
-export type StartResult =
-  | { mode: "ticket"; result: Awaited<ReturnType<typeof runTicket>> }
+export type SpecWaveResult =
   | { mode: "wave"; wave: WaveEntry[]; spec: SpecCarry }
   | { mode: "ended"; result: "done" | "stuck" | "stopped" | "failed" | "skipped" };
 
-export type SpecDeps = RunDeps & {
+export type ShipSpecDeps = ShipTicketDeps & {
   runPlan(a: AgentInput): Promise<PlanResult>;
   runMerge(a: AgentInput): Promise<MergeResult>;
   defaultBranch: string;
@@ -36,14 +36,15 @@ export async function oursOf(children: Child[], merged: Set<string>, me: string,
   return ours;
 }
 
-export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartResult> {
+export async function startSpecWave(
+  payload: Payload, deps: ShipSpecDeps, preloadedChildren?: Child[],
+): Promise<SpecWaveResult> {
   const { linear, git } = deps;
   const { issueId, sessionId, requestedAt } = payload;
   const [me, spec, children, session] = await Promise.all([
-    linear.appUserId(), linear.getTicket(issueId), linear.getChildren(issueId), linear.getSession(sessionId),
+    linear.appUserId(), linear.getTicket(issueId), preloadedChildren ?? linear.getChildren(issueId), linear.getSession(sessionId),
   ]);
   const open = children.some((c) => !finished(c.state.type));
-  if (!payload.spec && !open) return { mode: "ticket", result: await runTicket(payload, deps) };
 
   const { inProgress } = pickStates(spec.teamStates);
   const carry: SpecCarry = payload.spec ?? { priorStateId: spec.state.id, setAside: [] };
@@ -52,10 +53,10 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
   };
   // Linear's name until the branch is chosen; only a finished PR reads it.
   let choice: ReturnType<typeof chooseBranch> = { branch: spec.branchName, continueFrom: false, openPr: null };
-  const ended = async (f: Finish): Promise<StartResult> =>
+  const ended = async (f: Finish): Promise<SpecWaveResult> =>
     ({ mode: "ended", result: await finishSpec(f, { spec, specBranch: choice.branch, choice, carry, me, state, requestedAt }, deps) });
   // Public log: fixed text only, nothing from the spec.
-  const skip = (why: string): StartResult => { deps.log(`skipped: ${why}`); return { mode: "ended", result: "skipped" }; };
+  const skip = (why: string): SpecWaveResult => { deps.log(`skipped: ${why}`); return { mode: "ended", result: "skipped" }; };
 
   // A fresh request is checked first, so an issue it does not apply to keeps its delegate and hears nothing.
   // A continuation applies while the spec is In Progress and its repo label names this repo; from then on

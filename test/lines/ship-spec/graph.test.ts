@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planWave } from "../src/graph.ts";
-import type { Child } from "../src/linear.ts";
+import type { Child } from "../../../src/linear.ts";
+import { planWave } from "../../../src/lines/ship-spec/graph.ts";
 
 let order = 0;
 function child(id: string, blockers: Child["blockers"] | string[] = [], stateType = "unstarted", sortOrder = order++): Child {

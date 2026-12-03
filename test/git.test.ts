@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { botIdentity, choosePr, createGit, pushCommand } from "../src/git.ts";
 import { muted } from "../src/mute.ts";
-import { mergeMessage } from "../src/spec-text.ts";
+import { mergeMessage } from "../src/lines/ship-spec/text.ts";
 
 const pr = (number: number, state: "open" | "closed", merged_at: string | null = null, repo: string | null = "acme/app") =>
   ({ number, state, merged_at, repo });

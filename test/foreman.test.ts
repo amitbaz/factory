@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  leaveInProgress, payloadSchema, selectLine, sessionStopped, workflowNote,
+  leaveInProgress, payloadSchema, selectLine, sessionStopped, startOrder, workflowNote,
 } from "../src/foreman.ts";
+import { DONE, IN_PROGRESS, SPEC_BRANCH, SPEC_ID, payload as specPayload, specWorld } from "./lines/ship-spec/fakes.ts";
 
 const UUID1 = "5f0c7a52-6f0e-4c6e-9b8b-0d7f0b8f1a01";
 const UUID2 = "5f0c7a52-6f0e-4c6e-9b8b-0d7f0b8f1a02";
@@ -50,4 +51,35 @@ test("workflowNote: formats fenced diff, escapes backticks, and caps oversized p
   assert.match(note, /````diff\n```ts\n\+x\n\n````$/);
   const huge = await workflowNote({ workflowPatch: async () => "x".repeat(30_001) }, "b", () => {});
   assert.match(huge, /The patch is too large to show here/);
+});
+
+test("startOrder: routes single ticket to ship-ticket, fresh spec to ship-spec reusing children, and continuation directly to ship-spec", async () => {
+  // 1. Single ticket (all children Done) -> mode: "ticket"
+  const single = specWorld();
+  for (const id of single.w.children) single.w.tickets[id].state = DONE;
+  let reads = 0;
+  const origGetChildren = single.deps.linear.getChildren;
+  single.deps.linear.getChildren = async (id) => { reads++; return origGetChildren(id); };
+  assert.deepEqual(await startOrder(specPayload, single.deps), { mode: "ticket", result: "done" });
+  assert.equal(reads, 1);
+
+  // 2. Fresh spec -> mode: "wave", getChildren called once across startOrder + startSpecWave
+  const fresh = specWorld();
+  let specReads = 0;
+  const origFreshChildren = fresh.deps.linear.getChildren;
+  fresh.deps.linear.getChildren = async (id) => { specReads++; return origFreshChildren(id); };
+  const waveRes = await startOrder(specPayload, fresh.deps);
+  assert.equal(waveRes.mode, "wave");
+  assert.equal(specReads, 1);
+
+  // 3. Wave continuation (payload.spec set) -> skips startOrder pre-fetch, calls getChildren once inside startSpecWave
+  const cont = specWorld();
+  cont.w.tickets[SPEC_ID].state = IN_PROGRESS;
+  cont.w.remote.add(SPEC_BRANCH);
+  let contReads = 0;
+  const origContChildren = cont.deps.linear.getChildren;
+  cont.deps.linear.getChildren = async (id) => { contReads++; return origContChildren(id); };
+  const contRes = await startOrder({ ...specPayload, spec: { priorStateId: "todo", setAside: [] } }, cont.deps);
+  assert.equal(contRes.mode, "wave");
+  assert.equal(contReads, 1);
 });
