@@ -17,7 +17,7 @@ async function finish(t: ReturnType<typeof specWorld>, f: Parameters<typeof fini
 }
 // Posted during this run unless told otherwise: the run's request was at 09:59.
 const comment = (t: ReturnType<typeof specWorld>, n: number, body: string, createdAt = "2026-12-01T10:00:00.000Z") =>
-  t.w.tickets[uuid(n)].comments.push({ author: "f", authorId: ME, body, createdAt });
+  t.w.tickets[uuid(n)].comments.push({ author: "f", authorId: ME, authorUrl: null, body, createdAt });
 
 test("prBody: the spec, one section per ticket, then Closes", () => {
   const spec = { identifier: "SPEC-1", title: "The spec" } as Parameters<typeof prBody>[0];

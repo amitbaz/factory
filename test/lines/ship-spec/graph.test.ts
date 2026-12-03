@@ -6,9 +6,9 @@ import { planWave } from "../../../src/lines/ship-spec/graph.ts";
 let order = 0;
 function child(id: string, blockers: Child["blockers"] | string[] = [], stateType = "unstarted", sortOrder = order++): Child {
   return {
-    id, identifier: id.toUpperCase(), title: id, branchName: id,
+    id, identifier: id.toUpperCase(), url: "", title: id, branchName: id,
     state: { id: stateType, name: stateType, type: stateType, position: 0 }, teamStates: [], sortOrder,
-    blockers: blockers.map((b) => typeof b === "string" ? { id: b, identifier: b, stateType: "unstarted" } : b),
+    blockers: blockers.map((b) => typeof b === "string" ? { id: b, identifier: b, url: "", stateType: "unstarted" } : b),
   };
 }
 const ids = (cs: Child[]) => cs.map((c) => c.id);
@@ -38,7 +38,7 @@ test("max caps the wave", () => {
 });
 
 test("outside blocker counts only when finished", () => {
-  const open = { id: "x", identifier: "X", stateType: "unstarted" };
+  const open = { id: "x", identifier: "X", url: "", stateType: "unstarted" };
   assert.deepEqual(ids(planWave([child("a", [open])], none()).waiting), ["a"]);
   const g = planWave([child("a", [{ ...open, stateType: "completed" }])], none());
   assert.deepEqual(ids(g.wave), ["a"]);

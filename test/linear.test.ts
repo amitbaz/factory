@@ -167,7 +167,7 @@ const issue = {
   parent: null,
   inverseRelations: { nodes: [] },
   comments: { nodes: [
-    { body: "second", createdAt: "2026-12-01T02:00:00Z", user: { id: "u1", name: "Ann" } },
+    { body: "second", createdAt: "2026-12-01T02:00:00Z", user: { id: "u1", name: "Ann", url: "https://linear.app/u/ann" } },
     { body: "first", createdAt: "2026-12-01T01:00:00Z", user: null },
   ] },
 };
@@ -181,9 +181,26 @@ test("getTicket maps the issue, flattens label parents and sorts comments oldest
   assert.deepEqual(t.labels, [{ id: "l1", name: "repo:a/b", parent: null }, { id: "l2", name: "ready", parent: "Role" }]);
   assert.equal(t.labels[0].id, "l1");
   assert.deepEqual(t.comments, [
-    { author: "unknown", authorId: null, body: "first", createdAt: "2026-12-01T01:00:00Z" },
-    { author: "Ann", authorId: "u1", body: "second", createdAt: "2026-12-01T02:00:00Z" },
+    { author: "unknown", authorId: null, authorUrl: null, body: "first", createdAt: "2026-12-01T01:00:00Z" },
+    { author: "Ann", authorId: "u1", authorUrl: "https://linear.app/u/ann", body: "second", createdAt: "2026-12-01T02:00:00Z" },
   ]);
+});
+
+test("getTicket maps urls", async () => {
+  const st = (type: string) => ({ type });
+  const { gql, calls } = fakeGql({ issue: {
+    ...issue,
+    parent: { id: "p", identifier: "ABC-9", url: "https://linear.app/t/ABC-9", delegate: null, state: st("started") },
+    inverseRelations: { nodes: [
+      { type: "blocks", issue: { id: "b1", identifier: "ABC-2", url: "https://linear.app/t/ABC-2", state: st("unstarted") } },
+    ] },
+  } });
+  const t = await getTicket(gql, "i1");
+  assert.equal(t.parent?.url, "https://linear.app/t/ABC-9");
+  assert.equal(t.blockers[0].url, "https://linear.app/t/ABC-2");
+  assert.equal(t.comments[1].authorUrl, "https://linear.app/u/ann");
+  assert.equal(t.comments[0].authorUrl, null);
+  assert.ok(calls[0].query.includes("user { id name url }"));
 });
 
 test("getTicket turns a null description into '' and a null delegate into null", async () => {
@@ -196,14 +213,14 @@ test("getTicket maps the parent and keeps only blocks relations as blockers", as
   const st = (type: string) => ({ type });
   const t = await getTicket(fakeGql({ issue: {
     ...issue,
-    parent: { id: "p", identifier: "ABC-9", delegate: { id: "app" }, state: st("started") },
+    parent: { id: "p", identifier: "ABC-9", url: "pu", delegate: { id: "app" }, state: st("started") },
     inverseRelations: { nodes: [
-      { type: "blocks", issue: { id: "b1", identifier: "ABC-2", state: st("unstarted") } },
-      { type: "related", issue: { id: "r1", identifier: "ABC-3", state: st("unstarted") } },
+      { type: "blocks", issue: { id: "b1", identifier: "ABC-2", url: "bu", state: st("unstarted") } },
+      { type: "related", issue: { id: "r1", identifier: "ABC-3", url: "ru", state: st("unstarted") } },
     ] },
   } }).gql, "i1");
-  assert.deepEqual(t.parent, { id: "p", identifier: "ABC-9", delegateId: "app", stateType: "started" });
-  assert.deepEqual(t.blockers, [{ id: "b1", identifier: "ABC-2", stateType: "unstarted" }]);
+  assert.deepEqual(t.parent, { id: "p", identifier: "ABC-9", url: "pu", delegateId: "app", stateType: "started" });
+  assert.deepEqual(t.blockers, [{ id: "b1", identifier: "ABC-2", url: "bu", stateType: "unstarted" }]);
   const none = await getTicket(fakeGql({ issue }).gql, "i1");
   assert.equal(none.parent, null);
   assert.deepEqual(none.blockers, []);
@@ -212,21 +229,32 @@ test("getTicket maps the parent and keeps only blocks relations as blockers", as
 test("getChildren maps sub-issues sorted by subIssueSortOrder, a missing one as 0", async () => {
   const state = { id: "s1", name: "Todo", type: "unstarted", position: 1 };
   const node = (id: string, order: number | null, rels: unknown[] = []) => ({
-    id, identifier: `ABC-${id}`, title: `T${id}`, branchName: `b${id}`, subIssueSortOrder: order, state,
+    id, identifier: `ABC-${id}`, url: `u${id}`, title: `T${id}`, branchName: `b${id}`, subIssueSortOrder: order, state,
     team: { states: { nodes: [state] } }, inverseRelations: { nodes: rels },
   });
   const { gql, calls } = fakeGql({ issue: { children: { nodes: [
     node("2", 2),
-    node("1", 1, [{ type: "blocks", issue: { id: "b", identifier: "ABC-7", state: { type: "started" } } }]),
+    node("1", 1, [{ type: "blocks", issue: { id: "b", identifier: "ABC-7", url: "bu", state: { type: "started" } } }]),
     node("0", null),
   ] } } });
   const kids = await getChildren(gql, "p");
   assert.deepEqual(calls[0].variables, { id: "p" });
   assert.deepEqual(kids.map((k) => k.id), ["0", "1", "2"]);
   assert.deepEqual(kids[1], {
-    id: "1", identifier: "ABC-1", title: "T1", branchName: "b1", state, teamStates: [state], sortOrder: 1,
-    blockers: [{ id: "b", identifier: "ABC-7", stateType: "started" }],
+    id: "1", identifier: "ABC-1", url: "u1", title: "T1", branchName: "b1", state, teamStates: [state], sortOrder: 1,
+    blockers: [{ id: "b", identifier: "ABC-7", url: "bu", stateType: "started" }],
   });
+});
+
+test("getChildren maps url", async () => {
+  const state = { id: "s1", name: "Todo", type: "unstarted", position: 1 };
+  const [kid] = await getChildren(fakeGql({ issue: { children: { nodes: [{
+    id: "1", identifier: "ABC-1", url: "ku", title: "T", branchName: "b", subIssueSortOrder: 1, state,
+    team: { states: { nodes: [state] } },
+    inverseRelations: { nodes: [{ type: "blocks", issue: { id: "b", identifier: "ABC-7", url: "bu", state: { type: "started" } } }] },
+  }] } } }).gql, "p");
+  assert.equal(kid.url, "ku");
+  assert.equal(kid.blockers[0].url, "bu");
 });
 
 test("getComment maps the author id, null when there is no user", async () => {

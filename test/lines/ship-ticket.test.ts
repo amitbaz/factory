@@ -16,7 +16,7 @@ const TRIAGE: State = { id: "triage", name: "Triage", type: "triage", position: 
 const BACKLOG: State = { id: "backlog", name: "Backlog", type: "backlog", position: 0 };
 const ALL = [TRIAGE, BACKLOG, TODO, IN_PROGRESS, IN_REVIEW, DONE];
 const readyBrief = () => ({
-  author: "factory", authorId: ME, body: `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nDo it.`, createdAt: "2026-12-01T09:00:00.000Z",
+  author: "factory", authorId: ME, authorUrl: null, body: `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nDo it.`, createdAt: "2026-12-01T09:00:00.000Z",
 });
 const T0 = Date.parse("2026-12-01T10:00:00.000Z");
 const MIN = 60_000;
@@ -101,7 +101,7 @@ function world() {
       postComment: async (_id, body) => {
         hit("comment");
         w.comments.push(body);
-        w.ticket.comments.push({ author: "factory", authorId: ME, body, createdAt: "2026-12-01T10:01:00.000Z" });
+        w.ticket.comments.push({ author: "factory", authorId: ME, authorUrl: null, body, createdAt: "2026-12-01T10:01:00.000Z" });
         return "c1";
       },
       removeLabel: async (_id, labelId) => {
@@ -846,7 +846,7 @@ test("triage ready, checking Linear for a stop fails: failed, no implement", asy
 
 test("rerun after ready-then-blocked skips triage and carries the brief", async () => {
   const t = world();
-  t.w.ticket.comments = [{ author: "factory", authorId: ME, body: `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nCarry this.`, createdAt: "2026-12-01T09:00:00.000Z" }];
+  t.w.ticket.comments = [{ author: "factory", authorId: ME, authorUrl: null, body: `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nCarry this.`, createdAt: "2026-12-01T09:00:00.000Z" }];
   assert.equal(await t.run(), "done");
   assert.ok(!t.calls.includes("triage"));
   assert.ok(t.w.agentInput!.prompt.includes("## Agent Brief\nCarry this."));

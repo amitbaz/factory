@@ -53,24 +53,24 @@ test("a trailing newline in the label is unmet", () =>
 test("repo comparison ignores case", () => assert.ok(sameRepo("Acme/App", "acme/app")));
 
 const parent = (over: Partial<NonNullable<Checkable["parent"]>> = {}) =>
-  ({ id: "p", identifier: "ABC-1", delegateId: null, stateType: "unstarted", ...over });
+  ({ id: "p", identifier: "ABC-1", url: "", delegateId: null, stateType: "unstarted", ...over });
 const BLOCKERS = "Finish its blockers first (ABC-2), or delegate the spec ABC-1 to build them together.";
 test("no parent: an open blocker is ignored", () =>
-  assert.equal(checkConditions({ ...ready, blockers: [{ id: "b", identifier: "ABC-2", stateType: "unstarted" }] }, "app").ok, true));
+  assert.equal(checkConditions({ ...ready, blockers: [{ id: "b", identifier: "ABC-2", url: "", stateType: "unstarted" }] }, "app").ok, true));
 test("parent with an open blocker names only the open one", () =>
   assert.deepEqual(checkConditions({
     ...ready, parent: parent(),
-    blockers: [{ id: "b", identifier: "ABC-2", stateType: "unstarted" }, { id: "c", identifier: "ABC-3", stateType: "completed" }],
+    blockers: [{ id: "b", identifier: "ABC-2", url: "", stateType: "unstarted" }, { id: "c", identifier: "ABC-3", url: "", stateType: "completed" }],
   }, "app"), { ok: false, missing: [BLOCKERS] }));
 test("parent with only finished blockers passes", () =>
   assert.equal(checkConditions({
     ...ready, parent: parent(),
-    blockers: [{ id: "c", identifier: "ABC-3", stateType: "completed" }, { id: "d", identifier: "ABC-4", stateType: "canceled" }],
+    blockers: [{ id: "c", identifier: "ABC-3", url: "", stateType: "completed" }, { id: "d", identifier: "ABC-4", url: "", stateType: "canceled" }],
   }, "app").ok, true));
 test("a spec being built by the app also builds this ticket", () =>
   assert.deepEqual(checkConditions({
     ...ready, parent: parent({ delegateId: "app", stateType: "started" }),
-    blockers: [{ id: "b", identifier: "ABC-2", stateType: "unstarted" }],
+    blockers: [{ id: "b", identifier: "ABC-2", url: "", stateType: "unstarted" }],
   }, "app"), { ok: false, missing: ["Its spec ABC-1 is being built by me, and that run will build this ticket too."] }));
 test("a started spec delegated to someone else does not trigger it", () =>
   assert.equal(checkConditions({ ...ready, parent: parent({ delegateId: "someone", stateType: "started" }) }, "app").ok, true));

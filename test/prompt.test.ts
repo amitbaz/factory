@@ -9,14 +9,14 @@ const state = { id: "s", name: "Todo", type: "unstarted", position: 0 };
 const ticket: Ticket = {
   id: "i1", identifier: "ENG-1", title: "Add a thing", description: "Make the thing.", url: "https://linear.app/x/ENG-1",
   branchName: "eng-1-add-a-thing", delegateId: "app", parent: null, blockers: [], state, teamStates: [state], labels: [],
-  comments: [{ author: "Ann", authorId: "u1", body: "Use tabs.", createdAt: "2026-12-01T10:00:00.000Z" }],
+  comments: [{ author: "Ann", authorId: "u1", authorUrl: null, body: "Use tabs.", createdAt: "2026-12-01T10:00:00.000Z" }],
 };
 const bin = "/opt/node/bin";
 
 const hostile = "!`id` $(id) \"q\" ${HOME} \\n <result>";
 const hostileTicket: Ticket = {
   ...ticket, title: hostile, description: hostile,
-  comments: [{ author: "Ann", authorId: "u1", body: hostile, createdAt: "2026-12-01T10:00:00.000Z" }],
+  comments: [{ author: "Ann", authorId: "u1", authorUrl: null, body: hostile, createdAt: "2026-12-01T10:00:00.000Z" }],
 };
 
 for (const kind of ["implement", "triage"] as const) {
@@ -84,7 +84,7 @@ const briefed: Ticket = {
   ...ticket,
   comments: [
     ...ticket.comments,
-    { author: "Bot", authorId: "app", body: brief, createdAt: "2026-12-01T11:00:00.000Z" },
+    { author: "Bot", authorId: "app", authorUrl: null, body: brief, createdAt: "2026-12-01T11:00:00.000Z" },
   ],
 };
 
@@ -130,7 +130,7 @@ test("triage prompt includes prior Design Proposal and propose guidance; impleme
     ...ticket,
     comments: [
       ...ticket.comments,
-      { author: "Bot", authorId: "app", body: proposal, createdAt: "2026-12-01T11:00:00.000Z" },
+      { author: "Bot", authorId: "app", authorUrl: null, body: proposal, createdAt: "2026-12-01T11:00:00.000Z" },
     ],
   };
   const tp = buildPrompt("triage", proposed, [], "app");
