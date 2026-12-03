@@ -1,0 +1,145 @@
+// Every fixed sentence a person reads in Linear, in one voice: plainspoken, owns the floor
+// and leaves the decision to the Owner, candid about risk, brief. No name: Linear shows it.
+// The worker imports this file, so it stays free of node: modules.
+import type { Activity } from "./agent-session.ts";
+import type { Outcome, WontfixWhy } from "./outcome.ts";
+
+export type Ref = { identifier: string; url: string };
+// A bare Linear URL renders as a mention. If it ever doesn't, return r.identifier here.
+export const ref = (r: Ref): string => r.url;
+const refs = (rs: Ref[]) => rs.map(ref).join(", ");
+const paragraphs = (...parts: string[]) => parts.filter(Boolean).join("\n\n");
+
+// Starting (worker)
+
+export const NOT_A_TICKET = "I only work on tickets for now. Delegate a ticket to me and I'll take it from there.";
+
+export const cantStartYet = (missing: string[]) =>
+  paragraphs("I can't start this yet:", missing.map((m) => `- [ ] ${m}`).join("\n"), "Reply when that's done and I'll start.");
+
+export const MISSING = {
+  delegate: "Delegate this ticket to me.",
+  state: "Move the ticket to Todo, Backlog or Triage.",
+  started: "Move the ticket to Todo and reply to start a new run. It's In Progress or In Review, so a run may still be going: " +
+    "that run won't see this message, and moving the ticket stops it.",
+  repoLabel: "Add a repo label such as `repo:owner/name`, so I know which repository to work in.",
+  oneRepoLabel: (n: number) => `Keep only one repo label. I found ${n}, and I work in one repository per ticket.`,
+  specBusy: (spec: Ref) => `Wait for its spec ${ref(spec)}: I'm building it, and that run builds this ticket too.`,
+  blockers: (open: Ref[], spec: Ref) =>
+    `Finish its blockers first: ${refs(open)}. Or delegate its spec ${ref(spec)} to me and I'll build them together.`,
+};
+
+export const appNotInstalled = (repo: string) =>
+  `The GitHub App isn't installed on ${repo}, so I can't start a run there. Install it, then reply and I'll try again.`;
+
+export const dispatched = (repo: string) => `Got it. I've asked ${repo} to start a run.`;
+
+export const DISPATCH_FAILED =
+  "I couldn't confirm that the repository got the request to start. If no run shows up, reply and I'll try again.";
+
+// Progress
+
+export const started = (o: { triageFirst: boolean }) => o.triageFirst
+  ? "On it. Triaging first, then I'll check back with a PR or a question."
+  : "On it. The ticket is already triaged, so I'm going straight to the code. I'll check back with a PR or a question.";
+
+export const TRIAGED_IMPLEMENTING = "Triage is done and the brief is on the ticket. Moving on to the code.";
+
+// The spec line puts the ticket's identifier in front of this.
+export const stillWorking = (minutes: number) => `Still working, ${minutes} minutes in.`;
+
+export const SPEC_STARTED = "On it. I'll build the spec in waves and post each one as it starts.";
+
+export const building = (wave: Ref[]) => `Building this wave: ${refs(wave)}.`;
+
+export const mergedNext = (done: Ref[], next: Ref[]) =>
+  [done.length ? `Merged ${refs(done)}.` : "", `Next up: ${refs(next)}.`].filter(Boolean).join(" ");
+
+// Closing
+
+const prLine = (prUrl: string) => (prUrl ? `Pull request to review: ${prUrl}` : "");
+
+// What happened, what is safe, the next step, and the run link last.
+export const failure = (reason: string, runUrl: string, note = "") =>
+  paragraphs(reason, note, "Reply and I'll try again.", `Run log: ${runUrl}`);
+
+export function closing(outcome: Outcome, o: { note: string; prUrl: string; runUrl: string; ciNote?: string }): Activity {
+  switch (outcome.kind) {
+    case "done": return { type: "response", body: paragraphs(outcome.summary, prLine(o.prUrl), o.ciNote ?? "") };
+    case "blocked": return {
+      type: "elicitation", body: paragraphs(outcome.question, o.note, "Reply with your answer and I'll pick it up from there."),
+    };
+    case "stopped": return { type: "response", body: paragraphs("I've stopped. Delegate this ticket to me again to restart.", o.note) };
+    case "failed": return { type: "error", body: failure(outcome.reason, o.runUrl, o.note) };
+    case "propose": return {
+      type: "elicitation", body: paragraphs(outcome.proposal, "The full proposal is on the ticket. Reply to approve it or ask for changes."),
+    };
+    case "needs-info": return {
+      type: "elicitation", body: paragraphs(outcome.questions, "My triage notes are on the ticket. Reply with answers and I'll triage again."),
+    };
+    case "human": return {
+      type: "response",
+      body: paragraphs("This one needs a person, so I stopped after triage.", outcome.reason,
+        "The brief is on the ticket. If you want me to build it anyway, delegate it to me again and say so."),
+    };
+    case "wontfix": return {
+      type: "response", body: paragraphs(outcome.explanation, "I've left the ticket open. Delegate it to me again if you want me to reconsider."),
+    };
+  }
+}
+
+export const specBuilt = (merged: Ref[], prUrl: string, ciNote: string) =>
+  paragraphs(`The spec is built. Merged into its branch: ${refs(merged)}.`, prLine(prUrl), ciNote);
+
+export const specAlreadyMerged = (prUrl: string) =>
+  paragraphs("Every ticket in this spec is already merged, so there's nothing left for me to build.", `Its pull request: ${prUrl}`);
+
+export const specStuck = (o: { setAside: { ticket: Ref; label: string; text: string }[]; busy: Ref[]; waiting: Ref[] }) =>
+  paragraphs(
+    ...o.setAside.map((t) => `**${ref(t.ticket)} · ${t.label}**\n\n${t.text}`),
+    o.busy.length ? `Busy elsewhere, so I left them alone: ${refs(o.busy)}.` : "",
+    o.waiting.length ? `Waiting on their blockers: ${refs(o.waiting)}.` : "",
+    "Reply when these are sorted and I'll continue the spec.",
+  );
+
+export const STOPPED_SPEC = "I've stopped the spec. Delegate it to me again to restart.";
+
+export const runEnded = (runUrl: string) => failure("The run ended before I could report a result.", runUrl);
+
+// Reasons and notes. A reason is our own text: agent output never goes into it.
+
+export const FAILED = {
+  runError: "The run ended with an error.",
+  noResult: "The agent finished without a result I could use.",
+  noCommits: "The agent said it was done but made no commits, so there's nothing to open a pull request from.",
+  pushFailed: "I couldn't push the commits.",
+  // A note, not a reason: the outcome is blocked or stopped, and its commits did not reach the branch.
+  partialPushFailed: "I couldn't push the partial work.",
+  prFailed: "The commits are pushed, but I couldn't open or update the pull request.",
+  noOpenTickets: "The spec has no open tickets left and none of them merged, so there's nothing to open a pull request for.",
+  defaultBranchMerge: "I couldn't merge the default branch into the spec branch.",
+  cancelled: "The run was cancelled in GitHub Actions.",
+  mergedPushFailed: "I merged this wave's tickets but couldn't push the spec branch.",
+  builderNoResult: "The build job for this ticket ended without a result, so I set it aside.",
+  notMerged: "I couldn't merge this ticket's branch into the spec branch, so I set it aside.",
+};
+
+export const PR_SETTING =
+  "If this is the repository's first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
+
+export const CI_NOTE = "CI on this pull request is waiting for approval, because I couldn't make a GitHub App token. " +
+  "Check the repository's `FACTORY_APP_ID` and `FACTORY_APP_PRIVATE_KEY` secrets, and that the App has the " +
+  "Pull requests (Read and write) permission, accepted on its installation. The run log shows which one failed.";
+
+const WORKFLOW_WHY = "The commits change files in `.github/workflows`, which I'm not allowed to push: " +
+  "a ticket must not be able to change what runs with the repository's secrets.";
+const WORKFLOW_ASK = "or reply and ask me to do it without touching those files.";
+export const WORKFLOW_NOTE = `${WORKFLOW_WHY} Apply this patch by hand, ${WORKFLOW_ASK}`;
+export const WORKFLOW_NOTE_TOO_LARGE = `${WORKFLOW_WHY} The patch is too large to show here, so make the change by hand, ${WORKFLOW_ASK}`;
+
+// Leads a won't-do comment on a spec's ticket, above the explanation.
+export const WONTFIX_TEXT: Record<WontfixWhy, string> = {
+  "already-implemented": "This is already implemented, so there's nothing to build. Close the ticket or take it out of the spec.",
+  rejected: "I'd advise against building this, for the reasons below. Close the ticket or take it out of the spec.",
+  "cannot-reproduce": "I couldn't reproduce this. Add steps that reproduce it, or close the ticket or take it out of the spec.",
+};
