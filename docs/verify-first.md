@@ -131,3 +131,7 @@ Untested on real services: a sub-ticket triaged in its builder now gets the spec
 ## Triage of a bug that does not reproduce (BAZ-141)
 
 Untested on real services: `wontfix` gains a third reason, `cannot-reproduce`, posted as "Could not reproduce." and handled like the other `wontfix` reasons (delegate cleared, ticket left open, graduates out of `Triage`). Whether the triage model picks it over `needs-info`, `rejected` or `ready` for a real irreproducible bug is not checked. Covered by unit tests only.
+
+## Spec triage cuts its branch from the spec branch (BAZ-139)
+
+Untested on real services: a sub-ticket triaged in its builder now has `factory-triage` cut from the spec branch, so a Wave 2+ ticket is triaged against what earlier waves merged. A single-ticket run still cuts it from the default branch. Covered by unit tests only.

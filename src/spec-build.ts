@@ -97,9 +97,10 @@ export async function buildTicket(
   let stopped = false;
   try {
     if (inProgress) await linear.setState(ticket.id, inProgress.id);
+    const base = chooseBranch(spec.branchName, git.lookBranch).branch;
     let toImplement = ticket;
     if (!(isTriagedReady(ticket.comments, me) && !hasDesignLabel(ticket.labels))) {
-      const t = await triage(ticket, kit, deps, { extra: await loadExtra() });
+      const t = await triage(ticket, kit, deps, { base, extra: await loadExtra() });
       if ("kind" in t) triageEnd = t;
       else {
         toImplement = t;
@@ -108,7 +109,6 @@ export async function buildTicket(
     }
     stopped ||= watch.wasStopped();
     if (!triageEnd && !stopped) {
-      const base = chooseBranch(spec.branchName, git.lookBranch).branch;
       work = await implement(toImplement, kit, deps, isStopped, { base, extra: await loadExtra() });
     }
   } catch (err) {

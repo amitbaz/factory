@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isTriagedReady, latestBrief, latestProposalOrBrief, TRIAGE_DISCLAIMER, triage, triageComment, triageSchema, type TriageResult } from "../src/triage.ts";
+import { isTriagedReady, latestBrief, latestProposalOrBrief, TRIAGE_BRANCH, TRIAGE_DISCLAIMER, triage, triageComment, triageSchema, type TriageResult } from "../src/triage.ts";
 import type { Ticket } from "../src/linear.ts";
 import type { Kit, RunDeps } from "../src/run.ts";
 
@@ -141,8 +141,9 @@ const makeHarness = (result: TriageResult, overrides: Partial<RunDeps["linear"]>
     getTicket: async (issueId: string) => { calls.push({ method: "getTicket", args: [issueId] }); return freshTicket; },
     ...overrides,
   } as unknown as RunDeps["linear"];
+  const prepared: unknown[][] = [];
   const git = {
-    prepareBranch: async () => "factory-triage",
+    prepareBranch: async (...args: unknown[]) => { prepared.push(args); return "factory-triage"; },
   } as unknown as RunDeps["git"];
   const kit: Kit = {
     me: "app",
@@ -154,8 +155,20 @@ const makeHarness = (result: TriageResult, overrides: Partial<RunDeps["linear"]>
     },
   };
   const runTriage: RunDeps["runTriage"] = async () => result;
-  return { calls, logs, prompts, freshTicket, kit, deps: { git, linear, runTriage } };
+  return { calls, logs, prompts, prepared, freshTicket, kit, deps: { git, linear, runTriage } };
 };
+
+test("triage cuts its branch from the given base", async () => {
+  const { prepared, kit, deps } = makeHarness({ status: "ready", brief: "## Agent Brief\nDo the work." });
+  await triage(makeTicket(), kit, deps, { base: "spec-branch" });
+  assert.deepEqual(prepared, [[{ branch: TRIAGE_BRANCH, continueFrom: false, openPr: null }, "spec-branch"]]);
+});
+
+test("triage without a base cuts its branch from the default branch", async () => {
+  const { prepared, kit, deps } = makeHarness({ status: "ready", brief: "## Agent Brief\nDo the work." });
+  await triage(makeTicket(), kit, deps);
+  assert.deepEqual(prepared, [[{ branch: TRIAGE_BRANCH, continueFrom: false, openPr: null }, undefined]]);
+});
 
 test("triage coerces ready to propose when design label is present and removes the design label", async () => {
   const { calls, kit, deps } = makeHarness({
