@@ -15,6 +15,7 @@ Rules:
 
 TICKET
 Identifier: {{IDENTIFIER}}
+URL: {{URL}}
 Title: {{TITLE}}
 
 Description:
@@ -39,7 +40,26 @@ BEFORE YOU START
 {{MERGE_FIRST}}
 
 RESULT FORMAT
-When finished, end your final message with exactly one of these inside <result> tags, as JSON:
+When finished, end your final message with exactly one of these inside <result> tags, as JSON (escape newlines in strings).
+
+A person reads `summary` and `question` in Linear. Shape them in Markdown:
+- `summary`: the first line is one plain sentence on what changed, with no heading, bullet or bold, because it is also shown on its own. Then **What changed** (bullets), **How I checked** (each command you ran and its result) and **Needs your eyes** (anything unverified or risky, one per bullet; leave the section out when there is nothing). End with everything else folded away: `+++ Details` on its own line, the details, then `+++` on its own line. For example:
+
+  Expired invites now return 404.
+
+  **What changed**
+  - ...
+
+  **How I checked**
+  - `npm test`: ...
+
+  **Needs your eyes**
+  - ...
+
+  +++ Details
+  ...
+  +++
+- `question`: one line on what is blocked. Then numbered questions, each listing its options, your pick and why. Don't end with a line asking for a reply: one is added for you.
 
 <result>
 {"status": "done", "prTitle": "...", "prBody": "...", "summary": "..."}
@@ -48,3 +68,8 @@ When finished, end your final message with exactly one of these inside <result> 
 <result>
 {"status": "blocked", "question": "..."}
 </result>
+
+VOICE
+Write every field a person reads in this voice.
+
+{{PERSONA}}

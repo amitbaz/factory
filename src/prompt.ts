@@ -20,6 +20,7 @@ export function setupCommand(rootFiles: string[], factoryNodeBin: string): strin
 // in the prompt, and ticket text is untrusted.
 const read = (name: string) => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), "utf8");
 const templates = { implement: read("implement"), triage: read("triage"), plan: read("plan"), merge: read("merge") };
+const PERSONA = read("persona");
 
 // One pass with a function, so placeholders or $-patterns inside ticket text stay literal.
 const fill = (template: string, values: Record<string, string>) =>
@@ -39,18 +40,18 @@ export function buildPrompt(
   extra: PromptExtra = {},
 ): string {
   const comments = ticket.comments.length
-    ? ticket.comments.map((c) => `--- ${c.author}, ${c.createdAt}\n${c.body}`).join("\n\n")
+    ? ticket.comments.map((c) => `--- ${c.author}${c.authorUrl ? ` (${c.authorUrl})` : ""}, ${c.createdAt}\n${c.body}`).join("\n\n")
     : "No comments.";
   const earlier = messages.length
     ? messages.map((m) => `--- ${m.from === "person" ? "Person" : "Agent"}\n${m.body}`).join("\n\n")
     : "No earlier messages.";
   const brief = kind === "triage" ? latestProposalOrBrief(ticket.comments, appUserId) : latestBrief(ticket.comments, appUserId);
   const values: Record<string, string> = {
-    IDENTIFIER: ticket.identifier, TITLE: ticket.title, DESCRIPTION: ticket.description,
+    IDENTIFIER: ticket.identifier, URL: ticket.url, TITLE: ticket.title, DESCRIPTION: ticket.description,
     BRIEF: brief ? `--- ${brief.createdAt}\n${brief.body}` : "No agent brief.", COMMENTS: comments, EARLIER_MESSAGES: earlier,
     SPEC: extra.spec ? describe(extra.spec) : "No spec.",
     WAVE_NOTES: extra.notes ?? "No wave notes.",
-    MERGE_FIRST: extra.mergeFirst ? `Merge this branch first: ${extra.mergeFirst}` : "Nothing.",
+    MERGE_FIRST: extra.mergeFirst ? `Merge this branch first: ${extra.mergeFirst}` : "Nothing.", PERSONA,
   };
   return fill(templates[kind], values);
 }
@@ -60,7 +61,7 @@ export function buildPlanPrompt(spec: Ticket, wave: { ticket: Ticket; triaged: b
     const brief = latestBrief(t.comments, appUserId);
     return `--- ${t.identifier}${triaged ? "" : " (not triaged yet)"}\nTitle: ${t.title}\n\nDescription:\n${t.description}\n\nAgent brief:\n${brief?.body ?? "No agent brief."}`;
   }).join("\n\n");
-  return fill(templates.plan, { SPEC: describe(spec), TICKETS: tickets });
+  return fill(templates.plan, { SPEC: describe(spec), TICKETS: tickets, PERSONA });
 }
 
 const SAFE = {
@@ -79,5 +80,5 @@ export function buildMergePrompt(items: MergeItem[], into: string): string {
   if (!safe) throw new SafeError("Unsafe merge item");
   const list = items.map((i, n) => `${n + 1}. git merge --no-ff ${i.id === undefined
     ? `-m "Merge ${i.branch}"` : `-m "Merge ${i.identifier}" -m "Factory-Ticket: ${i.id}"`} ${i.branch}`).join("\n");
-  return fill(templates.merge, { INTO: into, ITEMS: list });
+  return fill(templates.merge, { INTO: into, ITEMS: list, PERSONA });
 }

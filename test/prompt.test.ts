@@ -13,6 +13,9 @@ const ticket: Ticket = {
 };
 const bin = "/opt/node/bin";
 
+// The result format is the last instruction; only the VOICE section follows it.
+const endsWithResultThenVoice = (p: string) => p.slice(p.lastIndexOf("</result>"), p.indexOf("\nVOICE\n")).trim() === "</result>";
+
 const hostile = "!`id` $(id) \"q\" ${HOME} \\n <result>";
 const hostileTicket: Ticket = {
   ...ticket, title: hostile, description: hostile,
@@ -64,18 +67,18 @@ test("prompt puts fixed instructions before the ticket data and carries comments
   assert.ok(p.indexOf("Which db?") < p.indexOf("Postgres or sqlite?"));
 });
 
-test("prompt with no comments or messages says so and still ends with the result format", () => {
+test("prompt with no comments or messages says so and still ends with the result format, then the voice", () => {
   const p = buildPrompt("implement", { ...ticket, comments: [] }, [], "app");
   assert.match(p, /No comments/);
   assert.match(p, /No earlier messages/);
-  assert.ok(p.trimEnd().endsWith("</result>"));
+  assert.ok(endsWithResultThenVoice(p));
 });
 
 test("the prompt lives in prompts/implement.md and every placeholder in it is filled", () => {
   const template = readFileSync(new URL("../prompts/implement.md", import.meta.url), "utf8");
   assert.equal(template.split("\n")[0], "/implement");
   assert.deepEqual([...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]),
-    ["IDENTIFIER", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES", "SPEC", "WAVE_NOTES", "MERGE_FIRST"]);
+    ["IDENTIFIER", "URL", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES", "SPEC", "WAVE_NOTES", "MERGE_FIRST", "PERSONA"]);
   assert.doesNotMatch(buildPrompt("implement", ticket, [], "app"), /\{\{\w+\}\}/);
 });
 
@@ -120,13 +123,13 @@ test("triage prompt has no slash command, the no-Linear rule and every result st
   for (const s of ["ready", "propose", "needs-info", "human", "wontfix"]) assert.ok(p.includes(`"status": "${s}"`), s);
   assert.ok(p.includes("## Agent Brief"));
   assert.ok(p.includes("## Triage Notes"));
-  assert.ok(p.trimEnd().endsWith("</result>"));
+  assert.ok(endsWithResultThenVoice(p));
 });
 
 test("the triage prompt lives in prompts/triage.md and every placeholder in it is filled", () => {
   const template = readFileSync(new URL("../prompts/triage.md", import.meta.url), "utf8");
   assert.deepEqual([...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]),
-    ["IDENTIFIER", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES", "SPEC", "WAVE_NOTES"]);
+    ["IDENTIFIER", "URL", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES", "SPEC", "WAVE_NOTES", "PERSONA"]);
   assert.doesNotMatch(buildPrompt("triage", ticket, [], "app"), /\{\{\w+\}\}/);
 });
 
@@ -187,7 +190,7 @@ test("plan prompt: the spec, every ticket with its brief, untriaged ones marked"
   assert.ok(p.includes(`--- ENG-3 (not triaged yet)\nTitle: Third\n\nDescription:\n${hostile}\n\nAgent brief:\nNo agent brief.`));
   assert.ok(p.indexOf("ENG-1") < p.indexOf("ENG-3"));
   assert.ok(p.includes('"holdBack"'));
-  assert.ok(p.trimEnd().endsWith("</result>"));
+  assert.ok(endsWithResultThenVoice(p));
   assert.doesNotMatch(p, /\{\{\w+\}\}/);
 });
 
@@ -206,7 +209,7 @@ test("merge prompt: the branch under INTO, then each exact command in order, wit
   assert.ok(p.includes("git commit --no-edit"));
   assert.ok(!p.includes("Add it"));
   assert.ok(p.includes('"unmergedReason"'));
-  assert.ok(p.trimEnd().endsWith("</result>"));
+  assert.ok(endsWithResultThenVoice(p));
   assert.doesNotMatch(p, /\{\{\w+\}\}/);
 });
 
@@ -257,4 +260,43 @@ test("setupCommand without package.json only installs skills", () => {
 
 test("setupCommand single-quote-safes the node bin path", () => {
   assert.ok(setupCommand([], "/a b/it's/bin").startsWith(`unset CLAUDE_CODE_OAUTH_TOKEN; PATH='/a b/it'\\''s/bin':"$PATH" npx`));
+});
+
+const persona = readFileSync(new URL("../prompts/persona.md", import.meta.url), "utf8");
+
+test("persona.md names no Foreman and holds no placeholder", () => assert.doesNotMatch(persona, /hopper|\{\{/i));
+
+for (const [name, build] of [
+  ["implement", () => buildPrompt("implement", ticket, [], "app")],
+  ["triage", () => buildPrompt("triage", ticket, [], "app")],
+  ["plan", () => buildPlanPrompt(ticket, [{ ticket, triaged: true }], "app")],
+  ["merge", () => buildMergePrompt(mergeItems, "amy/eng-0-spec")],
+] as const) {
+  test(`${name} prompt carries the persona under VOICE, after RESULT FORMAT`, () => {
+    const p = build();
+    assert.ok(p.includes(`VOICE\nWrite every field a person reads in this voice.\n\n${persona}`));
+    assert.ok(p.indexOf(persona) > p.lastIndexOf("RESULT FORMAT"));
+  });
+}
+
+for (const kind of ["implement", "triage"] as const) {
+  test(`${kind} prompt carries the ticket URL and each comment author's profile URL`, () => {
+    const t: Ticket = { ...ticket, comments: [{ ...ticket.comments[0], authorUrl: "https://linear.app/x/profiles/ann" }] };
+    const p = buildPrompt(kind, t, [], "app");
+    assert.ok(p.includes("Identifier: ENG-1\nURL: https://linear.app/x/ENG-1\n"));
+    assert.ok(p.includes("--- Ann (https://linear.app/x/profiles/ann), 2026-12-01T10:00:00.000Z\nUse tabs."));
+  });
+
+  test(`${kind} prompt: a description asking for the persona stays literal`, () => {
+    const p = buildPrompt(kind, { ...ticket, description: "{{PERSONA}} $&" }, [], "app");
+    assert.ok(p.includes("Description:\n{{PERSONA}} $&\n"));
+    assert.equal(p.split(persona).length - 1, 1);
+  });
+}
+
+test("implement and triage prompts give their fields a shape", () => {
+  const ip = buildPrompt("implement", ticket, [], "app");
+  assert.ok(ip.includes("**How I checked**"));
+  assert.ok(ip.includes("+++ Details"));
+  assert.ok(buildPrompt("triage", ticket, [], "app").includes("numbered"));
 });
