@@ -2,16 +2,16 @@
 // then starts the next wave or ends the spec. "Merged" is read from the spec branch's trailers only.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { leaveInProgress, sessionStopped, type Payload, type RunState, type SpecCarry } from "../../foreman.ts";
+import { pickStates, type Child } from "../../linear.ts";
+import { chooseBranch } from "../../outcome.ts";
+import { merge } from "../../stations/merge.ts";
+import { createWatch } from "../../watch.ts";
+import { buildOutcomeSchema, type BuildOutcome } from "./build.ts";
+import { finishSpec, type Finish } from "./finish.ts";
 import { planWave } from "./graph.ts";
-import { pickStates, type Child } from "./linear.ts";
-import { chooseBranch } from "./outcome.ts";
-import { buildMergePrompt } from "./prompt.ts";
-import { leaveInProgress, sessionStopped, type Payload, type RunState, type SpecCarry } from "./run.ts";
-import { buildOutcomeSchema, type BuildOutcome } from "./spec-build.ts";
-import { finishSpec, type Finish } from "./spec-finish.ts";
-import { MERGE_TIMEOUT_MS, mergeSchema, oursOf, type SpecDeps, type WaveEntry } from "./spec-start.ts";
-import { mergeMessage, outcomeComment } from "./spec-text.ts";
-import { createWatch } from "./watch.ts";
+import { oursOf, type ShipSpecDeps, type WaveEntry } from "./start.ts";
+import { mergeMessage, outcomeComment } from "./text.ts";
 
 // One file per builder. A builder that crashed left none, and an unreadable one counts the same:
 // its ticket has no outcome.
@@ -24,7 +24,7 @@ export function readOutcomes(dir: string): BuildOutcome[] {
 }
 
 export async function mergeWave(
-  payload: Payload, wave: WaveEntry[], carry: SpecCarry, outcomes: BuildOutcome[], deps: SpecDeps, cancelled = false,
+  payload: Payload, wave: WaveEntry[], carry: SpecCarry, outcomes: BuildOutcome[], deps: ShipSpecDeps, cancelled = false,
 ): Promise<"wave" | "done" | "stuck" | "stopped" | "failed"> {
   const { linear, git } = deps;
   const { issueId, sessionId, requestedAt } = payload;
@@ -96,10 +96,8 @@ export async function mergeWave(
     if (built.length === 1) await git.merge(choice.branch, built[0].branchName, mergeMessage(built[0]));
     if (built.length >= 2) {
       try {
-        deps.log("running the merger");
         const items = built.map((c) => ({ branch: c.branchName, identifier: c.identifier, id: c.id }));
-        const r = mergeSchema.parse(
-          await watch.watch(choice.branch, buildMergePrompt(items, choice.branch), MERGE_TIMEOUT_MS, deps.runMerge));
+        const r = await merge(items, choice.branch, { log: deps.log, watch: watch.watch }, deps);
         if (r.unmergedReason) unmergedReason = r.unmergedReason;
       } catch (err) { deps.log("merging the wave", err); } // What it merged before the error still counts.
       if (watch.wasStopped()) return await stop();

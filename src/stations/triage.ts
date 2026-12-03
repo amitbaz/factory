@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { designLabelId, hasDesignLabel } from "./conditions.ts";
-import type { Ticket } from "./linear.ts";
-import { type Outcome, WONTFIX_WHY, type WontfixWhy } from "./outcome.ts";
-import { buildPrompt, type PromptExtra } from "./prompt.ts";
-import type { Kit, RunDeps } from "./run.ts";
+import { designLabelId, hasDesignLabel } from "../conditions.ts";
+import type { AgentInput, GitDeps, Kit, Linear } from "../foreman.ts";
+import type { Ticket } from "../linear.ts";
+import { type Outcome, WONTFIX_WHY, type WontfixWhy } from "../outcome.ts";
+import { buildPrompt, type PromptExtra } from "../prompt.ts";
 
 export const TRIAGE_BRANCH = "factory-triage";
 export const TRIAGE_MODEL = "claude-sonnet-5-5";
@@ -49,7 +49,8 @@ export function triageComment(r: TriageResult): string {
 
 // With `base`, a spec's branch: the throwaway triage branch is cut from it, so triage sees earlier waves' work.
 export async function triage(
-  ticket: Ticket, kit: Kit, deps: Pick<RunDeps, "git" | "linear" | "runTriage">,
+  ticket: Ticket, kit: Kit,
+  deps: { git: Pick<GitDeps, "prepareBranch">; linear: Pick<Linear, "postComment" | "removeLabel" | "getTicket">; runTriage(a: AgentInput): Promise<TriageResult> },
   opts: { base?: string; extra?: PromptExtra } = {},
 ): Promise<Ticket | Outcome> {
   const { linear } = deps;

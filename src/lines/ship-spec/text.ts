@@ -1,5 +1,5 @@
 // The fixed text the factory writes for a spec: merge commits and its own Linear comments.
-import type { Ticket } from "./linear.ts";
+import type { Ticket } from "../../linear.ts";
 
 // The trailer is how the merged set is read back from the spec branch.
 export const mergeMessage = (t: { id: string; identifier: string; title: string }) =>

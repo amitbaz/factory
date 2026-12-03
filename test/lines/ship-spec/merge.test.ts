@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BuildOutcome } from "../src/spec-build.ts";
-import { mergeWave, readOutcomes } from "../src/spec-merge.ts";
-import { outcomeComment } from "../src/spec-text.ts";
-import { HOSTILE, IN_PROGRESS, ME, PR_URL, SPEC_BRANCH, SPEC_ID, TODO, payload, specWorld, uuid } from "./spec-fakes.ts";
+import type { BuildOutcome } from "../../../src/lines/ship-spec/build.ts";
+import { mergeWave, readOutcomes } from "../../../src/lines/ship-spec/merge.ts";
+import { outcomeComment } from "../../../src/lines/ship-spec/text.ts";
+import { HOSTILE, IN_PROGRESS, ME, PR_URL, SPEC_BRANCH, SPEC_ID, TODO, payload, specWorld, uuid } from "./fakes.ts";
 
 const carry = { priorStateId: "todo", setAside: [] as string[] };
 const p = { ...payload, spec: carry };

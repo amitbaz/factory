@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planWave } from "../src/graph.ts";
-import type { RunState } from "../src/run.ts";
-import { finishSpec, prBody } from "../src/spec-finish.ts";
-import { outcomeComment } from "../src/spec-text.ts";
-import { IN_PROGRESS, ME, PR_URL, RUN_URL, SPEC_BRANCH, SPEC_ID, payload, specWorld, uuid } from "./spec-fakes.ts";
+import type { RunState } from "../../../src/foreman.ts";
+import { finishSpec, prBody } from "../../../src/lines/ship-spec/finish.ts";
+import { planWave } from "../../../src/lines/ship-spec/graph.ts";
+import { outcomeComment } from "../../../src/lines/ship-spec/text.ts";
+import { IN_PROGRESS, ME, PR_URL, RUN_URL, SPEC_BRANCH, SPEC_ID, payload, specWorld, uuid } from "./fakes.ts";
 
 const state: RunState = { issueId: SPEC_ID, sessionId: payload.sessionId, todoStateId: "todo", inProgressStateId: "prog", reported: false };
 

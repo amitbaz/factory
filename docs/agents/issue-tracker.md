@@ -23,7 +23,7 @@ Work closes through PRs: put `Fixes BAZ-123` in the PR body. If the issue hasn't
 
 ## The factory reads this tracker too
 
-The factory runs on Linear tickets, this repository's included: `.github/workflows/factory-ticket.yml` is its caller, since `factory.yml` is the reusable workflow. Never delegate a Factory-project issue to the factory app unless the user asks: delegation is what starts a run.
+The factory runs on Linear tickets, this repository's included: `.github/workflows/factory.yml` is its caller, calling `.github/workflows/run.yml`. Never delegate a Factory-project issue to `Hopper` unless the user asks: delegation is what starts a run.
 
 ## When a skill says "publish to the issue tracker"
 

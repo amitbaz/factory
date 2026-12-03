@@ -1,10 +1,10 @@
 // How a spec run ends: the PR, one question for everything set aside, a stop or a failure.
+import { CI_NOTE, PR_SETTING, leaveInProgress, type RunState, type SpecCarry } from "../../foreman.ts";
+import { pickStates, type Ticket } from "../../linear.ts";
+import type { chooseBranch } from "../../outcome.ts";
 import type { Graph } from "./graph.ts";
-import { pickStates, type Ticket } from "./linear.ts";
-import type { chooseBranch } from "./outcome.ts";
-import { CI_NOTE, PR_SETTING, leaveInProgress, type RunState, type SpecCarry } from "./run.ts";
-import type { SpecDeps } from "./spec-start.ts";
-import { latestOutcome } from "./spec-text.ts";
+import type { ShipSpecDeps } from "./start.ts";
+import { latestOutcome } from "./text.ts";
 
 export type Finish = { kind: "done" } | { kind: "stuck"; graph: Graph } | { kind: "stopped" } | { kind: "failed"; reason: string };
 
@@ -22,7 +22,7 @@ export async function finishSpec(
     spec: Ticket; specBranch: string; choice: ReturnType<typeof chooseBranch>; carry: SpecCarry; me: string; state: RunState;
     requestedAt: string;
   },
-  deps: SpecDeps,
+  deps: ShipSpecDeps,
 ): Promise<"done" | "stuck" | "stopped" | "failed"> {
   const { linear } = deps;
   const { spec, state, me } = ctx;
@@ -89,7 +89,7 @@ export async function finishSpec(
 
 // The spec branch is already pushed; this opens or updates its PR.
 async function openPr(
-  ctx: Parameters<typeof finishSpec>[1], deps: SpecDeps,
+  ctx: Parameters<typeof finishSpec>[1], deps: ShipSpecDeps,
 ): Promise<{ reason: string } | { merged: Ticket[]; prUrl: string; ciNote: string }> {
   const { linear } = deps;
   const { spec, choice } = ctx;

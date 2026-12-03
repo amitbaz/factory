@@ -1,8 +1,8 @@
 import type { z } from "zod";
-import type { Ticket } from "./linear.ts";
-import { chooseBranch, type resultSchema } from "./outcome.ts";
-import { buildPrompt, type PromptExtra } from "./prompt.ts";
-import type { Kit, RunDeps } from "./run.ts";
+import type { AgentInput, GitDeps, Kit } from "../foreman.ts";
+import type { Ticket } from "../linear.ts";
+import { chooseBranch, type resultSchema } from "../outcome.ts";
+import { buildPrompt, type PromptExtra } from "../prompt.ts";
 
 export const IMPLEMENT_MODEL = "claude-opus-5-5";
 export const IMPLEMENT_TIMEOUT_MS = 120 * 60_000;
@@ -21,7 +21,9 @@ export type Work = {
 // With `base`, a spec's branch: the ticket branch is cut from it, or brought up to date with it, and
 // what the branch adds over it is what is delivered.
 export async function implement(
-  ticket: Ticket, kit: Kit, deps: Pick<RunDeps, "git" | "runImplement">, isStopped: () => Promise<boolean>,
+  ticket: Ticket, kit: Kit,
+  deps: { git: Pick<GitDeps, "lookBranch" | "exists" | "prepareBranch" | "merge" | "head" | "track" | "countCommits">; runImplement(a: AgentInput): Promise<z.infer<typeof resultSchema>> },
+  isStopped: () => Promise<boolean>,
   opts: { base?: string; extra?: PromptExtra } = {},
 ): Promise<Work> {
   const { git } = deps;

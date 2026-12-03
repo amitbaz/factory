@@ -37,9 +37,9 @@ A subdomain you have only just created or changed can take a few minutes before 
 
 1. Open this link (you must be a workspace admin):
 
-   https://linear.app/settings/api/applications/new?distribution=private&developer.name=YOURNAME&oauth.client_name=factory&oauth.client_uri=https%3A%2F%2Fgithub.com%2Famitbaz%2Ffactory&oauth.grant_types=authorization_code&oauth.grant_types=client_credentials&webhook.enabled=true&webhook.url=https%3A%2F%2Ffactory.YOURSUBDOMAIN.workers.dev&webhook.resourceTypes=AgentSessionEvent
+   https://linear.app/settings/api/applications/new?distribution=private&developer.name=YOURNAME&oauth.client_name=Hopper&oauth.client_uri=https%3A%2F%2Fgithub.com%2Famitbaz%2Ffactory&oauth.grant_types=authorization_code&oauth.grant_types=client_credentials&webhook.enabled=true&webhook.url=https%3A%2F%2Ffactory.YOURSUBDOMAIN.workers.dev&webhook.resourceTypes=AgentSessionEvent
 
-   It fills in the app name `factory`, turns on client credentials, and points the webhook at your worker with **Agent session events** ticked. Check those three and save.
+   It fills in the app name `Hopper`, turns on client credentials, and points the webhook at your worker with **Agent session events** ticked. `Hopper` is the default Foreman name you delegate to in Linear (you may choose any name you prefer; the code resolves its own identity from the token). Check those three and save.
 2. Write down the **Client ID**, the **Client secret** and the **Webhook signing secret**.
 
 ## 4. Give the worker its five secrets
@@ -94,7 +94,7 @@ bash:
 read -rp "Client ID: " ID; read -rsp "Client secret: " S; echo; curl -s https://api.linear.app/oauth/token -d grant_type=client_credentials -d 'scope=read,write,app:assignable,app:mentionable' -d "client_id=$ID" --data-urlencode "client_secret=$S" | grep -q access_token && echo INSTALLED || echo FAILED; unset S
 ```
 
-It prints `INSTALLED`. The app `factory` can now be picked as a ticket's delegate.
+It prints `INSTALLED`. The app `Hopper` can now be picked as a ticket's delegate.
 
 Do not request a token with a different list of scopes later: Linear then cancels the app's existing tokens.
 
@@ -102,7 +102,7 @@ Do not request a token with a different list of scopes later: Linear then cancel
 
 Do this once for every repository you installed the GitHub App on. In a clone of it:
 
-1. Copy [`examples/factory.yml`](../examples/factory.yml) to `.github/workflows/factory.yml` in the repository and commit it **to the default branch**. A workflow that is not on the default branch is not started.
+1. Copy [`templates/factory.yml`](../templates/factory.yml) to `.github/workflows/factory.yml` in the repository and commit it **to the default branch**. A workflow that is not on the default branch is not started.
 2. Add three secrets. Run each command on its own and paste the value when it asks. Do not paste several at once: the next command would be taken as the value.
 
    The Linear client ID from step 3:
@@ -123,13 +123,13 @@ Do this once for every repository you installed the GitHub App on. In a clone of
    gh secret set CLAUDE_CODE_OAUTH_TOKEN
    ```
 3. On GitHub open the repository's **Settings > Actions > General**, scroll to **Workflow permissions**, and tick **Allow GitHub Actions to create and approve pull requests**. Save. Without the two secrets of step 6.5, this is needed: the pull request is opened with the workflow's own token. With them, it is still needed when a run falls back to that token.
-4. The caller points at `amitbaz/factory/.github/workflows/factory.yml@main`, which follows every later change to this repository. Change `@main` to a release tag once one exists, or to a full commit SHA, which cannot be moved. A tag can be moved by the repository's owner. Even then, Claude Code, pnpm and the skills are installed at their latest versions on each run.
+4. The caller points at `amitbaz/factory/.github/workflows/run.yml@main`, which follows every later change to this repository. Change `@main` to a release tag once one exists, or to a full commit SHA, which cannot be moved. A tag can be moved by the repository's owner. Even then, Claude Code, pnpm and the skills are installed at their latest versions on each run.
 
-   Set up before the triage station? The caller was renamed: delete `.github/workflows/implement-ticket.yml`, copy `examples/factory.yml` in its place, and redeploy the worker (`npx wrangler deploy`), which now asks for `factory-ticket`. Do both together: an old caller and a new worker, or the reverse, start nothing.
+   Set up when the caller used `factory-ticket` and `factory.yml@main`? Copy [`templates/factory.yml`](../templates/factory.yml) over `.github/workflows/factory.yml` in each target repository and redeploy the worker (`npx wrangler deploy`), which now dispatches `factory-run` into `run.yml`. Do both together: an old caller and a new worker, or the reverse, start nothing. You can also rename your Linear app from `factory` to `Hopper` on its Linear settings page without changing any secrets or tokens.
 
 5. Optional, to let CI start by itself. Without it, CI on each pull request waits for someone with write access to approve it. With it, a finished run's pull request is opened with a token from your GitHub App, and CI starts at once. The author is the App's bot, not you, so you can approve the pull request. Run each command on its own and paste the value when it asks.
 
-   If you copied `examples/factory.yml` before this was added, copy it again: the caller must pass the two secrets on.
+   If you copied `templates/factory.yml` before this was added, copy it again: the caller must pass the two secrets on.
 
    The GitHub App ID from step 1:
 
@@ -155,9 +155,9 @@ In your Linear workspace create:
 ## 8. Try it
 
 1. Create a ticket. Give it the label `repo:owner/name` and a description of what you want. It can be in Backlog, Triage or Todo. Add the optional `design` label if you want to review a design proposal before implementation.
-2. Set its **Delegate** to `factory`. The ticket must be created and saved first. Linear tells no one about a ticket still being written.
+2. Set its **Delegate** to `Hopper`. The ticket must be created and saved first. Linear tells no one about a ticket still being written.
 3. A session opens on the ticket. After a few seconds it says the repository was asked to start, then the ticket moves to In Progress with a link to the run, which you can follow in the repository's Actions tab. The session says it is triaging, then either proposes a design or moves straight to implementing.
-4. To build a whole spec, make a parent issue with the label `repo:owner/name`, and give it sub-issues. Set "blocked by" links between the sub-issues for the order they must be built in. The sub-issues need no `repo:` label. Delegate the parent issue to `factory`. The session says it is building the spec and lists the first wave. The run is a set of jobs in the Actions tab: `start`, one `build` job per ticket, and `merge`. When every ticket is merged, the factory opens one pull request that closes the spec and all its tickets.
+4. To build a whole spec, make a parent issue with the label `repo:owner/name`, and give it sub-issues. Set "blocked by" links between the sub-issues for the order they must be built in. The sub-issues need no `repo:` label. Delegate the parent issue to `Hopper`. The session says it is building the spec and lists the first wave. The run is a set of jobs in the Actions tab: `start`, one `build` job per ticket, and `merge`. When every ticket is merged, the factory opens one pull request that closes the spec and all its tickets.
 
 ## What happens
 
@@ -167,9 +167,9 @@ In your Linear workspace create:
 | All conditions met, latest app triage comment is an Agent Brief (and no `design` label) | No triage. The ticket moves to In Progress and the agent implements it. |
 | Triage finds it ready | An Agent Brief comment is posted, the session says it is implementing, then the same as "The agent finished" below. |
 | Triage proposes a design (or `design` label was set) | A Design Proposal comment is posted, the `design` label is removed if present, and the proposal appears in the session. If the ticket started in Triage, it moves to Backlog (or Todo if there is no Backlog state); otherwise it returns to the state it had. Reply to approve or ask for changes. |
-| Triage needs information | A Triage Notes comment is posted with what is settled and what is open. The questions appear in the session, the ticket returns to the state it had (including Triage), and `factory` stays as delegate. Reply to triage again. |
-| Triage finds it needs a person | A Human Brief comment is posted with why an agent cannot do it, the session says so, and `factory` is taken off the ticket. If the ticket started in Triage, it moves to Backlog (or Todo if there is no Backlog state); otherwise it returns to the state it had. To have it implemented anyway, delegate it again and say so. |
-| Triage finds it already built, rejects it, or tries a reported bug and cannot reproduce it | A comment explains why, the session says so, and `factory` is taken off the ticket. If the ticket started in Triage, it moves to Backlog (or Todo if there is no Backlog state); otherwise it returns to the state it had. It is not closed. Delegate it again if you want it reconsidered. |
+| Triage needs information | A Triage Notes comment is posted with what is settled and what is open. The questions appear in the session, the ticket returns to the state it had (including Triage), and `Hopper` stays as delegate. Reply to triage again. |
+| Triage finds it needs a person | A Human Brief comment is posted with why an agent cannot do it, the session says so, and `Hopper` is taken off the ticket. If the ticket started in Triage, it moves to Backlog (or Todo if there is no Backlog state); otherwise it returns to the state it had. To have it implemented anyway, delegate it again and say so. |
+| Triage finds it already built, rejects it, or tries a reported bug and cannot reproduce it | A comment explains why, the session says so, and `Hopper` is taken off the ticket. If the ticket started in Triage, it moves to Backlog (or Todo if there is no Backlog state); otherwise it returns to the state it had. It is not closed. Delegate it again if you want it reconsidered. |
 | Something is missing (not in Todo, Backlog or Triage, no or two `repo:` labels, App not installed on that repository) | No run. The session says what is missing. Fix it and reply in the session to check again. |
 | The agent finished | A pull request is opened, the ticket moves to In Review, the session links to the PR. |
 | The agent has a question | No PR. The question appears in the session and the ticket returns to the state it had. Reply to start a new run that includes your answer. |
@@ -177,7 +177,7 @@ In your Linear workspace create:
 | Triage found it ready, then the implementer fails or asks a question | The Agent Brief comment stays on the ticket, so your reply goes straight to the implementer without triage. |
 | You reply or delegate again while the ticket is In Progress | No new run, and nothing is queued. The session says that a run that is going did not get the message. |
 | You want changes on the open pull request | Write on the ticket what to change, move it to Todo, then reply in the session. The new run continues on the same pull request. |
-| You stop the session, take the ticket off `factory` or move it away from In Progress | The run stops within about a minute, no PR is opened, `factory` is taken off the ticket, and the session says so. Replies do not restart it: delegate the ticket to `factory` again. |
+| You stop the session, take the ticket off `Hopper` or move it away from In Progress | The run stops within about a minute, no PR is opened, `Hopper` is taken off the ticket, and the session says so. Replies do not restart it: delegate the ticket to `Hopper` again. |
 
 ### Specs
 
@@ -195,7 +195,7 @@ A spec is a delegated issue that has at least one open sub-issue. Its sub-issues
 | You move one ticket out of In Progress during a wave | That ticket's builder stops and the ticket is set aside. The others go on. |
 | A ticket is In Progress or In Review and not part of the current wave (you moved it, or it was delegated alone) | The spec run does not build it. Its dependents wait until it is Done or Canceled, and the closing message names it. |
 | A ticket is added to the spec during a run | The next wave picks it up. |
-| You stop the spec's session, take the spec off `factory`, or move it away from In Progress | Every builder stops and pushes its partial commits to its own branch. No PR is opened and no further wave starts. The unmerged tickets and the spec go back to their state, and the session says so. Delegate the spec again to restart. Stopping in Linear is the supported way to stop a spec. |
+| You stop the spec's session, take the spec off `Hopper`, or move it away from In Progress | Every builder stops and pushes its partial commits to its own branch. No PR is opened and no further wave starts. The unmerged tickets and the spec go back to their state, and the session says so. Delegate the spec again to restart. Stopping in Linear is the supported way to stop a spec. |
 | You cancel the run in GitHub | The built tickets and the spec go back to their state and the session says "The run was cancelled." Not yet proven on a real run (see `docs/verify-first.md`). |
 | You delegate a ticket of a spec while the spec is being built | No run. The session says the spec run will build it. |
 | You delegate a ticket whose blockers are not Done or Canceled | No run. The session names the blockers and suggests delegating the spec. |
@@ -203,7 +203,7 @@ A spec is a delegated issue that has at least one open sub-issue. Its sub-issues
 | A spec has no `repo:` label, or two | No run, as for a ticket. |
 | A job crashes or times out | Its cleanup restores what it moved and the session shows an error with the run link. A builder that crashed is set aside as failed. Reply to try again. A merge job, or a later wave's start job, that dies before the factory starts is the exception: see "If something goes wrong". |
 
-A spec run needs no change to setup: the same caller workflow, secrets and labels. The wave dispatch uses the workflow's own token, so the caller keeps `contents: write` (the example has it). A private repository on a free plan runs at most 20 jobs at once, which caps how many builders run in parallel. The planner runs on Sonnet and the merger on Opus.
+A spec run needs no change to setup: the same caller workflow, secrets and labels. The wave dispatch uses the workflow's own token, so the caller keeps `contents: write` (the template has it). A private repository on a free plan runs at most 20 jobs at once, which caps how many builders run in parallel. The planner runs on Sonnet and the merger on Opus.
 
 ## If something goes wrong
 
@@ -223,4 +223,4 @@ A spec run needs no change to setup: the same caller workflow, secrets and label
 - **A spec's pull request holds every ticket's changes.** It is one diff for the whole spec, merged ticket by ticket, so read it by merge commit. Each ticket's summary is in the PR body.
 - **Pin the caller** to a release tag or a full commit SHA instead of `main` (step 6.4).
 
-The designs are in [docs/superpowers/specs/2026-12-01-linear-implement-design.md](superpowers/specs/2026-12-01-linear-implement-design.md) and, for specs, [docs/superpowers/specs/2026-12-02-spec-implement-design.md](superpowers/specs/2026-12-02-spec-implement-design.md).
+The designs are in [docs/superpowers/specs/2026-12-03-factory-architecture-design.md](superpowers/specs/2026-12-03-factory-architecture-design.md), [docs/superpowers/specs/2026-12-01-linear-implement-design.md](superpowers/specs/2026-12-01-linear-implement-design.md), and, for specs, [docs/superpowers/specs/2026-12-02-spec-implement-design.md](superpowers/specs/2026-12-02-spec-implement-design.md).

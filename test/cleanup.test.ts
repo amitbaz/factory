@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanup, type RunState } from "../src/run.ts";
+import { cleanup, type RunState } from "../src/foreman.ts";
 import type { Ticket } from "../src/linear.ts";
 
 const payload = { issueId: "issue", issueIdentifier: "ABC-1", sessionId: "session", requestedAt: "2026-12-01T10:00:00.000Z" };

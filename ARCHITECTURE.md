@@ -1,0 +1,66 @@
+# Architecture
+
+An Order delegated to **Hopper** (the Foreman) in Linear moves across processes that share only Linear and git as their source of truth:
+
+```text
+          ┌───────────────────────────────────────────────────┐
+          │  Linear                                           │
+          │  Owner delegates Order (or replies) to @Hopper    │
+          └─────────────────────────┬─────────────────────────┘
+                                    │ AgentSessionEvent webhook
+                                    ▼
+          ┌───────────────────────────────────────────────────┐
+          │  Worker (src/worker.ts)                           │
+          │  Verifies signature & conditions (<5s, web-only)  │
+          └─────────────────────────┬─────────────────────────┘
+                                    │ repository_dispatch "factory-run"
+                                    │ (ids only)
+                                    ▼
+┌───────────────────────────────────────────────────────────────────────┐
+│  Target Repo (.github/workflows/factory.yml -> run.yml)               │
+├───────────────────────────────────────────────────────────────────────┤
+│  Foreman (src/foreman.ts): owns lock, stop-watch, run-state & Linear  │
+│  selectLine(): 1. Structure/Continuation -> 2. Label -> 3. Intent     │
+└───────────────────────────────────┬───────────────────────────────────┘
+                 ┌──────────────────┴──────────────────┐
+                 ▼                                     ▼
+┌─────────────────────────────────┐   ┌─────────────────────────────────┐
+│  Line: ship-ticket (1 job)      │   │  Line: ship-spec (wave jobs)    │
+│  src/lines/ship-ticket.ts       │   │  src/lines/ship-spec/*          │
+├─────────────────────────────────┤   ├─────────────────────────────────┤
+│  [triage]  (Gate: propose/ask)  │   │  start: sync + [plan] (>=2)     │
+│     │                           │   │     │                           │
+│     ▼                           │   │     ▼                           │
+│  [implement]                    │   │  build (xN): [triage] -> [impl] │
+│     │                           │   │     │                           │
+│     ▼                           │   │     ▼                           │
+│  Pull Request  -> In Review     │   │  merge: [merge] -> loop / 1 PR  │
+└─────────────────────────────────┘   └─────────────────────────────────┘
+
+┌───────────────────────────────────────────────────────────────────────┐
+│  [station] = src/stations/{triage,implement,plan,merge}.ts            │
+│  Sandboxed in bwrap (Claude token only); pure input -> typed output.  │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+## Layers
+
+1. **Worker** (`src/worker.ts`, Cloudflare). Receives signed `AgentSessionEvent` webhooks from Linear, looks the Order up, checks conditions (`src/conditions.ts`), and sends `repository_dispatch` `factory-run` to the target repository within Linear's 5-second budget. The payload carries IDs only.
+2. **Reusable workflow** (`.github/workflows/run.yml`). Runs in the **target** repository, called by a copy of `templates/factory.yml` at `.github/workflows/factory.yml` (this repository's own copy lives at `.github/workflows/factory.yml` calling `./.github/workflows/run.yml`). Checks out the target and this repository side by side and runs `src/main.ts`; `src/cleanup.ts` runs last on failure or cancellation.
+3. **Foreman** (`src/foreman.ts`). Owns shared runtime state (`Payload`, `RunState`, Linear bindings, stop-watch helpers, `cleanup`) and `startOrder()` / `selectLine()`, routing incoming Orders onto a Production Line:
+   - **Tier 1 (Structure & continuation):** `payload.spec` or open sub-issues -> `ship-spec`; otherwise falls through (`ship-ticket` today).
+   - **Tier 2 (Explicit Line label — seam):** Optional Line labels (`research`, `plan`) select their Line directly (`design` is a Decision Gate switch inside `ship-ticket`, not a Line).
+   - **Tier 3 (Intent classification — seam):** Reached only on a brand-new, unlabeled single issue once non-ship single-issue Lines exist.
+4. **Lines & Stations** (`src/lines/`, `src/stations/`). Each Station runs Claude Code inside Sandcastle's `bwrap()` with its own prompt, model, timeout, and Zod output schema, never touching Linear directly as an agent:
+   - **`ship-ticket`** (`src/lines/ship-ticket.ts`): runs in `start` as `src/stations/triage.ts` (`prompts/triage.md`, skipped only when the latest app triage comment is `## Agent Brief` and the Ticket lacks `design`), then `src/stations/implement.ts` (`prompts/implement.md`), then pushes and opens the PR.
+   - **`ship-spec`** (`src/lines/ship-spec/`): runs waves of three jobs in `run.yml`—`start` (`start.ts`) syncs the default branch, computes ready Tickets (`graph.ts`, at most 5), and for two or more runs `src/stations/plan.ts` (`prompts/plan.md`); `build` (`build.ts`) runs one runner per Ticket (`triage` -> `implement` on a branch cut from the spec branch); `merge` (`merge.ts`) merges built Tickets into the spec branch (using `src/stations/merge.ts` / `prompts/merge.md` for two or more), then dispatches the next Wave (`factory-run`) or finishes via `finish.ts` with one PR.
+
+## Cross-File Seams
+
+- **Conditions run twice.** `src/conditions.ts` runs in the Worker and again at the start of a Line, because Orders change between dispatch and start, and anyone with repository write access can send `repository_dispatch`.
+- **Order state is the lock.** A Run moves the Ticket or Spec from the state it had (Todo, Backlog, or Triage) to In Progress. `requestedAt` (the webhook's timestamp) is compared against later moves, stops, and dismissals, since Linear Sessions are reused across Runs.
+- **Runs vs. Stations.** An Owner action starts a Run; everything the Factory does unattended stays in that Run until it delivers or hits a Decision Gate. Each Station is a function in `src/stations/` and a collapsible section in the Actions log.
+- **`run-state.json`** in `RUNNER_TEMP` is how the active Line tells `src/cleanup.ts` what to restore. It is written before moving the Order to In Progress, and `reported` becomes `true` only after the final Linear writes.
+- **Specs.** Jobs share IDs only, through job outputs, dispatch payloads, and `outcome-<id>.json` artifacts; planner wave notes and builder summaries travel as Linear comments (`src/lines/ship-spec/text.ts`). "Merged" is the `Factory-Ticket` trailer on the spec branch, never Linear state. The Spec's state locks the Spec Run; each Ticket's state locks its builder. `merge` runs whatever the builders did, and on a GitHub cancel only restores.
+- **Order matters on stop.** The Foreman removes itself as `delegate` before posting a stop/handoff closing message, because Linear holds replies written during a Run and delivers them when that closing message arrives.
+- **Two Nodes.** Factory scripts always run on Node 24 (`FACTORY_NODE_BIN`); the target's `.nvmrc` version comes first on `PATH` for the sandboxed agent.

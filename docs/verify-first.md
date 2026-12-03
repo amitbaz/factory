@@ -135,3 +135,13 @@ Untested on real services: `wontfix` gains a third reason, `cannot-reproduce`, p
 ## Spec triage cuts its branch from the spec branch (BAZ-139)
 
 Untested on real services: a sub-ticket triaged in its builder now has `factory-triage` cut from the spec branch, so a Wave 2+ ticket is triaged against what earlier waves merged. A single-ticket run still cuts it from the default branch. Covered by unit tests only.
+
+## Factory architecture (Hopper, Lines, Stations, `run.yml`, `factory-run`)
+
+Verified on `amitbaz/sandcastle-dummy` on 2026-12-03 with the worker deployed from `factory-architecture` (emitting `factory-run`), caller pointed at `amitbaz/factory/.github/workflows/run.yml@factory-architecture`, and the Linear app renamed from `factory` to `hopper` (no token or secret changes):
+
+| Check | Result |
+|---|---|
+| Renaming the Linear app from `factory` to `hopper` keeps existing client-credentials tokens and webhooks working | **pass**: both Orders delegated to `hopper` opened sessions and dispatched `factory-run` |
+| Single Ticket (`ship-ticket` Line): `startOrder` → `triage` → `implement` → PR | **pass**: BAZ-146 (run [47127780271](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47127780271), 1m32s): `Triage` and `Implement` sections ran, opened [PR 18](https://github.com/amitbaz/sandcastle-dummy/pull/18) by `factory-amitbaz[bot]` with CI green, moved `Todo` → `In Progress` → `In Review`, `Result: done`, zero ticket text in public logs |
+| 2-Ticket Spec (`ship-spec` Line): `startOrder` → `plan` → parallel `build` (`triage` + `implement`) → `merge` → one PR | **pass**: BAZ-147 (`BAZ-148`, `BAZ-149`; run [47127843184](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47127843184): `start` 51s, parallel `build` 2m1s & 1m42s, `merge` 55s): resolved same-file edits in `src/greet.ts`, opened [PR 19](https://github.com/amitbaz/sandcastle-dummy/pull/19) by `factory-amitbaz[bot]` with CI green, moved Spec and both Tickets to `In Review`, `Result: done`, zero ticket text in public logs |

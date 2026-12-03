@@ -5,19 +5,20 @@ import { join } from "node:path";
 import { claudeCode, Output, run } from "@ai-hero/sandcastle";
 import { bwrap } from "@ai-hero/sandcastle/sandboxes/bwrap";
 import { z } from "zod";
+import { bindLinear, payloadSchema, startOrder, type ForemanDeps } from "./foreman.ts";
 import { botIdentity, createGh, createGit, createPr } from "./git.ts";
 import { createGitHubApp } from "./github-app.ts";
 import { createLinear } from "./linear.ts";
+import { buildTicket } from "./lines/ship-spec/build.ts";
+import { mergeWave, readOutcomes } from "./lines/ship-spec/merge.ts";
 import { muted } from "./mute.ts";
 import { resultSchema } from "./outcome.ts";
 import { setupCommand } from "./prompt.ts";
-import { IMPLEMENT_MODEL, IMPLEMENT_TIMEOUT_MS } from "./implement.ts";
-import { bindLinear, payloadSchema } from "./run.ts";
 import { describeError, SafeError } from "./safe-error.ts";
-import { buildTicket } from "./spec-build.ts";
-import { mergeWave, readOutcomes } from "./spec-merge.ts";
-import { MERGE_MODEL, MERGE_TIMEOUT_MS, mergeSchema, PLAN_MODEL, PLAN_TIMEOUT_MS, planSchema, startRun, type SpecDeps } from "./spec-start.ts";
-import { TRIAGE_MODEL, TRIAGE_TIMEOUT_MS, triageSchema } from "./triage.ts";
+import { IMPLEMENT_MODEL, IMPLEMENT_TIMEOUT_MS } from "./stations/implement.ts";
+import { MERGE_MODEL, MERGE_TIMEOUT_MS, mergeSchema } from "./stations/merge.ts";
+import { PLAN_MODEL, PLAN_TIMEOUT_MS, planSchema } from "./stations/plan.ts";
+import { TRIAGE_MODEL, TRIAGE_TIMEOUT_MS, triageSchema } from "./stations/triage.ts";
 
 // Step names and error classes only: this log is public on public repositories.
 const log = (step: string, err?: unknown) =>
@@ -98,7 +99,7 @@ async function main() {
     signal,
   })).output);
 
-  const deps: SpecDeps = {
+  const deps: ForemanDeps = {
     linear: bindLinear(createLinear({ clientId: linearClientId, clientSecret: linearClientSecret })),
     git: createGit(config, gh),
     pr: createPr(config, gh),
@@ -127,7 +128,7 @@ async function main() {
   switch (env.FACTORY_ROLE) {
     case "start": {
       const { GITHUB_OUTPUT } = z.object({ GITHUB_OUTPUT: text }).parse(process.env);
-      const r = await startRun(payload, deps);
+      const r = await startOrder(payload, deps);
       // Ids only: job outputs can show in the public log.
       appendFileSync(GITHUB_OUTPUT, r.mode === "wave"
         ? `mode=wave\nwave=${JSON.stringify(r.wave)}\nspec=${JSON.stringify(r.spec)}\n`

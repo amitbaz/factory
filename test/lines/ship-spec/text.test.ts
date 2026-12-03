@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { latestOutcome, mergeMessage, notesComment, notesText, outcomeComment } from "../src/spec-text.ts";
+import { latestOutcome, mergeMessage, notesComment, notesText, outcomeComment } from "../../../src/lines/ship-spec/text.ts";
 
 test("mergeMessage: subject and the Factory-Ticket trailer", () =>
   assert.equal(mergeMessage({ id: "u-1", identifier: "ENG-2", title: "Add it" }), "Merge ENG-2: Add it\n\nFactory-Ticket: u-1"));

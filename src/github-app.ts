@@ -69,7 +69,7 @@ export function createGitHubApp(appId: string, privateKeyPem: string, fetchFn: t
 
       const res = await call(`${API}/repos/${repo}/dispatches`, token, {
         method: "POST",
-        body: JSON.stringify({ event_type: "factory-ticket", client_payload: payload }),
+        body: JSON.stringify({ event_type: "factory-run", client_payload: payload }),
       });
       if (res.status !== 204) throw new SafeError(`GitHub dispatch failed: HTTP ${res.status}`);
       return "sent";
