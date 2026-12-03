@@ -35,7 +35,7 @@ export const appNotInstalled = (repo: string) =>
 export const dispatched = (repo: string) => `Got it. I've asked ${repo} to start a run.`;
 
 export const DISPATCH_FAILED =
-  "I couldn't confirm that the repository got the request to start. If no run shows up, reply and I'll try again.";
+  "Something went wrong before the run could start. If no run shows up, reply and I'll try again.";
 
 // Progress
 
