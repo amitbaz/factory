@@ -58,7 +58,7 @@ test("untriaged ticket: triage first; needs-info: question comment, restored, se
   t.w.triage = async () => ({ status: "needs-info", notes: "Notes.", questions: "Which color?" });
   assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("set-aside"));
   assert.deepEqual(t.w.calls, [
-    "save:SPEC-2:false", "state:SPEC-2:prog", "prepare:factory-triage", "triage:factory-triage",
+    "save:SPEC-2:false", "state:SPEC-2:prog", `prepare:factory-triage:${SPEC_BRANCH}`, "triage:factory-triage",
     "comment:SPEC-2", "state:SPEC-2:todo", "comment:SPEC-2", "save:SPEC-2:true",
   ]);
   assert.equal(t.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("question", "Which color?"));
@@ -99,7 +99,7 @@ test("sub-ticket with design label: forces triage, coerces ready to propose, rem
   t.w.triage = async () => ({ status: "ready", brief: "## Agent Brief\n\n**Summary:** Use Redis cache.\n\nDetails." });
   assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("set-aside"));
   assert.deepEqual(t.w.calls, [
-    "save:SPEC-2:false", "state:SPEC-2:prog", "prepare:factory-triage", "triage:factory-triage",
+    "save:SPEC-2:false", "state:SPEC-2:prog", `prepare:factory-triage:${SPEC_BRANCH}`, "triage:factory-triage",
     "comment:SPEC-2", "removeLabel:lbl-design", "state:SPEC-2:todo", "comment:SPEC-2", "save:SPEC-2:true",
   ]);
   assert.deepEqual(t.w.tickets[uuid(2)].labels, []);

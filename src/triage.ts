@@ -47,11 +47,13 @@ export function triageComment(r: TriageResult): string {
   return `${TRIAGE_DISCLAIMER}\n\n${body}`;
 }
 
+// With `base`, a spec's branch: the throwaway triage branch is cut from it, so triage sees earlier waves' work.
 export async function triage(
-  ticket: Ticket, kit: Kit, deps: Pick<RunDeps, "git" | "linear" | "runTriage">, opts: { extra?: PromptExtra } = {},
+  ticket: Ticket, kit: Kit, deps: Pick<RunDeps, "git" | "linear" | "runTriage">,
+  opts: { base?: string; extra?: PromptExtra } = {},
 ): Promise<Ticket | Outcome> {
   const { linear } = deps;
-  await deps.git.prepareBranch({ branch: TRIAGE_BRANCH, continueFrom: false, openPr: null });
+  await deps.git.prepareBranch({ branch: TRIAGE_BRANCH, continueFrom: false, openPr: null }, opts.base);
   kit.log("running triage");
   let r = await kit.watch(
     TRIAGE_BRANCH, buildPrompt("triage", ticket, kit.messages, kit.me, opts.extra), TRIAGE_TIMEOUT_MS, deps.runTriage);
