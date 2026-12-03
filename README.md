@@ -1,19 +1,22 @@
-<div align="center">
+<h1 align="center">Hopper</h1>
 
-# Hopper
+<p align="center"><strong>Delegate a Linear issue, get a GitHub pull request.</strong></p>
 
-**Delegate a Linear issue, get a GitHub pull request.**
+<p align="center">
+  <a href="https://nodejs.org"><img alt="Node.js 24" src="https://img.shields.io/badge/Node.js-24-5FA04E?logo=nodedotjs&logoColor=white"></a>
+  <a href="https://www.typescriptlang.org"><img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white"></a>
+  <a href="https://workers.cloudflare.com"><img alt="Cloudflare Workers" src="https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white"></a>
+  <a href="https://docs.github.com/actions"><img alt="GitHub Actions" src="https://img.shields.io/badge/GitHub-Actions-2088FF?logo=githubactions&logoColor=white"></a>
+  <a href="https://linear.app"><img alt="Linear" src="https://img.shields.io/badge/Linear-agent-5E6AD2?logo=linear&logoColor=white"></a>
+  <a href="https://claude.com/claude-code"><img alt="Claude Code" src="https://img.shields.io/badge/Claude-Code-D97757?logo=claude&logoColor=white"></a>
+</p>
 
-[![Node.js 24](https://img.shields.io/badge/Node.js-24-5FA04E?logo=nodedotjs&logoColor=white)](https://nodejs.org)
-[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
-[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com)
-[![GitHub Actions](https://img.shields.io/badge/GitHub-Actions-2088FF?logo=githubactions&logoColor=white)](https://docs.github.com/actions)
-[![Linear](https://img.shields.io/badge/Linear-agent-5E6AD2?logo=linear&logoColor=white)](https://linear.app)
-[![Claude Code](https://img.shields.io/badge/Claude-Code-D97757?logo=claude&logoColor=white)](https://claude.com/claude-code)
-
-[How it works](#how-it-works) • [What you need](#what-you-need) • [Get started](#get-started) • [Documentation](#documentation)
-
-</div>
+<p align="center">
+  <a href="#how-it-works">How it works</a> •
+  <a href="#what-you-need">What you need</a> •
+  <a href="#get-started">Get started</a> •
+  <a href="#documentation">Documentation</a>
+</p>
 
 Hopper is a software **Factory** you run yourself. Delegate a Linear Ticket or Spec to its **Foreman** (named **Hopper** by default) and it comes back as a pull request. Claude Code **Stations** do the work in a sandbox on a GitHub Actions runner, while the Foreman coordinates the **Line** and reports progress, questions and the result in the Linear **Session**.
 
