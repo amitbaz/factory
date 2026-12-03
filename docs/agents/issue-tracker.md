@@ -6,7 +6,7 @@ The BAZ team also holds tickets for other repos, so every issue for this repo be
 
 ## Conventions
 
-- **Create an issue**: `save_issue` with `team: "BAZ"`, `project: "Factory"`, `labels: ["amitbaz/factory"]` (the `repo:amitbaz/factory` label the factory needs), `title`, `description` (Markdown). Check `list_issues` first for a duplicate.
+- **Create an issue**: `save_issue` with `team: "BAZ"`, `project: "Factory"`, `labels: ["amitbaz/hopper"]` (the `repo:amitbaz/hopper` label the factory needs), `title`, `description` (Markdown). Check `list_issues` first for a duplicate.
 - **Read an issue**: `get_issue` with the identifier (`BAZ-123`), then `list_comments` for the discussion.
 - **List issues**: `list_issues` with `project: "Factory"`, plus `state` / `label` filters.
 - **Comment on an issue**: `save_comment` with the issue identifier.

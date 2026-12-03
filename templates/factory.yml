@@ -7,7 +7,7 @@ permissions:
   pull-requests: write
 jobs:
   factory:
-    uses: amitbaz/factory/.github/workflows/run.yml@main
+    uses: amitbaz/hopper/.github/workflows/run.yml@main
     secrets:
       LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
       LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}
