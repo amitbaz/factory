@@ -127,3 +127,7 @@ Verified on `amitbaz/sandcastle-dummy` with caller pointed at `amitbaz/factory/.
 ## Spec triage sees the spec and wave notes (BAZ-138)
 
 Untested on real services: a sub-ticket triaged in its builder now gets the spec and the planner's notes in its prompt, read once and shared with implement. Covered by unit tests only.
+
+## Triage of a bug that does not reproduce (BAZ-141)
+
+Untested on real services: `wontfix` gains a third reason, `cannot-reproduce`, posted as "Could not reproduce." and handled like the other `wontfix` reasons (delegate cleared, ticket left open, graduates out of `Triage`). Whether the triage model picks it over `needs-info`, `rejected` or `ready` for a real irreproducible bug is not checked. Covered by unit tests only.

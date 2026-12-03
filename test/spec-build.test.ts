@@ -122,12 +122,14 @@ test("blocked or failed: comment, restored, set-aside", async () => {
   assert.deepEqual(f.w.calls.slice(-4), [`push:${T2}`, "state:SPEC-2:todo", "comment:SPEC-2", "save:SPEC-2:true"]);
 });
 
-test("triage human or wontfix: their own labels; already-implemented reads apart from rejected", async () => {
+test("triage human or wontfix: their own labels; already-implemented and cannot-reproduce read apart from rejected", async () => {
   const cases = [
     [{ status: "human", brief: "## Agent Brief\n\nB.", reason: "Needs a designer." }, outcomeComment("human", "Needs a designer.")],
     [{ status: "wontfix", why: "rejected", explanation: "Out of scope." }, outcomeComment("wontfix", "Rejected.\n\nOut of scope.")],
     [{ status: "wontfix", why: "already-implemented", explanation: "Billing does it." }, outcomeComment("wontfix",
       "Already implemented: no work is needed. Close this ticket or take it out of the spec.\n\nBilling does it.")],
+    [{ status: "wontfix", why: "cannot-reproduce", explanation: "Tried it; works." }, outcomeComment("wontfix",
+      "Could not reproduce. Add steps that reproduce it, or close this ticket or take it out of the spec.\n\nTried it; works.")],
   ] as const;
   for (const [result, body] of cases) {
     const t = building();

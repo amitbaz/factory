@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { hasDesignLabel } from "./conditions.ts";
 import { pickStates } from "./linear.ts";
-import { chooseBranch, decideOutcome, type Outcome } from "./outcome.ts";
+import { chooseBranch, decideOutcome, type Outcome, type WontfixWhy } from "./outcome.ts";
 import { implement, type Work } from "./implement.ts";
 import { leaveInProgress, sessionStopped, workflowNote, type Kit, type Payload, type RunState } from "./run.ts";
 import type { SpecDeps, WaveEntry } from "./spec-start.ts";
@@ -18,13 +18,17 @@ export const buildOutcomeSchema = z.object({
 });
 export type BuildOutcome = z.infer<typeof buildOutcomeSchema>;
 
+const WONTFIX_TEXT: Record<WontfixWhy, string> = {
+  "already-implemented": "Already implemented: no work is needed. Close this ticket or take it out of the spec.",
+  rejected: "Rejected.",
+  "cannot-reproduce": "Could not reproduce. Add steps that reproduce it, or close this ticket or take it out of the spec.",
+};
+
 // What a person reads on the ticket when it is set aside.
 const asked = (o: Outcome) =>
   o.kind === "propose" ? o.proposal : o.kind === "blocked" ? o.question : o.kind === "needs-info" ? o.questions
   : o.kind === "human" ? o.reason : o.kind === "failed" ? o.reason
-  : o.kind === "wontfix" ? `${o.why === "already-implemented"
-    ? "Already implemented: no work is needed. Close this ticket or take it out of the spec."
-    : "Rejected."}\n\n${o.explanation}`
+  : o.kind === "wontfix" ? `${WONTFIX_TEXT[o.why]}\n\n${o.explanation}`
   : "";
 
 // The label the spec's stuck summary shows for a set-aside ticket.

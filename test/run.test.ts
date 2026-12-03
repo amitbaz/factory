@@ -693,8 +693,10 @@ for (const [kind, result, type, cleared, body] of [
     "This needs a person, so I stopped after triage: It needs a design call.\n\nThe brief is on the ticket. To have me implement it anyway, delegate it again and say so."],
   ["wontfix", { status: "wontfix", why: "already-implemented", explanation: "It exists in billing." }, "response", true,
     "It exists in billing.\n\nI left the ticket open. Delegate it again if you want me to reconsider."],
+  ["wontfix", { status: "wontfix", why: "cannot-reproduce", explanation: "Tried it; works." }, "response", true,
+    "Tried it; works.\n\nI left the ticket open. Delegate it again if you want me to reconsider."],
 ] as const) {
-  test(`triage ${kind}: comment, ${type}, state restored, nothing pushed`, async () => {
+  test(`triage ${kind}${"why" in result ? ` (${result.why})` : ""}: comment, ${type}, state restored, nothing pushed`, async () => {
     const t = world(); untriaged(t);
     t.w.triage = async () => result;
     assert.equal(await t.run(), kind);
@@ -926,19 +928,21 @@ test("human started in Triage: graduates to Backlog, clears delegate before resp
   fixedLogs(t);
 });
 
-test("wontfix started in Triage: graduates to Backlog, clears delegate before response", async () => {
-  const t = world(); untriaged(t);
-  t.w.ticket.state = TRIAGE;
-  t.w.triage = async () => ({ status: "wontfix", why: "rejected", explanation: "Out of scope." });
-  assert.equal(await t.run(), "wontfix");
-  assert.deepEqual(t.calls, [...TRIAGE_START, "comment", "state:backlog", "clearDelegate", "response", "save:true"]);
-  assert.equal(t.w.ticket.state, BACKLOG);
-  assert.equal(t.w.ticket.delegateId, null);
-  assert.equal(t.last().type, "response");
-  assert.equal(t.last().body, "Out of scope.\n\nI left the ticket open. Delegate it again if you want me to reconsider.");
-  notImplemented(t);
-  fixedLogs(t);
-});
+for (const why of ["rejected", "cannot-reproduce"] as const) {
+  test(`wontfix (${why}) started in Triage: graduates to Backlog, clears delegate before response`, async () => {
+    const t = world(); untriaged(t);
+    t.w.ticket.state = TRIAGE;
+    t.w.triage = async () => ({ status: "wontfix", why, explanation: "Out of scope." });
+    assert.equal(await t.run(), "wontfix");
+    assert.deepEqual(t.calls, [...TRIAGE_START, "comment", "state:backlog", "clearDelegate", "response", "save:true"]);
+    assert.equal(t.w.ticket.state, BACKLOG);
+    assert.equal(t.w.ticket.delegateId, null);
+    assert.equal(t.last().type, "response");
+    assert.equal(t.last().body, "Out of scope.\n\nI left the ticket open. Delegate it again if you want me to reconsider.");
+    notImplemented(t);
+    fixedLogs(t);
+  });
+}
 
 test("propose started in Todo: returns to Todo, not Backlog", async () => {
   const t = world(); untriaged(t);

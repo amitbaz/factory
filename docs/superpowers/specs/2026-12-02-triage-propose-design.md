@@ -59,7 +59,7 @@ For `ready-for-agent`:
 | Triage: `propose` (or `ready` coerced by `design` label) | If started in `Triage` → first `backlog` state (fallback: first `unstarted`); else starting state | **Kept** | Posts `## Design Proposal`; removes `design` label if present | `elicitation` with `proposal` + *"The full proposal is on the ticket. Reply to approve or ask for changes."* |
 | Triage: `needs-info` | Starting state (including `Triage`) | **Kept** | Posts `## Triage Notes` | `elicitation` with `questions` + *"My triage notes are on the ticket. Reply to triage again."* |
 | Triage: `human` | If started in `Triage` → first `backlog` state (fallback: first `unstarted`); else starting state | **Cleared** *(before closing msg)* | Posts `## Human Brief` with reason | `response` with `reason` + *"The brief is on the ticket. To have me implement it anyway, delegate it again and say so."* |
-| Triage: `wontfix` | If started in `Triage` → first `backlog` state (fallback: first `unstarted`); else starting state (**left open**) | **Cleared** *(before closing msg)* | Posts `Already implemented.` or `Rejected.` with explanation | `response` with `explanation` + *"I left the ticket open. Delegate it again if you want me to reconsider."* |
+| Triage: `wontfix` | If started in `Triage` → first `backlog` state (fallback: first `unstarted`); else starting state (**left open**) | **Cleared** *(before closing msg)* | Posts `Already implemented.`, `Rejected.` or `Could not reproduce.` with explanation | `response` with `explanation` + *"I left the ticket open. Delegate it again if you want me to reconsider."* |
 | Stop, undelegate, or move during triage | Starting state (including `Triage`) | **Cleared** | — | `response`: `"Stopped. To start again, delegate this ticket to me again."` |
 | Triage crashes, times out, or returns malformed output | Starting state (including `Triage`) | **Kept** | — | `error` with run link + `"Reply to try again."` |
 | Triage `ready`, then `implement` fails or is `blocked` | Starting state (or `Triage` if it started there) | **Kept** | `## Agent Brief` stays on the ticket, so replying skips triage and goes straight to `implement` | Normal `implement` closing (`error` / `elicitation`) |
@@ -103,7 +103,7 @@ Every triage comment posted by the app starts with `TRIAGE_DISCLAIMER` (`> *This
 - `propose` → `## Design Proposal`
 - `human` → `## Human Brief` (with `**Why this needs a person:** <reason>`)
 - `needs-info` → `## Triage Notes`
-- `wontfix` → `Already implemented.` / `Rejected.`
+- `wontfix` → `Already implemented.` / `Rejected.` / `Could not reproduce.`
 
 **[call] Readiness rule (`isTriagedReady(comments, appUserId)`):**
 Scan `comments` (oldest first) for the **newest** comment authored by `appUserId` that starts with `${TRIAGE_DISCLAIMER}\n\n`.
