@@ -5,7 +5,7 @@ import { payloadSchema, type RunState } from "../../src/foreman.ts";
 import type { State, Ticket } from "../../src/linear.ts";
 import { shipTicket, type ShipTicketDeps } from "../../src/lines/ship-ticket.ts";
 import { describeError } from "../../src/safe-error.ts";
-import { TRIAGE_DISCLAIMER, type TriageResult } from "../../src/stations/triage.ts";
+import { TRIAGE_HEADER, type TriageResult } from "../../src/stations/triage.ts";
 
 const ME = "app-user";
 const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };
@@ -16,7 +16,7 @@ const TRIAGE: State = { id: "triage", name: "Triage", type: "triage", position: 
 const BACKLOG: State = { id: "backlog", name: "Backlog", type: "backlog", position: 0 };
 const ALL = [TRIAGE, BACKLOG, TODO, IN_PROGRESS, IN_REVIEW, DONE];
 const readyBrief = () => ({
-  author: "factory", authorId: ME, authorUrl: null, body: `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nDo it.`, createdAt: "2026-12-01T09:00:00.000Z",
+  author: "factory", authorId: ME, authorUrl: null, body: `${TRIAGE_HEADER}\n\n## Agent Brief\nDo it.`, createdAt: "2026-12-01T09:00:00.000Z",
 });
 const T0 = Date.parse("2026-12-01T10:00:00.000Z");
 const MIN = 60_000;
@@ -674,7 +674,7 @@ test("triage ready: comment, re-read, implement, PR", async () => {
   assert.equal(await t.run(), "done");
   const order = ["prepare:factory-triage", "triage", "comment", `prepare:${BRANCH}`, "agent", "create"];
   assert.deepEqual(t.calls.filter((c) => order.includes(c)), order);
-  assert.ok(t.w.comments[0].startsWith(TRIAGE_DISCLAIMER));
+  assert.ok(t.w.comments[0].startsWith(TRIAGE_HEADER));
   const thoughts = t.activities.filter((a) => a.type === "thought").map((a) => a.body);
   assert.equal(thoughts[0], "Started. Triaging first.");
   assert.ok(thoughts.includes("Triaged; implementing."));
@@ -702,7 +702,7 @@ for (const [kind, result, type, cleared, body] of [
     t.w.triage = async () => result;
     assert.equal(await t.run(), kind);
     assert.deepEqual(t.calls, [...TRIAGE_START, "comment", "state:todo", ...(cleared ? ["clearDelegate"] : []), type, "save:true"]);
-    assert.ok(t.w.comments[0].startsWith(TRIAGE_DISCLAIMER));
+    assert.ok(t.w.comments[0].startsWith(TRIAGE_HEADER));
     assert.equal(t.last().type, type);
     assert.equal(t.last().body, body);
     assert.equal(t.w.ticket.state, TODO);
@@ -846,7 +846,7 @@ test("triage ready, checking Linear for a stop fails: failed, no implement", asy
 
 test("rerun after ready-then-blocked skips triage and carries the brief", async () => {
   const t = world();
-  t.w.ticket.comments = [{ author: "factory", authorId: ME, authorUrl: null, body: `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nCarry this.`, createdAt: "2026-12-01T09:00:00.000Z" }];
+  t.w.ticket.comments = [{ author: "factory", authorId: ME, authorUrl: null, body: `${TRIAGE_HEADER}\n\n## Agent Brief\nCarry this.`, createdAt: "2026-12-01T09:00:00.000Z" }];
   assert.equal(await t.run(), "done");
   assert.ok(!t.calls.includes("triage"));
   assert.ok(t.w.agentInput!.prompt.includes("## Agent Brief\nCarry this."));
@@ -861,7 +861,7 @@ test("untriaged propose from Triage: posts proposal, graduates to Backlog, keeps
   t.w.triage = async () => ({ status: "propose", brief: "## Design Proposal\nUse X.", proposal: "We should use X." });
   assert.equal(await t.run(), "propose");
   assert.deepEqual(t.calls, [...TRIAGE_START, "comment", "state:backlog", "elicitation", "save:true"]);
-  assert.ok(t.w.comments[0].startsWith(`${TRIAGE_DISCLAIMER}\n\n## Design Proposal`));
+  assert.ok(t.w.comments[0].startsWith(`${TRIAGE_HEADER}\n\n## Design Proposal`));
   assert.equal(t.w.ticket.state, BACKLOG);
   assert.equal(t.w.ticket.delegateId, ME);
   assert.equal(t.last().type, "elicitation");
@@ -878,7 +878,7 @@ test("design label overrides already-triaged Agent Brief and coerces ready to pr
   t.w.triage = async () => ({ status: "ready", brief: "**Summary:** Use X.\nDetails." });
   assert.equal(await t.run(), "propose");
   assert.deepEqual(t.calls, [...TRIAGE_START, "comment", "removeLabel:l-design", "state:backlog", "elicitation", "save:true"]);
-  assert.ok(t.w.comments[0].startsWith(`${TRIAGE_DISCLAIMER}\n\n## Design Proposal`));
+  assert.ok(t.w.comments[0].startsWith(`${TRIAGE_HEADER}\n\n## Design Proposal`));
   assert.equal(t.w.ticket.state, BACKLOG);
   assert.equal(t.w.ticket.delegateId, ME);
   assert.equal(t.w.ticket.labels.some((l) => l.name === "design"), false);

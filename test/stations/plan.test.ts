@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PLAN_BRANCH, PLAN_TIMEOUT_MS, plan } from "../../src/stations/plan.ts";
-import { TRIAGE_DISCLAIMER } from "../../src/stations/triage.ts";
+import { TRIAGE_HEADER } from "../../src/stations/triage.ts";
 import type { Child, Ticket } from "../../src/linear.ts";
 
 const state = { id: "todo", name: "Todo", type: "unstarted", position: 1 };
@@ -27,7 +27,7 @@ const makeChild = (t: Ticket, sortOrder: number): Child => ({
 
 test("plan station: prepares throwaway branch from specBranch, filters held-back tickets, and keeps at least one", async () => {
   const spec = makeTicket(1);
-  const t2 = makeTicket(2, [{ author: "f", authorId: "me", authorUrl: null, body: `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nReady.`, createdAt: "2026-12-01T00:00:00Z" }]);
+  const t2 = makeTicket(2, [{ author: "f", authorId: "me", authorUrl: null, body: `${TRIAGE_HEADER}\n\n## Agent Brief\nReady.`, createdAt: "2026-12-01T00:00:00Z" }]);
   const t3 = makeTicket(3);
   const children = [makeChild(t2, 0), makeChild(t3, 1)];
 

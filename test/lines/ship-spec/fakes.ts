@@ -6,7 +6,7 @@ import type { State, Ticket } from "../../../src/linear.ts";
 import type { BuildOutcome } from "../../../src/lines/ship-spec/build.ts";
 import type { ShipSpecDeps } from "../../../src/lines/ship-spec/start.ts";
 import type { Pr } from "../../../src/outcome.ts";
-import { TRIAGE_DISCLAIMER, type TriageResult } from "../../../src/stations/triage.ts";
+import { TRIAGE_HEADER, type TriageResult } from "../../../src/stations/triage.ts";
 
 export const ME = "app-user";
 export const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };
@@ -42,7 +42,7 @@ export function specWorld() {
     id: uuid(n), identifier: `SPEC-${n}`, title: `Ticket ${n}`, description: `Do ${n}.`, url: "u",
     branchName: `amy/spec-${n}`, delegateId: null, parent: { id: SPEC_ID, identifier: "SPEC-1", url: "", delegateId: ME, stateType: "unstarted" },
     blockers: [], state: TODO, teamStates: ALL, labels: [],
-    comments: [{ author: "factory", authorId: ME, authorUrl: null, body: `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nDo it.`, createdAt: "2026-12-01T09:00:00.000Z" }], ...o,
+    comments: [{ author: "factory", authorId: ME, authorUrl: null, body: `${TRIAGE_HEADER}\n\n## Agent Brief\nDo it.`, createdAt: "2026-12-01T09:00:00.000Z" }], ...o,
   });
   const w = {
     calls, activities, saved, timers,

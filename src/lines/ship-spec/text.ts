@@ -8,19 +8,33 @@ export const mergeMessage = (t: { id: string; identifier: string; title: string 
 const KINDS = ["built", "question", "human", "wontfix", "failed", "not merged"] as const;
 export type OutcomeKind = typeof KINDS[number];
 
-const head = (kind: string) => `**Factory: ${kind}**\n\n`;
+export const LABELS: Record<OutcomeKind | "wave notes", string> = {
+  built: "Built", question: "Question", human: "Needs a person", wontfix: "Won't do",
+  failed: "Failed", "not merged": "Not merged", "wave notes": "Wave notes",
+};
+
+const head = (kind: OutcomeKind | "wave notes") => `*${LABELS[kind]}*\n\n`;
+// What comments looked like before the restyle. Tickets already in flight carry them, so they are matched forever and never written.
+const oldHead = (kind: OutcomeKind | "wave notes") => `**Factory: ${kind}**\n\n`;
+const matched = (body: string, kind: OutcomeKind | "wave notes") =>
+  [head(kind), oldHead(kind)].find((h) => body.startsWith(h));
 
 export const outcomeComment = (kind: OutcomeKind, text: string) => `${head(kind)}${text}`;
 
 export function latestOutcome(comments: Ticket["comments"], appUserId: string): { kind: OutcomeKind; text: string } | null {
   for (const c of comments.toReversed()) {
     if (c.authorId !== appUserId) continue;
-    const kind = KINDS.find((k) => c.body.startsWith(head(k)));
-    if (kind) return { kind, text: c.body.slice(head(kind).length) };
+    for (const kind of KINDS) {
+      const h = matched(c.body, kind);
+      if (h) return { kind, text: c.body.slice(h.length) };
+    }
   }
   return null;
 }
 
 export const notesComment = (text: string) => `${head("wave notes")}${text}`;
 
-export const notesText = (body: string) => body.startsWith(head("wave notes")) ? body.slice(head("wave notes").length) : null;
+export const notesText = (body: string) => {
+  const h = matched(body, "wave notes");
+  return h ? body.slice(h.length) : null;
+};

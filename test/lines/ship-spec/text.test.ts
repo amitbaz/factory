@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { latestOutcome, mergeMessage, notesComment, notesText, outcomeComment } from "../../../src/lines/ship-spec/text.ts";
+import { LABELS, latestOutcome, mergeMessage, notesComment, notesText, outcomeComment } from "../../../src/lines/ship-spec/text.ts";
 
 test("mergeMessage: subject and the Factory-Ticket trailer", () =>
   assert.equal(mergeMessage({ id: "u-1", identifier: "ENG-2", title: "Add it" }), "Merge ENG-2: Add it\n\nFactory-Ticket: u-1"));
@@ -26,7 +26,18 @@ test("latestOutcome: the newest app comment of a known kind", () => {
   assert.deepEqual(latestOutcome([c("app", "**Factory: question**\n\nOld.", 1)], "app"), { kind: "question", text: "Old." });
 });
 
-test("notes round-trip, and other text is not notes", () => {
+test("outcome headers: the new style is written, both styles are read", () => {
+  assert.equal(outcomeComment("human", "x"), "*Needs a person*\n\nx");
+  assert.equal(LABELS.wontfix, "Won't do");
+  for (const body of ["*Won't do*\n\nx", "**Factory: wontfix**\n\nx"])
+    assert.deepEqual(latestOutcome([c("app", body, 1)], "app"), { kind: "wontfix", text: "x" });
+  assert.equal(latestOutcome([c("app", "*Wave notes*\n\nx", 1)], "app"), null);
+});
+
+test("notes round-trip under either header, and other text is not notes", () => {
+  assert.equal(notesComment("x"), "*Wave notes*\n\nx");
   assert.equal(notesText(notesComment("x")), "x");
+  assert.equal(notesText("**Factory: wave notes**\n\nx"), "x");
   assert.equal(notesText(outcomeComment("built", "x")), null);
+  assert.equal(notesText("*Built*\n\nx"), null);
 });
