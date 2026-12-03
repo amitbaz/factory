@@ -8,7 +8,7 @@ import { implement, type Work } from "./implement.ts";
 import { leaveInProgress, sessionStopped, workflowNote, type Kit, type Payload, type RunState } from "./run.ts";
 import type { SpecDeps, WaveEntry } from "./spec-start.ts";
 import type { PromptExtra } from "./prompt.ts";
-import { notesText, outcomeComment } from "./spec-text.ts";
+import { notesText, outcomeComment, type OutcomeKind } from "./spec-text.ts";
 import { isTriagedReady, triage } from "./triage.ts";
 import { createWatch } from "./watch.ts";
 
@@ -21,7 +21,16 @@ export type BuildOutcome = z.infer<typeof buildOutcomeSchema>;
 // What a person reads on the ticket when it is set aside.
 const asked = (o: Outcome) =>
   o.kind === "propose" ? o.proposal : o.kind === "blocked" ? o.question : o.kind === "needs-info" ? o.questions
-  : o.kind === "human" ? o.reason : o.kind === "wontfix" ? o.explanation : o.kind === "failed" ? o.reason : "";
+  : o.kind === "human" ? o.reason : o.kind === "failed" ? o.reason
+  : o.kind === "wontfix" ? `${o.why === "already-implemented"
+    ? "Already implemented: no work is needed. Close this ticket or take it out of the spec."
+    : "Rejected."}\n\n${o.explanation}`
+  : "";
+
+// The label the spec's stuck summary shows for a set-aside ticket.
+const commentKind = (o: Outcome): OutcomeKind =>
+  o.kind === "done" ? "built" : o.kind === "failed" ? "failed" : o.kind === "human" ? "human"
+  : o.kind === "wontfix" ? "wontfix" : "question";
 
 export async function buildTicket(
   payload: Payload, entry: WaveEntry, deps: SpecDeps & { outcome: { write(o: BuildOutcome): void } },
@@ -133,8 +142,8 @@ export async function buildTicket(
     try { await leaveInProgress(linear, state, priorStateId); } catch (err) { restored = false; deps.log("reporting", err); }
   }
   if (outcome.kind !== "stopped") {
-    const comment = outcome.kind === "done" ? outcomeComment("built", outcome.summary)
-      : outcomeComment(outcome.kind === "failed" ? "failed" : "question", [asked(outcome), note].filter(Boolean).join("\n\n"));
+    const comment = outcomeComment(commentKind(outcome),
+      outcome.kind === "done" ? outcome.summary : [asked(outcome), note].filter(Boolean).join("\n\n"));
     try { await linear.postComment(ticket.id, comment); } catch (err) { deps.log("posting the outcome", err); }
   }
   if (restored) deps.state.write({ ...state, reported: true });

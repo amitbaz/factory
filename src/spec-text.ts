@@ -5,7 +5,7 @@ import type { Ticket } from "./linear.ts";
 export const mergeMessage = (t: { id: string; identifier: string; title: string }) =>
   `Merge ${t.identifier}: ${t.title}\n\nFactory-Ticket: ${t.id}`;
 
-const KINDS = ["built", "question", "failed", "not merged"] as const;
+const KINDS = ["built", "question", "human", "wontfix", "failed", "not merged"] as const;
 export type OutcomeKind = typeof KINDS[number];
 
 const head = (kind: string) => `**Factory: ${kind}**\n\n`;

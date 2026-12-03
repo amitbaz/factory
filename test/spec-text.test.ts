@@ -20,6 +20,10 @@ test("latestOutcome: the newest app comment of a known kind", () => {
   assert.deepEqual(latestOutcome(comments.slice(0, 1), "app"), { kind: "failed", text: "old" });
   assert.equal(latestOutcome(comments, "other"), null);
   assert.deepEqual(latestOutcome([c("app", outcomeComment("not merged", "conflict"), 1)], "app"), { kind: "not merged", text: "conflict" });
+  assert.deepEqual(latestOutcome([c("app", outcomeComment("human", "Needs a designer."), 1)], "app"), { kind: "human", text: "Needs a designer." });
+  assert.deepEqual(latestOutcome([c("app", outcomeComment("wontfix", "Rejected.\n\nNo."), 1)], "app"), { kind: "wontfix", text: "Rejected.\n\nNo." });
+  // A comment written before these kinds existed still reads as a question.
+  assert.deepEqual(latestOutcome([c("app", "**Factory: question**\n\nOld.", 1)], "app"), { kind: "question", text: "Old." });
 });
 
 test("notes round-trip, and other text is not notes", () => {

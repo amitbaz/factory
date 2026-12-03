@@ -80,6 +80,20 @@ test("stuck: one line per set-aside ticket, then busy and waiting, spec restored
   assert.equal(t.w.tickets[SPEC_ID].delegateId, ME);
 });
 
+test("stuck: human and wontfix tickets are listed under their own labels", async () => {
+  const t = specWorld();
+  t.w.tickets[SPEC_ID].state = IN_PROGRESS;
+  comment(t, 2, outcomeComment("human", "Needs a designer."));
+  comment(t, 3, outcomeComment("wontfix", "Already implemented: no work is needed. Close this ticket or take it out of the spec.\n\nIt exists."));
+  t.w.children = [uuid(2), uuid(3)];
+  const children = await t.deps.linear.getChildren(SPEC_ID);
+  const graph = planWave(children, { merged: new Set(), setAside: new Set([uuid(2), uuid(3)]), ours: new Set() });
+  assert.equal(await finish(t, { kind: "stuck", graph }), "stuck");
+  assert.equal(t.last().body, "SPEC-2 (human): Needs a designer.\n"
+    + "SPEC-3 (wontfix): Already implemented: no work is needed. Close this ticket or take it out of the spec.\n\nIt exists.\n\n"
+    + "Reply to continue the spec.");
+});
+
 test("stuck: a set-aside dependent's question from an earlier run is not shown; it waits", async () => {
   const t = specWorld();
   t.w.tickets[SPEC_ID].state = IN_PROGRESS;
