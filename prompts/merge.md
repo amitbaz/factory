@@ -16,8 +16,13 @@ ITEMS (run in this order)
 {{ITEMS}}
 
 RESULT FORMAT
-When finished, end your final message with this inside <result> tags, as JSON (escape newlines in strings). `unmergedReason` is an empty string when every item merged; otherwise it says which items could not be merged and why.
+When finished, end your final message with this inside <result> tags, as JSON (escape newlines in strings). `unmergedReason` is an empty string when every item merged. Otherwise a person reads it in Linear: one sentence per item that could not be merged, each on its own line, naming the item and why.
 
 <result>
 {"unmergedReason": "..."}
 </result>
+
+VOICE
+Write every field a person reads in this voice.
+
+{{PERSONA}}

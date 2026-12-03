@@ -4,10 +4,11 @@ import { z } from "zod";
 import { hasDesignLabel } from "../../conditions.ts";
 import { leaveInProgress, sessionStopped, workflowNote, type Kit, type Payload, type RunState } from "../../foreman.ts";
 import { pickStates } from "../../linear.ts";
-import { chooseBranch, decideOutcome, type Outcome, type WontfixWhy } from "../../outcome.ts";
+import { chooseBranch, decideOutcome, type Outcome } from "../../outcome.ts";
 import type { PromptExtra } from "../../prompt.ts";
 import { implement, type Work } from "../../stations/implement.ts";
 import { isTriagedReady, triage } from "../../stations/triage.ts";
+import { FAILED, WONTFIX_TEXT, ref } from "../../voice.ts";
 import { createWatch } from "../../watch.ts";
 import type { ShipSpecDeps, WaveEntry } from "./start.ts";
 import { notesText, outcomeComment, type OutcomeKind } from "./text.ts";
@@ -17,12 +18,6 @@ export const buildOutcomeSchema = z.object({
   issueId: z.uuid(), kind: z.enum(["built", "set-aside", "stopped"]), priorStateId: z.uuid(),
 });
 export type BuildOutcome = z.infer<typeof buildOutcomeSchema>;
-
-const WONTFIX_TEXT: Record<WontfixWhy, string> = {
-  "already-implemented": "Already implemented: no work is needed. Close this ticket or take it out of the spec.",
-  rejected: "Rejected.",
-  "cannot-reproduce": "Could not reproduce. Add steps that reproduce it, or close this ticket or take it out of the spec.",
-};
 
 // What a person reads on the ticket when it is set aside.
 const asked = (o: Outcome) =>
@@ -70,7 +65,7 @@ export async function buildTicket(
   };
   const watch = createWatch({
     linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log, setup: deps.setup,
-    progressPrefix: `${ticket.identifier}: `,
+    progressPrefix: `${ref(ticket)}: `,
   });
   const kit: Kit = { me, messages: session.messages, log: deps.log, watch: watch.watch };
 
@@ -134,7 +129,7 @@ export async function buildTicket(
       }
     } catch (err) {
       deps.log("pushing", err);
-      if (outcome.kind === "done") outcome = { kind: "failed", reason: "The commits could not be pushed." };
+      if (outcome.kind === "done") outcome = { kind: "failed", reason: FAILED.ticketPushFailed };
       note = await workflowNote(git, branch, deps.log);
     }
   }

@@ -37,6 +37,7 @@ The target repo can be public and ticket text is untrusted. These hold the trust
 - Execution flow, module boundaries (`worker`, `foreman`, `lines`, `stations`), `run.yml` jobs, locks, `run-state.json`, and wave seams: `ARCHITECTURE.md`. Read before changing how runs route, lock, merge, or recover.
 - Design contracts and historical decisions: `docs/superpowers/specs/2026-12-03-factory-architecture-design.md`, `docs/superpowers/specs/2026-12-01-linear-implement-design.md`, and `docs/superpowers/specs/2026-12-02-spec-implement-design.md`.
 - What is proven on real services, untested, or a known issue: `docs/verify-first.md`.
+- Fixed text a person reads in Linear: `src/voice.ts`, checked by `test/voice.test.ts`. The persona the prompts carry: `prompts/persona.md`.
 - Linear (`Hopper`), GitHub App, worker, and target-repo setup: `docs/setup.md`. Update it with any change a person setting up would notice.
 
 ## Agent skills

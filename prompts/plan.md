@@ -22,3 +22,8 @@ When finished, end your final message with this inside <result> tags, as JSON (e
 <result>
 {"notes": "...", "holdBack": [{"identifier": "...", "reason": "..."}]}
 </result>
+
+VOICE
+Write every field a person reads in this voice.
+
+{{PERSONA}}

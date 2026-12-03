@@ -6,6 +6,7 @@ import { pickStates, type Child } from "../../linear.ts";
 import { chooseBranch } from "../../outcome.ts";
 import { merge, type MergeResult } from "../../stations/merge.ts";
 import { plan, type PlanResult } from "../../stations/plan.ts";
+import { FAILED, SAFE, SPEC_STARTED, building, specAlreadyMerged } from "../../voice.ts";
 import { createWatch } from "../../watch.ts";
 import type { ShipTicketDeps } from "../ship-ticket.ts";
 import { finishSpec, type Finish } from "./finish.ts";
@@ -55,6 +56,9 @@ export async function startSpecWave(
   let choice: ReturnType<typeof chooseBranch> = { branch: spec.branchName, continueFrom: false, openPr: null };
   const ended = async (f: Finish): Promise<SpecWaveResult> =>
     ({ mode: "ended", result: await finishSpec(f, { spec, specBranch: choice.branch, choice, carry, me, state, requestedAt }, deps) });
+  // The push is this job's only write to GitHub. After it, a failure can't tell what the branch holds, so it says nothing.
+  let pushed = false;
+  const failed = (reason: string) => ended({ kind: "failed", reason, note: pushed ? "" : SAFE.specBranchUntouched });
   // Public log: fixed text only, nothing from the spec.
   const skip = (why: string): SpecWaveResult => { deps.log(`skipped: ${why}`); return { mode: "ended", result: "skipped" }; };
 
@@ -63,7 +67,7 @@ export async function startSpecWave(
   // it always ends with a message.
   if (!payload.spec) {
     const check = checkConditions({ ...spec, stateType: spec.state.type }, me);
-    if (!check.ok) return skip(check.missing.join(" "));
+    if (!check.ok) return skip("the ticket does not meet the start conditions");
     if (!sameRepo(check.repo, deps.repo)) return skip("the repo label names another repository");
     if (await linear.leftStartedAfter(issueId, requestedAt)) return skip("this request is older than the last run's end");
   } else if (!inProgress || spec.state.id !== inProgress.id) {
@@ -93,16 +97,14 @@ export async function startSpecWave(
     const merged = new Set(await git.trailers(choice.branch));
     // Every ticket closed during the run: what merged is the spec's result.
     if (!open) {
-      return await ended(children.some((c) => merged.has(c.id))
-        ? { kind: "done" } : { kind: "failed", reason: "The spec has no open tickets left." });
+      return await (children.some((c) => merged.has(c.id)) ? ended({ kind: "done" }) : failed(FAILED.noOpenTickets));
     }
     // The default-branch sync merges no ticket, so the wave can be planned before it.
     const graph = planWave(children, { merged, setAside: new Set(carry.setAside), ours: await oursOf(children, merged, me, linear) });
     // Before the sync, so a finished spec gets no merge, push or agent.
     if (!payload.spec && graph.done && choice.openPr !== null) {
       await linear.postActivity(sessionId, {
-        type: "response",
-        body: `Every ticket of this spec is already merged. Its pull request: https://github.com/${deps.repo}/pull/${choice.openPr}`,
+        type: "response", body: specAlreadyMerged(`https://github.com/${deps.repo}/pull/${choice.openPr}`),
       });
       return { mode: "ended", result: "done" };
     }
@@ -115,11 +117,12 @@ export async function startSpecWave(
         } catch (err) { deps.log("merging the default branch", err); }
         if (watch.wasStopped()) return await ended({ kind: "stopped" });
         if (!(await git.contains(choice.branch, main)))
-          return await ended({ kind: "failed", reason: "The default branch could not be merged into the spec branch." });
+          return await failed(FAILED.defaultBranchMerge);
       }
     }
     deps.log("pushing");
     await git.push(choice.branch);
+    pushed = true;
 
     if (!payload.spec) {
       await bestEffort("adding the reaction", linear.addEyes(issueId));
@@ -128,7 +131,7 @@ export async function startSpecWave(
         await linear.setState(issueId, inProgress.id);
       }
       await bestEffort("adding the run link", linear.addLink(sessionId, "Run", deps.runUrl));
-      await bestEffort("posting the start", linear.postActivity(sessionId, { type: "thought", body: "Building the spec." }));
+      await bestEffort("posting the start", linear.postActivity(sessionId, { type: "thought", body: SPEC_STARTED }));
     }
     if (graph.done) return await ended({ kind: "done" });
     if (graph.wave.length === 0) return await ended({ kind: "stuck", graph });
@@ -149,10 +152,10 @@ export async function startSpecWave(
       }
     }
     await bestEffort("posting the wave",
-      linear.postActivity(sessionId, { type: "thought", body: `Building ${wave.map((c) => c.identifier).join(", ")}.` }));
+      linear.postActivity(sessionId, { type: "thought", body: building(wave) }));
     return { mode: "wave", wave: wave.map((c) => ({ issueId: c.id, identifier: c.identifier, notesCommentId })), spec: carry };
   } catch (err) {
     deps.log("the run", err);
-    return ended({ kind: "failed", reason: "The run ended with an error." });
+    return failed(FAILED.runError);
   }
 }

@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { payloadSchema } from "../../../src/foreman.ts";
 import { startSpecWave } from "../../../src/lines/ship-spec/start.ts";
 import { notesComment, outcomeComment } from "../../../src/lines/ship-spec/text.ts";
+import { FAILED, SAFE, SPEC_STARTED, STOPPED_SPEC, building, failure, specAlreadyMerged, specStuck } from "../../../src/voice.ts";
 import {
-  DONE, HOSTILE, IN_PROGRESS, ME, PR_URL, RUN_URL, SESSION_ID, SPEC_BRANCH, SPEC_ID, payload, specWorld, uuid,
+  DONE, HOSTILE, IN_PROGRESS, ME, PR_URL, RUN_URL, SESSION_ID, SPEC_BRANCH, SPEC_ID, payload, specRef, specWorld, uuid,
 } from "./fakes.ts";
 
 const carry = { priorStateId: "todo", setAside: [] as string[] };
@@ -16,7 +17,7 @@ const running = (t: ReturnType<typeof specWorld>) => {
 };
 const SYNC = `merge:${SPEC_BRANCH}<refs/remotes/origin/main`;
 const blockOn = (t: ReturnType<typeof specWorld>, n: number, by: number) =>
-  t.w.tickets[uuid(n)].blockers.push({ id: uuid(by), identifier: `SPEC-${by}`, stateType: "unstarted" });
+  t.w.tickets[uuid(n)].blockers.push({ id: uuid(by), identifier: `SPEC-${by}`, url: "", stateType: "unstarted" });
 
 test("continuation whose tickets all closed: done with what merged, else failed", async () => {
   const t = specWorld();
@@ -33,7 +34,7 @@ test("continuation whose tickets all closed: done with what merged, else failed"
   running(f);
   assert.deepEqual(await startSpecWave(cont(), f.deps), { mode: "ended", result: "failed" });
   assert.deepEqual(f.w.calls, ["save:SPEC-1:false", `prepare:${SPEC_BRANCH}`, "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
-  assert.match(f.last().body, /^The spec has no open tickets left\.\n\nRun: /);
+  assert.equal(f.last().body, failure(FAILED.noOpenTickets, RUN_URL, SAFE.specBranchUntouched));
 });
 
 test("fresh spec: In Progress, spec branch pushed, first wave of ready tickets", async () => {
@@ -48,8 +49,21 @@ test("fresh spec: In Progress, spec branch pushed, first wave of ready tickets",
     "eyes:SPEC-1", "state:SPEC-1:prog", "link", "thought", "thought",
   ]);
   assert.deepEqual(t.w.saved[0], { issueId: SPEC_ID, sessionId: SESSION_ID, todoStateId: "todo", inProgressStateId: "prog", reported: false });
-  assert.deepEqual(t.w.activities.map((a) => a.body), ["Building the spec.", "Building SPEC-2."]);
+  assert.deepEqual(t.w.activities.map((a) => a.body), [SPEC_STARTED, building([specRef(2)])]);
   assert.equal(t.w.timers.size, 0);
+});
+
+test("an error before the push says the spec branch is untouched; one after it says nothing about the branch", async () => {
+  const before = specWorld();
+  before.w.fail.add("push");
+  assert.deepEqual(await startSpecWave(payload, before.deps), { mode: "ended", result: "failed" });
+  assert.equal(before.last().body, failure(FAILED.runError, RUN_URL, SAFE.specBranchUntouched));
+
+  const after = specWorld();
+  after.w.fail.add("setState");
+  assert.deepEqual(await startSpecWave(payload, after.deps), { mode: "ended", result: "failed" });
+  assert.ok(after.w.calls.includes(`push:${SPEC_BRANCH}`));
+  assert.equal(after.last().body, failure(FAILED.runError, RUN_URL));
 });
 
 test("fresh dispatch for a spec already In Progress: skipped, no writes", async () => {
@@ -58,7 +72,7 @@ test("fresh dispatch for a spec already In Progress: skipped, no writes", async 
   assert.deepEqual(await startSpecWave(payload, t.deps), { mode: "ended", result: "skipped" });
   assert.deepEqual(t.w.calls, []);
   assert.equal(t.w.logs.length, 1);
-  assert.match(t.w.logs[0], /^skipped: This ticket is In Progress/);
+  assert.equal(t.w.logs[0], "skipped: the ticket does not meet the start conditions");
 
   const left = specWorld();
   left.w.left = true;
@@ -104,7 +118,7 @@ test("continuation stopped while queued: run-state first, spec restored, delegat
   t.w.session.stopRequestedAt = "2026-12-01T09:59:30.000Z";
   assert.deepEqual(await startSpecWave(cont(), t.deps), { mode: "ended", result: "stopped" });
   assert.deepEqual(t.w.calls, ["save:SPEC-1:false", "state:SPEC-1:todo", "undelegate:SPEC-1", "response", "save:SPEC-1:true"]);
-  assert.equal(t.last().body, "Stopped. To start again, delegate this spec to me again.");
+  assert.equal(t.last().body, STOPPED_SPEC);
 });
 
 test("fresh request stopped while queued: conditions first; a passing one stops, a failing one is left alone", async () => {
@@ -130,7 +144,7 @@ test("a continuation carries ids only", () => {
 
 test("fresh run ignores old set-aside; a continuation honors it", async () => {
   const fresh = specWorld();
-  fresh.w.tickets[uuid(2)].comments.push({ author: "f", authorId: ME, body: outcomeComment("question", "Which?"), createdAt: "2026-11-30T00:00:00.000Z" });
+  fresh.w.tickets[uuid(2)].comments.push({ author: "f", authorId: ME, authorUrl: null, body: outcomeComment("question", "Which?"), createdAt: "2026-11-30T00:00:00.000Z" });
   const r = await startSpecWave(payload, fresh.deps);
   assert.equal(r.mode, "wave");
   assert.deepEqual(r.mode === "wave" && r.wave.map((e) => e.identifier), ["SPEC-2", "SPEC-4"]);
@@ -152,7 +166,7 @@ test("default branch conflict: merger agent; still not contained: failed, spec r
   assert.deepEqual(await startSpecWave(cont(), t.deps), { mode: "ended", result: "failed" });
   assert.deepEqual(t.w.calls, ["save:SPEC-1:false", `prepare:${SPEC_BRANCH}`, SYNC, `merge-agent:${SPEC_BRANCH}`, "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
   assert.ok(t.w.agentInputs[0].prompt.includes('1. git merge --no-ff -m "Merge origin/main" origin/main\n'));
-  assert.equal(t.last().body, `The default branch could not be merged into the spec branch.\n\nRun: ${RUN_URL}\n\nReply to try again.`);
+  assert.equal(t.last().body, failure(FAILED.defaultBranchMerge, RUN_URL, SAFE.specBranchUntouched));
 
   // Resolved by the agent: the wave goes on.
   const ok = specWorld();
@@ -211,19 +225,21 @@ test("all merged and PR open: response with the PR link, no sync, push, agent or
   t.w.mergeOk["refs/remotes/origin/main"] = false; // a sync would run the merger agent
   assert.deepEqual(await startSpecWave(payload, t.deps), { mode: "ended", result: "done" });
   assert.deepEqual(t.w.calls, ["save:SPEC-1:false", `prepare:${SPEC_BRANCH}`, "response"]);
-  assert.ok(t.last().body.includes(PR_URL));
+  assert.equal(t.last().body, specAlreadyMerged(PR_URL));
 });
 
 test("nothing ready: stuck elicitation lists busy and waiting tickets, spec restored", async () => {
   const t = specWorld();
   running(t);
-  t.w.tickets[uuid(2)].comments.push({ author: "f", authorId: ME, body: outcomeComment("question", "Which color?"), createdAt: "2026-12-01T10:00:00.000Z" });
+  t.w.tickets[uuid(2)].comments.push({ author: "f", authorId: ME, authorUrl: null, body: outcomeComment("question", "Which color?"), createdAt: "2026-12-01T10:00:00.000Z" });
   t.w.tickets[uuid(4)].state = IN_PROGRESS; // delegated alone earlier
   assert.deepEqual(await startSpecWave(cont([uuid(2)]), t.deps), { mode: "ended", result: "stuck" });
   assert.deepEqual(t.w.calls, [
     "save:SPEC-1:false", `prepare:${SPEC_BRANCH}`, SYNC, `push:${SPEC_BRANCH}`, "state:SPEC-1:todo", "elicitation", "save:SPEC-1:true",
   ]);
-  assert.equal(t.last().body, "SPEC-2 (question): Which color?\n\nBusy elsewhere: SPEC-4.\n\nWaiting: SPEC-3.\n\nReply to continue the spec.");
+  assert.equal(t.last().body, specStuck({
+    setAside: [{ ticket: specRef(2), label: "Question", text: "Which color?" }], busy: [specRef(4)], waiting: [specRef(3)],
+  }));
   assert.equal(t.w.tickets[SPEC_ID].delegateId, ME);
 });
 

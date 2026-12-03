@@ -60,18 +60,19 @@ TRIAGE NOTES
 
 ## Triage Notes
 
-**What we've established so far:**
+**What I've established so far:**
 
 - point 1
 - point 2
 
-**What we still need from you:**
+**What I still need from you:**
 
 - question 1
 - question 2
 
 TICKET
 Identifier: {{IDENTIFIER}}
+URL: {{URL}}
 Title: {{TITLE}}
 
 Description:
@@ -93,7 +94,12 @@ WAVE NOTES
 {{WAVE_NOTES}}
 
 RESULT FORMAT
-When finished, end your final message with exactly one of these inside <result> tags, as JSON (escape newlines in strings). `questions` repeats the open questions as a short message to the person; `proposal` summarizes the proposed design for the person to review.
+When finished, end your final message with exactly one of these inside <result> tags, as JSON (escape newlines in strings).
+
+A person reads `questions`, `proposal`, `reason` and `explanation` in Linear, as a short message next to your brief or notes. Shape them in Markdown:
+- `questions`: one line on what is blocked. Then the open questions, numbered, each listing its options, your pick and why. Don't end with a line asking for a reply or pointing to the triage notes: both are added for you.
+- `proposal`: a two- or three-line summary of the proposed design, then a list of the decisions the person must confirm. Don't say the full proposal is on the ticket or ask for a reply: both are added for you.
+- `reason` and `explanation`: one lead sentence, then the evidence: where you looked and what you found, with code (names, commands, paths) in backticks. Don't add what happens next: that is added for you.
 
 <result>
 {"status": "ready", "brief": "## Agent Brief\n..."}
@@ -122,3 +128,8 @@ When finished, end your final message with exactly one of these inside <result> 
 <result>
 {"status": "wontfix", "why": "cannot-reproduce", "explanation": "..."}
 </result>
+
+VOICE
+Write every field a person reads in this voice.
+
+{{PERSONA}}

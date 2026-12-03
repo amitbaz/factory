@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cleanup, type RunState } from "../src/foreman.ts";
 import type { Ticket } from "../src/linear.ts";
+import { runEnded } from "../src/voice.ts";
 
 const payload = { issueId: "issue", issueIdentifier: "ABC-1", sessionId: "session", requestedAt: "2026-12-01T10:00:00.000Z" };
 const state: RunState = { issueId: "issue", sessionId: "session", todoStateId: "todo", inProgressStateId: "prog", reported: false };
@@ -16,7 +17,7 @@ async function go(s: RunState | null, current = "prog", failRead = false) {
         return { state: { id: current } } as Ticket;
       },
       setState: async (_id, stateId) => { calls.push(`state:${stateId}`); },
-      postActivity: async (id, a) => { calls.push(`${id}:${a.type}`); assert.match(a.body, /https:\/\/run.*reply to try again/is); },
+      postActivity: async (id, a) => { calls.push(`${id}:${a.type}`); assert.equal(a.body, runEnded("https://run")); },
     },
   });
   return { calls, run };

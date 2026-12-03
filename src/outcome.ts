@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FAILED } from "./voice.ts";
 
 export const resultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("done"), prTitle: z.string().min(1), prBody: z.string().min(1), summary: z.string().min(1) }),
@@ -24,10 +25,10 @@ export function decideOutcome(i: {
   stopped: boolean; error: boolean; result?: z.infer<typeof resultSchema>; commits: number;
 }): Outcome {
   if (i.stopped) return { kind: "stopped" };
-  if (i.error) return { kind: "failed", reason: "The run ended with an error." };
-  if (!i.result) return { kind: "failed", reason: "The agent finished without a valid result." };
+  if (i.error) return { kind: "failed", reason: FAILED.runError };
+  if (!i.result) return { kind: "failed", reason: FAILED.noResult };
   if (i.result.status === "blocked") return { kind: "blocked", question: i.result.question };
-  if (i.commits === 0) return { kind: "failed", reason: "The agent reported done but made no commits." };
+  if (i.commits === 0) return { kind: "failed", reason: FAILED.noCommits };
   const { prTitle, prBody, summary } = i.result;
   return { kind: "done", prTitle, prBody, summary };
 }

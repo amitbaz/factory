@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   leaveInProgress, payloadSchema, selectLine, sessionStopped, startOrder, workflowNote,
 } from "../src/foreman.ts";
+import { WORKFLOW_NOTE, WORKFLOW_NOTE_TOO_LARGE } from "../src/voice.ts";
 import { DONE, IN_PROGRESS, SPEC_BRANCH, SPEC_ID, payload as specPayload, specWorld } from "./lines/ship-spec/fakes.ts";
 
 const UUID1 = "5f0c7a52-6f0e-4c6e-9b8b-0d7f0b8f1a01";
@@ -48,9 +49,10 @@ test("leaveInProgress: moves ticket only when still in inProgressStateId", async
 test("workflowNote: formats fenced diff, escapes backticks, and caps oversized patches", async () => {
   assert.equal(await workflowNote({ workflowPatch: async () => null }, "b", () => {}), "");
   const note = await workflowNote({ workflowPatch: async () => "```ts\n+x\n" }, "b", () => {});
+  assert.ok(note.startsWith(`${WORKFLOW_NOTE}\n\n`));
   assert.match(note, /````diff\n```ts\n\+x\n\n````$/);
   const huge = await workflowNote({ workflowPatch: async () => "x".repeat(30_001) }, "b", () => {});
-  assert.match(huge, /The patch is too large to show here/);
+  assert.equal(huge, WORKFLOW_NOTE_TOO_LARGE);
 });
 
 test("startOrder: routes single ticket to ship-ticket, fresh spec to ship-spec reusing children, and continuation directly to ship-spec", async () => {

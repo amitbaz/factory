@@ -6,7 +6,7 @@ import type { State, Ticket } from "../../../src/linear.ts";
 import type { BuildOutcome } from "../../../src/lines/ship-spec/build.ts";
 import type { ShipSpecDeps } from "../../../src/lines/ship-spec/start.ts";
 import type { Pr } from "../../../src/outcome.ts";
-import { TRIAGE_DISCLAIMER, type TriageResult } from "../../../src/stations/triage.ts";
+import { TRIAGE_HEADER, type TriageResult } from "../../../src/stations/triage.ts";
 
 export const ME = "app-user";
 export const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };
@@ -25,6 +25,8 @@ export const SPEC_BRANCH = "amy/spec-1";
 export const uuid = (n: number) => `5f0c7a52-6f0e-4c6e-9b8b-0d7f0b8f1a${String(n).padStart(2, "0")}`;
 export const SPEC_ID = uuid(1);
 export const SESSION_ID = uuid(99);
+// A spec ticket as voice.ts refers to it: SPEC-n and its Linear url.
+export const specRef = (n: number) => ({ identifier: `SPEC-${n}`, url: `https://linear.app/acme/issue/SPEC-${n}` });
 
 export const payload: Payload = {
   issueId: SPEC_ID, issueIdentifier: "SPEC-1", sessionId: SESSION_ID, requestedAt: "2026-12-01T09:59:00.000Z",
@@ -39,10 +41,10 @@ export function specWorld() {
   const saved: RunState[] = [];
   const timers = new Set<{ ms: number; next: number; fn: () => void }>();
   const ticket = (n: number, o: Partial<Ticket> = {}): Ticket => ({
-    id: uuid(n), identifier: `SPEC-${n}`, title: `Ticket ${n}`, description: `Do ${n}.`, url: "u",
-    branchName: `amy/spec-${n}`, delegateId: null, parent: { id: SPEC_ID, identifier: "SPEC-1", delegateId: ME, stateType: "unstarted" },
+    id: uuid(n), identifier: `SPEC-${n}`, title: `Ticket ${n}`, description: `Do ${n}.`, url: specRef(n).url,
+    branchName: `amy/spec-${n}`, delegateId: null, parent: { id: SPEC_ID, identifier: "SPEC-1", url: "", delegateId: ME, stateType: "unstarted" },
     blockers: [], state: TODO, teamStates: ALL, labels: [],
-    comments: [{ author: "factory", authorId: ME, body: `${TRIAGE_DISCLAIMER}\n\n## Agent Brief\nDo it.`, createdAt: "2026-12-01T09:00:00.000Z" }], ...o,
+    comments: [{ author: "factory", authorId: ME, authorUrl: null, body: `${TRIAGE_HEADER}\n\n## Agent Brief\nDo it.`, createdAt: "2026-12-01T09:00:00.000Z" }], ...o,
   });
   const w = {
     calls, activities, saved, timers,
@@ -52,7 +54,7 @@ export function specWorld() {
     tickets: {
       [SPEC_ID]: ticket(1, { title: "The spec", description: "Build it all.", delegateId: ME, parent: null, labels: [REPO_LABEL] }),
       [uuid(2)]: ticket(2),
-      [uuid(3)]: ticket(3, { blockers: [{ id: uuid(2), identifier: "SPEC-2", stateType: "unstarted" }] }),
+      [uuid(3)]: ticket(3, { blockers: [{ id: uuid(2), identifier: "SPEC-2", url: "", stateType: "unstarted" }] }),
       [uuid(4)]: ticket(4),
     } as Record<string, Ticket>,
     children: [uuid(2), uuid(3), uuid(4)], // in sort order
@@ -119,7 +121,7 @@ export function specWorld() {
       getChildren: async () => w.children.map((id, n) => {
         const t = w.tickets[id];
         return {
-          id, identifier: t.identifier, title: t.title, branchName: t.branchName, state: t.state, teamStates: t.teamStates,
+          id, identifier: t.identifier, url: t.url, title: t.title, branchName: t.branchName, state: t.state, teamStates: t.teamStates,
           sortOrder: n, blockers: t.blockers.map((b) => ({ ...b, stateType: w.tickets[b.id]?.state.type ?? b.stateType })),
         };
       }),
@@ -137,7 +139,7 @@ export function specWorld() {
       addEyes: async (id) => hit("eyes", `eyes:${name(id)}`),
       postComment: async (id, body) => {
         hit("comment", `comment:${name(id)}`);
-        w.tickets[id].comments.push({ author: "factory", authorId: ME, body, createdAt: new Date(w.time).toISOString() });
+        w.tickets[id].comments.push({ author: "factory", authorId: ME, authorUrl: null, body, createdAt: new Date(w.time).toISOString() });
         const cid = `comment-${Object.keys(w.noteComments).length + 1}`;
         w.noteComments[cid] = { body, authorId: ME };
         return cid;
