@@ -62,6 +62,35 @@ test("untriaged ticket: triage first; needs-info: question comment, restored, se
     "comment:SPEC-2", "state:SPEC-2:todo", "comment:SPEC-2", "save:SPEC-2:true",
   ]);
   assert.equal(t.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("question", "Which color?"));
+  const prompt = t.w.agentInputs[0].prompt;
+  assert.equal(t.w.agentInputs[0].kind, "triage");
+  assert.ok(prompt.includes("WAVE NOTES\nCall it blockedOn.\n"));
+  assert.ok(prompt.includes("SPEC\nIdentifier: SPEC-1\nTitle: The spec\n\nDescription:\nBuild it all.\n"));
+});
+
+test("untriaged ticket, triaged ready: triage and implement get the same spec and notes, read once", async () => {
+  const t = building();
+  t.w.tickets[uuid(2)].comments = [];
+  let reads = 0;
+  const getComment = t.deps.linear.getComment;
+  t.deps.linear.getComment = async (id) => { reads++; return getComment(id); };
+  assert.equal((await buildTicket(p, entry, t.deps)).kind, "built");
+  assert.deepEqual(t.w.agentInputs.map((a) => a.kind), ["triage", "implement"]);
+  for (const { prompt } of t.w.agentInputs) {
+    assert.ok(prompt.includes("WAVE NOTES\nCall it blockedOn.\n"));
+    assert.ok(prompt.includes("Identifier: SPEC-1\nTitle: The spec\n\nDescription:\nBuild it all."));
+  }
+  assert.equal(reads, 1);
+});
+
+test("notes not readable: triage still runs, without notes", async () => {
+  const t = building();
+  t.w.tickets[uuid(2)].comments = [];
+  t.w.fail.add("getComment");
+  t.w.triage = async () => ({ status: "needs-info", notes: "Notes.", questions: "Which color?" });
+  assert.equal((await buildTicket(p, entry, t.deps)).kind, "set-aside");
+  assert.ok(t.w.agentInputs[0].prompt.includes("WAVE NOTES\nNo wave notes.\n"));
+  assert.ok(t.w.logs.includes("reading the wave notes"));
 });
 
 test("sub-ticket with design label: forces triage, coerces ready to propose, removes design, restores priorStateId, posts question, set-aside", async () => {
