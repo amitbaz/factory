@@ -2,7 +2,7 @@ import { z } from "zod";
 import { designLabelId, hasDesignLabel } from "./conditions.ts";
 import type { Ticket } from "./linear.ts";
 import type { Outcome } from "./outcome.ts";
-import { buildPrompt } from "./prompt.ts";
+import { buildPrompt, type PromptExtra } from "./prompt.ts";
 import type { Kit, RunDeps } from "./run.ts";
 
 export const TRIAGE_BRANCH = "factory-triage";
@@ -43,13 +43,13 @@ export function triageComment(r: TriageResult): string {
 }
 
 export async function triage(
-  ticket: Ticket, kit: Kit, deps: Pick<RunDeps, "git" | "linear" | "runTriage">,
+  ticket: Ticket, kit: Kit, deps: Pick<RunDeps, "git" | "linear" | "runTriage">, opts: { extra?: PromptExtra } = {},
 ): Promise<Ticket | Outcome> {
   const { linear } = deps;
   await deps.git.prepareBranch({ branch: TRIAGE_BRANCH, continueFrom: false, openPr: null });
   kit.log("running triage");
   let r = await kit.watch(
-    TRIAGE_BRANCH, buildPrompt("triage", ticket, kit.messages, kit.me), TRIAGE_TIMEOUT_MS, deps.runTriage);
+    TRIAGE_BRANCH, buildPrompt("triage", ticket, kit.messages, kit.me, opts.extra), TRIAGE_TIMEOUT_MS, deps.runTriage);
   if (r.status === "ready" && hasDesignLabel(ticket.labels)) {
     r = { status: "propose", brief: r.brief, proposal: summaryOf(r.brief) };
   }

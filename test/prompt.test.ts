@@ -120,7 +120,7 @@ test("triage prompt has no slash command, the no-Linear rule and every result st
 test("the triage prompt lives in prompts/triage.md and every placeholder in it is filled", () => {
   const template = readFileSync(new URL("../prompts/triage.md", import.meta.url), "utf8");
   assert.deepEqual([...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]),
-    ["IDENTIFIER", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES", "SPEC"]);
+    ["IDENTIFIER", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES", "SPEC", "WAVE_NOTES"]);
   assert.doesNotMatch(buildPrompt("triage", ticket, [], "app"), /\{\{\w+\}\}/);
 });
 
@@ -148,7 +148,16 @@ test("implement prompt: no spec, no notes and nothing first by default", () => {
   assert.ok(p.includes("SPEC\nNo spec.\n"));
   assert.ok(p.includes("WAVE NOTES\nNo wave notes.\n"));
   assert.ok(p.includes("BEFORE YOU START\nNothing.\n"));
-  assert.ok(buildPrompt("triage", ticket, [], "app").includes("SPEC\nNo spec.\n"));
+});
+
+test("triage prompt: no spec and no notes by default; carries hostile notes verbatim after the spec, before the result format", () => {
+  const d = buildPrompt("triage", ticket, [], "app");
+  assert.ok(d.includes("SPEC\nNo spec.\n"));
+  assert.ok(d.includes("WAVE NOTES\nNo wave notes.\n"));
+  const p = buildPrompt("triage", ticket, [], "app", { notes: hostile });
+  assert.ok(p.includes(`WAVE NOTES\n${hostile}\n`));
+  assert.ok(p.indexOf("\nSPEC\n") < p.indexOf("\nWAVE NOTES\n"));
+  assert.ok(p.indexOf("\nWAVE NOTES\n") < p.lastIndexOf("RESULT FORMAT"));
 });
 
 test("implement prompt carries hostile notes and the merge-first branch verbatim, and their rules", () => {

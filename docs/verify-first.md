@@ -123,3 +123,7 @@ Verified on `amitbaz/sandcastle-dummy` with caller pointed at `amitbaz/factory/.
 | A small ticket without `design` goes straight from triage to PR without any `ready-for-agent` label in the workspace | **pass**: BAZ-144 (run [47072662483](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47072662483)): posted `## Agent Brief` and implemented in one run, opened [PR 16](https://github.com/amitbaz/sandcastle-dummy/pull/16), moved `Triage` → `In Review`, no `ready-for-agent` label added, `Result: done` |
 | A `human` or `wontfix` ticket started in `Triage` graduates to `Backlog` and clears `delegate` | **pass**: BAZ-142 (`wontfix` / `already-implemented`, run [47071791200](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47071791200)): graduated `Triage` → `Backlog` (left open), cleared `delegate`, `Result: wontfix` |
 | A `needs-info` ticket started in `Triage` stays in `Triage` and keeps `delegate` | **pass**: BAZ-145 (run [47072848049](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47072848049)): posted `## Triage Notes`, returned `In Progress` → `Triage`, kept `factory` as delegate, `Result: needs-info` |
+
+## Spec triage sees the spec and wave notes (BAZ-138)
+
+Untested on real services: a sub-ticket triaged in its builder now gets the spec and the planner's notes in its prompt, read once and shared with implement. Covered by unit tests only.

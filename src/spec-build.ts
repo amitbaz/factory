@@ -7,6 +7,7 @@ import { chooseBranch, decideOutcome, type Outcome } from "./outcome.ts";
 import { implement, type Work } from "./implement.ts";
 import { leaveInProgress, sessionStopped, workflowNote, type Kit, type Payload, type RunState } from "./run.ts";
 import type { SpecDeps, WaveEntry } from "./spec-start.ts";
+import type { PromptExtra } from "./prompt.ts";
 import { notesText, outcomeComment, type OutcomeKind } from "./spec-text.ts";
 import { isTriagedReady, triage } from "./triage.ts";
 import { createWatch } from "./watch.ts";
@@ -80,6 +81,11 @@ export async function buildTicket(
       return undefined;
     }
   };
+  // Triage and implement see the same spec and notes; the notes are read once, when the ticket first needs them.
+  let extra: PromptExtra | undefined;
+  const loadExtra = async () => extra ??= {
+    spec: { identifier: spec.identifier, title: spec.title, description: spec.description }, notes: await readNotes(),
+  };
 
   let triageEnd: Outcome | undefined;
   let work: Work | undefined;
@@ -89,7 +95,7 @@ export async function buildTicket(
     if (inProgress) await linear.setState(ticket.id, inProgress.id);
     let toImplement = ticket;
     if (!(isTriagedReady(ticket.comments, me) && !hasDesignLabel(ticket.labels))) {
-      const t = await triage(ticket, kit, deps);
+      const t = await triage(ticket, kit, deps, { extra: await loadExtra() });
       if ("kind" in t) triageEnd = t;
       else {
         toImplement = t;
@@ -99,8 +105,7 @@ export async function buildTicket(
     stopped ||= watch.wasStopped();
     if (!triageEnd && !stopped) {
       const base = chooseBranch(spec.branchName, git.lookBranch).branch;
-      const extra = { spec: { identifier: spec.identifier, title: spec.title, description: spec.description }, notes: await readNotes() };
-      work = await implement(toImplement, kit, deps, isStopped, { base, extra });
+      work = await implement(toImplement, kit, deps, isStopped, { base, extra: await loadExtra() });
     }
   } catch (err) {
     error = true;
