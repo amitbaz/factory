@@ -4,7 +4,7 @@ import { runTicket, payloadSchema, type RunDeps, type RunState } from "../src/ru
 import type { Activity } from "../src/agent-session.ts";
 import type { State, Ticket } from "../src/linear.ts";
 import { describeError } from "../src/safe-error.ts";
-import { TRIAGE_DISCLAIMER, type TriageResult } from "../src/triage.ts";
+import { TRIAGE_DISCLAIMER, type TriageResult } from "../src/stations/triage.ts";
 
 const ME = "app-user";
 const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };

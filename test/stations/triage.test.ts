@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isTriagedReady, latestBrief, latestProposalOrBrief, TRIAGE_BRANCH, TRIAGE_DISCLAIMER, triage, triageComment, triageSchema, type TriageResult } from "../src/triage.ts";
-import type { Ticket } from "../src/linear.ts";
-import type { Kit, RunDeps } from "../src/run.ts";
+import { isTriagedReady, latestBrief, latestProposalOrBrief, TRIAGE_BRANCH, TRIAGE_DISCLAIMER, triage, triageComment, triageSchema, type TriageResult } from "../../src/stations/triage.ts";
+import type { Ticket } from "../../src/linear.ts";
+import type { AgentInput, GitDeps, Kit, Linear } from "../../src/foreman.ts";
 
 const results: TriageResult[] = [
   { status: "ready", brief: "## Agent Brief\nDo it." },
@@ -130,7 +130,7 @@ const makeTicket = (labels: Ticket["labels"] = []): Ticket => ({
   branchName: "eng-1-add-feature", delegateId: "app", parent: null, blockers: [], state, teamStates: [state], labels, comments: [],
 });
 
-const makeHarness = (result: TriageResult, overrides: Partial<RunDeps["linear"]> = {}) => {
+const makeHarness = (result: TriageResult, overrides: Partial<Linear> = {}) => {
   const calls: { method: string; args: unknown[] }[] = [];
   const logs: string[] = [];
   const prompts: string[] = [];
@@ -140,11 +140,11 @@ const makeHarness = (result: TriageResult, overrides: Partial<RunDeps["linear"]>
     removeLabel: async (issueId: string, labelId: string) => { calls.push({ method: "removeLabel", args: [issueId, labelId] }); },
     getTicket: async (issueId: string) => { calls.push({ method: "getTicket", args: [issueId] }); return freshTicket; },
     ...overrides,
-  } as unknown as RunDeps["linear"];
+  } as unknown as Linear;
   const prepared: unknown[][] = [];
   const git = {
     prepareBranch: async (...args: unknown[]) => { prepared.push(args); return "factory-triage"; },
-  } as unknown as RunDeps["git"];
+  } as unknown as GitDeps;
   const kit: Kit = {
     me: "app",
     messages: [],
@@ -154,7 +154,7 @@ const makeHarness = (result: TriageResult, overrides: Partial<RunDeps["linear"]>
       return agent(undefined as never);
     },
   };
-  const runTriage: RunDeps["runTriage"] = async () => result;
+  const runTriage = async (_a: AgentInput): Promise<TriageResult> => result;
   return { calls, logs, prompts, prepared, freshTicket, kit, deps: { git, linear, runTriage } };
 };
 

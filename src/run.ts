@@ -8,8 +8,8 @@ import {
 import type { DispatchPayload } from "./github-app.ts";
 import { pickStates } from "./linear.ts";
 import { decideOutcome, type Outcome, type resultSchema } from "./outcome.ts";
-import { implement, type Work } from "./implement.ts";
-import { isTriagedReady, triage, type TriageResult } from "./triage.ts";
+import { implement, type Work } from "./stations/implement.ts";
+import { isTriagedReady, triage, type TriageResult } from "./stations/triage.ts";
 import { createWatch } from "./watch.ts";
 
 export {

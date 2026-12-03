@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildMergePrompt, buildPlanPrompt, buildPrompt, setupCommand } from "../src/prompt.ts";
-import { TRIAGE_DISCLAIMER } from "../src/triage.ts";
+import { TRIAGE_DISCLAIMER } from "../src/stations/triage.ts";
 import type { Ticket } from "../src/linear.ts";
 
 const state = { id: "s", name: "Todo", type: "unstarted", position: 0 };

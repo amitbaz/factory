@@ -1,26 +1,15 @@
 // The start role: a delegated issue with open sub-issues is a spec. This job brings the spec
 // branch up to date, picks the next wave of tickets and hands their ids to the build jobs.
-import { z } from "zod";
-import { checkConditions, forRepo, hasDesignLabel, sameRepo } from "./conditions.ts";
+import { checkConditions, forRepo, sameRepo } from "./conditions.ts";
 import { planWave } from "./graph.ts";
 import { pickStates, type Child } from "./linear.ts";
 import { chooseBranch } from "./outcome.ts";
-import { buildMergePrompt, buildPlanPrompt } from "./prompt.ts";
 import { runTicket, sessionStopped, type AgentInput, type Linear, type Payload, type RunDeps, type RunState, type SpecCarry } from "./run.ts";
 import { finishSpec, type Finish } from "./spec-finish.ts";
 import { latestOutcome, notesComment } from "./spec-text.ts";
-import { isTriagedReady } from "./triage.ts";
+import { merge, type MergeResult } from "./stations/merge.ts";
+import { plan, type PlanResult } from "./stations/plan.ts";
 import { createWatch } from "./watch.ts";
-
-export const planSchema = z.object({
-  notes: z.string().min(1), holdBack: z.array(z.object({ identifier: z.string(), reason: z.string() })),
-});
-export const mergeSchema = z.object({ unmergedReason: z.string() });
-export const PLAN_BRANCH = "factory-plan";
-export const PLAN_MODEL = "claude-sonnet-5-5";
-export const PLAN_TIMEOUT_MS = 30 * 60_000;
-export const MERGE_MODEL = "claude-opus-5-5";
-export const MERGE_TIMEOUT_MS = 60 * 60_000;
 
 // Ids only: these travel through job outputs, which the public log can show.
 export type WaveEntry = { issueId: string; identifier: string; notesCommentId: string | null };
@@ -30,8 +19,8 @@ export type StartResult =
   | { mode: "ended"; result: "done" | "stuck" | "stopped" | "failed" | "skipped" };
 
 export type SpecDeps = RunDeps & {
-  runPlan(a: AgentInput): Promise<z.infer<typeof planSchema>>;
-  runMerge(a: AgentInput): Promise<z.infer<typeof mergeSchema>>;
+  runPlan(a: AgentInput): Promise<PlanResult>;
+  runMerge(a: AgentInput): Promise<MergeResult>;
   defaultBranch: string;
 };
 
@@ -121,9 +110,7 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
       const main = `refs/remotes/origin/${deps.defaultBranch}`;
       if (!(await git.merge(choice.branch, main, `Merge ${deps.defaultBranch} into ${choice.branch}`))) {
         try {
-          deps.log("running the merger");
-          await watch.watch(choice.branch,
-            buildMergePrompt([{ branch: `origin/${deps.defaultBranch}` }], choice.branch), MERGE_TIMEOUT_MS, deps.runMerge);
+          await merge([{ branch: `origin/${deps.defaultBranch}` }], choice.branch, { log: deps.log, watch: watch.watch }, deps);
         } catch (err) { deps.log("merging the default branch", err); }
         if (watch.wasStopped()) return await ended({ kind: "stopped" });
         if (!(await git.contains(choice.branch, main)))
@@ -151,16 +138,9 @@ export async function startRun(payload: Payload, deps: SpecDeps): Promise<StartR
       let notes: string | null = null;
       try {
         const tickets = await Promise.all(wave.map((c) => linear.getTicket(c.id)));
-        // Thrown away, like triage's branch; cut from the spec branch as just pushed, so it holds the synced code.
-        await git.prepareBranch({ branch: PLAN_BRANCH, continueFrom: false, openPr: null }, choice.branch);
-        deps.log("running the planner");
-        const plan = planSchema.parse(await watch.watch(PLAN_BRANCH,
-          buildPlanPrompt(spec, tickets.map((ticket) => ({ ticket, triaged: isTriagedReady(ticket.comments, me) && !hasDesignLabel(ticket.labels) })), me),
-          PLAN_TIMEOUT_MS, deps.runPlan));
-        const held = new Set(plan.holdBack.map((h) => h.identifier));
-        wave = wave.filter((c) => !held.has(c.identifier));
-        if (wave.length === 0) wave = [graph.wave[0]];
-        notes = plan.notes;
+        const planned = await plan(spec, wave, tickets, { me, log: deps.log, watch: watch.watch }, deps, choice.branch);
+        wave = planned.wave;
+        notes = planned.notes;
       } catch (err) { deps.log("planning", err); }
       if (watch.wasStopped()) return await ended({ kind: "stopped" });
       if (notes !== null) {

@@ -6,7 +6,7 @@ import type { Pr } from "../src/outcome.ts";
 import type { Payload, RunState } from "../src/run.ts";
 import type { BuildOutcome } from "../src/spec-build.ts";
 import type { SpecDeps } from "../src/spec-start.ts";
-import { TRIAGE_DISCLAIMER, type TriageResult } from "../src/triage.ts";
+import { TRIAGE_DISCLAIMER, type TriageResult } from "../src/stations/triage.ts";
 
 export const ME = "app-user";
 export const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };

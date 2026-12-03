@@ -4,12 +4,12 @@ import { z } from "zod";
 import { hasDesignLabel } from "./conditions.ts";
 import { pickStates } from "./linear.ts";
 import { chooseBranch, decideOutcome, type Outcome, type WontfixWhy } from "./outcome.ts";
-import { implement, type Work } from "./implement.ts";
+import { implement, type Work } from "./stations/implement.ts";
 import { leaveInProgress, sessionStopped, workflowNote, type Kit, type Payload, type RunState } from "./run.ts";
 import type { SpecDeps, WaveEntry } from "./spec-start.ts";
 import type { PromptExtra } from "./prompt.ts";
 import { notesText, outcomeComment, type OutcomeKind } from "./spec-text.ts";
-import { isTriagedReady, triage } from "./triage.ts";
+import { isTriagedReady, triage } from "./stations/triage.ts";
 import { createWatch } from "./watch.ts";
 
 // Ids and a fixed kind only: this is the build job's artifact.

@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { planWave } from "./graph.ts";
 import { pickStates, type Child } from "./linear.ts";
 import { chooseBranch } from "./outcome.ts";
-import { buildMergePrompt } from "./prompt.ts";
 import { leaveInProgress, sessionStopped, type Payload, type RunState, type SpecCarry } from "./run.ts";
 import { buildOutcomeSchema, type BuildOutcome } from "./spec-build.ts";
 import { finishSpec, type Finish } from "./spec-finish.ts";
-import { MERGE_TIMEOUT_MS, mergeSchema, oursOf, type SpecDeps, type WaveEntry } from "./spec-start.ts";
+import { oursOf, type SpecDeps, type WaveEntry } from "./spec-start.ts";
 import { mergeMessage, outcomeComment } from "./spec-text.ts";
+import { merge } from "./stations/merge.ts";
 import { createWatch } from "./watch.ts";
 
 // One file per builder. A builder that crashed left none, and an unreadable one counts the same:
@@ -96,10 +96,8 @@ export async function mergeWave(
     if (built.length === 1) await git.merge(choice.branch, built[0].branchName, mergeMessage(built[0]));
     if (built.length >= 2) {
       try {
-        deps.log("running the merger");
         const items = built.map((c) => ({ branch: c.branchName, identifier: c.identifier, id: c.id }));
-        const r = mergeSchema.parse(
-          await watch.watch(choice.branch, buildMergePrompt(items, choice.branch), MERGE_TIMEOUT_MS, deps.runMerge));
+        const r = await merge(items, choice.branch, { log: deps.log, watch: watch.watch }, deps);
         if (r.unmergedReason) unmergedReason = r.unmergedReason;
       } catch (err) { deps.log("merging the wave", err); } // What it merged before the error still counts.
       if (watch.wasStopped()) return await stop();

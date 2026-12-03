@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { implement } from "../src/implement.ts";
-import type { Ticket } from "../src/linear.ts";
-import type { Kit, RunDeps } from "../src/run.ts";
+import { implement } from "../../src/stations/implement.ts";
+import type { Ticket } from "../../src/linear.ts";
+import type { GitDeps, Kit } from "../../src/foreman.ts";
 
 const state = { id: "s", name: "Todo", type: "unstarted", position: 0 };
 const ticket: Ticket = {
@@ -24,7 +24,7 @@ for (const merged of [true, false]) test(`implement on a spec branch: an existin
     track: async (b: string) => { calls.push(`track:${b}`); },
     // From the prepared start the factory's own merge would count too; the agent added 1 after it.
     countCommits: async (start: string | null) => start === "start" ? (merged ? 7 : 1) : start === "merged-tip" ? 1 : 3,
-  } as unknown as RunDeps["git"];
+  } as unknown as GitDeps;
   const kit: Kit = {
     me: "app", messages: [], log: () => {},
     watch: async (_b, p) => { prompt = p; return { status: "blocked", question: "q" } as never; },

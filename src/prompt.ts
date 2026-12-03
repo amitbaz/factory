@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Ticket } from "./linear.ts";
 import { SafeError } from "./safe-error.ts";
-import { latestBrief, latestProposalOrBrief } from "./triage.ts";
+import { latestBrief, latestProposalOrBrief } from "./stations/triage.ts";
 
 const sh = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
