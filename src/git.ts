@@ -146,7 +146,7 @@ export function createGit(c: GitConfig, gh: Gh): RunDeps["git"] {
       git(args, env);
     },
     async dispatch(payload) {
-      gh(["--method", "POST", `repos/${c.repo}/dispatches`], { event_type: "factory-ticket", client_payload: payload });
+      gh(["--method", "POST", `repos/${c.repo}/dispatches`], { event_type: "factory-run", client_payload: payload });
     },
     async countCommits(start, branch) {
       return Number(git(["rev-list", "--count", `${start ?? `refs/remotes/origin/${c.defaultBranch}`}..refs/heads/${branch}`]));

@@ -1,16 +1,13 @@
-# This repository's copy of examples/factory.yml, so the factory works on itself.
-# factory.yml is the reusable workflow here, hence the other file name; the local
-# path keeps a fork on its own code.
-name: Factory ticket
+name: Factory
 on:
   repository_dispatch:
-    types: [factory-ticket]
+    types: [factory-run]
 permissions:
   contents: write
   pull-requests: write
 jobs:
   factory:
-    uses: ./.github/workflows/factory.yml
+    uses: amitbaz/factory/.github/workflows/run.yml@main
     secrets:
       LINEAR_CLIENT_ID: ${{ secrets.LINEAR_CLIENT_ID }}
       LINEAR_CLIENT_SECRET: ${{ secrets.LINEAR_CLIENT_SECRET }}

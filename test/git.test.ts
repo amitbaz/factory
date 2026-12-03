@@ -181,7 +181,7 @@ test("git: deleteRemote pushes an empty source with the push's auth; dispatch po
     (args, input) => { seen.push(args, input); return ""; });
   const p = { issueId: "i", issueIdentifier: "A-1", sessionId: "s", requestedAt: "2026-12-01T10:00:00.000Z" };
   await git.dispatch(p);
-  assert.deepEqual(seen, [["--method", "POST", "repos/acme/app/dispatches"], { event_type: "factory-ticket", client_payload: p }]);
+  assert.deepEqual(seen, [["--method", "POST", "repos/acme/app/dispatches"], { event_type: "factory-run", client_payload: p }]);
 });
 
 test("muted: nothing is written while it runs, and writing is restored after a rejection", async () => {

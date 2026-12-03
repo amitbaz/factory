@@ -57,7 +57,7 @@ test("the dispatch uses the installation token and sends only the payload", asyn
   await createGitHubApp("123", pem, fetchFn).dispatch("acme/app", payload);
   assert.equal(reqs.length, 3);
   assert.equal(hdr(reqs[2]).Authorization, "Bearer ghs_tok");
-  assert.deepEqual(JSON.parse(String(reqs[2].init.body)), { event_type: "factory-ticket", client_payload: payload });
+  assert.deepEqual(JSON.parse(String(reqs[2].init.body)), { event_type: "factory-run", client_payload: payload });
   for (const r of reqs) {
     assert.equal(hdr(r)["User-Agent"], "factory");
     assert.equal(hdr(r).Accept, "application/vnd.github+json");
