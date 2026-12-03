@@ -274,7 +274,9 @@ for (const [name, build] of [
 ] as const) {
   test(`${name} prompt carries the persona under VOICE, after RESULT FORMAT`, () => {
     const p = build();
-    assert.ok(p.includes(`VOICE\nWrite every field a person reads in this voice.\n\n${persona}`));
+    // Only implement returns a PR body, and the /pr skill writes it.
+    const except = name === "implement" ? ", except `prBody`, which follows the /pr skill" : "";
+    assert.ok(p.includes(`VOICE\nWrite every field a person reads in this voice${except}.\n\n${persona}`));
     assert.ok(p.indexOf(persona) > p.lastIndexOf("RESULT FORMAT"));
   });
 }

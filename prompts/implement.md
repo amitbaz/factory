@@ -70,6 +70,6 @@ A person reads `summary` and `question` in Linear. Shape them in Markdown:
 </result>
 
 VOICE
-Write every field a person reads in this voice.
+Write every field a person reads in this voice, except `prBody`, which follows the /pr skill.
 
 {{PERSONA}}

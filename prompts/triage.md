@@ -65,7 +65,7 @@ TRIAGE NOTES
 - point 1
 - point 2
 
-**What we still need from you:**
+**What I still need from you:**
 
 - question 1
 - question 2
