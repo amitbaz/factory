@@ -25,6 +25,8 @@ export const SPEC_BRANCH = "amy/spec-1";
 export const uuid = (n: number) => `5f0c7a52-6f0e-4c6e-9b8b-0d7f0b8f1a${String(n).padStart(2, "0")}`;
 export const SPEC_ID = uuid(1);
 export const SESSION_ID = uuid(99);
+// A spec ticket as voice.ts refers to it: SPEC-n and its Linear url.
+export const specRef = (n: number) => ({ identifier: `SPEC-${n}`, url: `https://linear.app/acme/issue/SPEC-${n}` });
 
 export const payload: Payload = {
   issueId: SPEC_ID, issueIdentifier: "SPEC-1", sessionId: SESSION_ID, requestedAt: "2026-12-01T09:59:00.000Z",
@@ -39,7 +41,7 @@ export function specWorld() {
   const saved: RunState[] = [];
   const timers = new Set<{ ms: number; next: number; fn: () => void }>();
   const ticket = (n: number, o: Partial<Ticket> = {}): Ticket => ({
-    id: uuid(n), identifier: `SPEC-${n}`, title: `Ticket ${n}`, description: `Do ${n}.`, url: "u",
+    id: uuid(n), identifier: `SPEC-${n}`, title: `Ticket ${n}`, description: `Do ${n}.`, url: specRef(n).url,
     branchName: `amy/spec-${n}`, delegateId: null, parent: { id: SPEC_ID, identifier: "SPEC-1", url: "", delegateId: ME, stateType: "unstarted" },
     blockers: [], state: TODO, teamStates: ALL, labels: [],
     comments: [{ author: "factory", authorId: ME, authorUrl: null, body: `${TRIAGE_HEADER}\n\n## Agent Brief\nDo it.`, createdAt: "2026-12-01T09:00:00.000Z" }], ...o,

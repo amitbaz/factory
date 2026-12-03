@@ -6,6 +6,7 @@ import { leaveInProgress, sessionStopped, type Payload, type RunState, type Spec
 import { pickStates, type Child } from "../../linear.ts";
 import { chooseBranch } from "../../outcome.ts";
 import { merge } from "../../stations/merge.ts";
+import { FAILED, mergedNext } from "../../voice.ts";
 import { createWatch } from "../../watch.ts";
 import { buildOutcomeSchema, type BuildOutcome } from "./build.ts";
 import { finishSpec, type Finish } from "./finish.ts";
@@ -75,7 +76,7 @@ export async function mergeWave(
   deps.state.write(state);
   try {
     // Cancelled in GitHub: this job still runs, but only to restore, like a cancelled single ticket.
-    if (cancelled) return await failed("The run was cancelled.");
+    if (cancelled) return await failed(FAILED.cancelled);
     if (specStopped(spec, session)) return await stop();
 
     // A builder that set its ticket aside, or was stopped by a person moving it, already restored it.
@@ -85,14 +86,14 @@ export async function mergeWave(
       setAside.add(c.id);
       if (!outcome.has(c.id)) {
         await bestEffort("posting the outcome",
-          linear.postComment(c.id, outcomeComment("failed", "The builder job ended without a result.")));
+          linear.postComment(c.id, outcomeComment("failed", FAILED.builderNoResult)));
       }
     }
 
     choice = chooseBranch(spec.branchName, git.lookBranch);
     await git.track(choice.branch);
     for (const c of built) await git.track(c.branchName);
-    let unmergedReason = "Its branch could not be merged into the spec branch.";
+    let unmergedReason = FAILED.notMerged;
     if (built.length === 1) await git.merge(choice.branch, built[0].branchName, mergeMessage(built[0]));
     if (built.length >= 2) {
       try {
@@ -117,7 +118,7 @@ export async function mergeWave(
       pushed = true;
     } catch (err) {
       deps.log("pushing", err);
-      return await failed("The merged tickets could not be pushed.");
+      return await failed(FAILED.mergedPushFailed);
     }
     for (const c of done) await bestEffort("deleting a ticket branch", git.deleteRemote(c.branchName));
 
@@ -125,10 +126,7 @@ export async function mergeWave(
     if (graph.done) return await ended({ kind: "done" });
     if (graph.wave.length === 0) return await ended({ kind: "stuck", graph });
 
-    const names = (cs: Child[]) => cs.map((c) => c.identifier).join(", ");
-    await bestEffort("posting the wave", linear.postActivity(sessionId, {
-      type: "thought", body: [done.length ? `Merged ${names(done)}.` : "", `Next: ${names(graph.wave)}.`].filter(Boolean).join(" "),
-    }));
+    await bestEffort("posting the wave", linear.postActivity(sessionId, { type: "thought", body: mergedNext(done, graph.wave) }));
     // Ids only, and the original request time: later stops and moves are compared with it.
     await git.dispatch({
       issueId, issueIdentifier: payload.issueIdentifier, sessionId, requestedAt,
@@ -139,6 +137,6 @@ export async function mergeWave(
     return "wave";
   } catch (err) {
     deps.log("the run", err);
-    return failed("The run ended with an error.");
+    return failed(FAILED.runError);
   }
 }

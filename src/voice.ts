@@ -45,7 +45,7 @@ export const started = (o: { triageFirst: boolean }) => o.triageFirst
 
 export const TRIAGED_IMPLEMENTING = "Triage is done and the brief is on the ticket. Moving on to the code.";
 
-// The spec line puts the ticket's identifier in front of this.
+// The spec line puts `${ref(ticket)}: ` in front of this.
 export const stillWorking = (minutes: number) => `Still working, ${minutes} minutes in.`;
 
 export const SPEC_STARTED = "On it. I'll build the spec in waves and post each one as it starts.";

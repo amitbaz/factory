@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildTicket } from "../../../src/lines/ship-spec/build.ts";
 import { notesComment, outcomeComment } from "../../../src/lines/ship-spec/text.ts";
-import { WORKFLOW_NOTE } from "../../../src/voice.ts";
-import { HOSTILE, IN_PROGRESS, ME, SPEC_BRANCH, SPEC_ID, TODO, payload, specWorld, uuid } from "./fakes.ts";
+import { FAILED, WONTFIX_TEXT, WORKFLOW_NOTE, ref, stillWorking } from "../../../src/voice.ts";
+import { HOSTILE, IN_PROGRESS, ME, SPEC_BRANCH, SPEC_ID, TODO, payload, specRef, specWorld, uuid } from "./fakes.ts";
 
 const p = { ...payload, spec: { priorStateId: "todo", setAside: [] } };
 const entry = { issueId: uuid(2), identifier: "SPEC-2", notesCommentId: "n1" };
@@ -119,18 +119,16 @@ test("blocked or failed: comment, restored, set-aside", async () => {
   const f = building();
   f.w.implement = async () => { throw new Error("secret"); };
   assert.deepEqual(await buildTicket(p, entry, f.deps), outcome("set-aside"));
-  assert.equal(f.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("failed", "The run ended with an error."));
+  assert.equal(f.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("failed", FAILED.runError));
   assert.deepEqual(f.w.calls.slice(-4), [`push:${T2}`, "state:SPEC-2:todo", "comment:SPEC-2", "save:SPEC-2:true"]);
 });
 
 test("triage human or wontfix: their own labels; already-implemented and cannot-reproduce read apart from rejected", async () => {
   const cases = [
     [{ status: "human", brief: "## Agent Brief\n\nB.", reason: "Needs a designer." }, outcomeComment("human", "Needs a designer.")],
-    [{ status: "wontfix", why: "rejected", explanation: "Out of scope." }, outcomeComment("wontfix", "Rejected.\n\nOut of scope.")],
-    [{ status: "wontfix", why: "already-implemented", explanation: "Billing does it." }, outcomeComment("wontfix",
-      "Already implemented: no work is needed. Close this ticket or take it out of the spec.\n\nBilling does it.")],
-    [{ status: "wontfix", why: "cannot-reproduce", explanation: "Tried it; works." }, outcomeComment("wontfix",
-      "Could not reproduce. Add steps that reproduce it, or close this ticket or take it out of the spec.\n\nTried it; works.")],
+    [{ status: "wontfix", why: "rejected", explanation: "Out of scope." }, outcomeComment("wontfix", `${WONTFIX_TEXT.rejected}\n\nOut of scope.`)],
+    [{ status: "wontfix", why: "already-implemented", explanation: "Billing does it." }, outcomeComment("wontfix", `${WONTFIX_TEXT["already-implemented"]}\n\nBilling does it.`)],
+    [{ status: "wontfix", why: "cannot-reproduce", explanation: "Tried it; works." }, outcomeComment("wontfix", `${WONTFIX_TEXT["cannot-reproduce"]}\n\nTried it; works.`)],
   ] as const;
   for (const [result, body] of cases) {
     const t = building();
@@ -148,7 +146,7 @@ test("push refused for a workflow change: failed comment says why and carries th
   b.w.workflowPatch = "--- a/.github/workflows/ci.yml";
   assert.deepEqual(await buildTicket(p, entry, b.deps), outcome("set-aside"));
   const body = b.w.tickets[uuid(2)].comments.at(-1)!.body;
-  assert.ok(body.startsWith(outcomeComment("failed", `The commits could not be pushed.\n\n${WORKFLOW_NOTE}`)));
+  assert.ok(body.startsWith(outcomeComment("failed", `${FAILED.pushFailed}\n\n${WORKFLOW_NOTE}`)));
   assert.ok(body.endsWith("```diff\n--- a/.github/workflows/ci.yml\n```"));
 });
 
@@ -251,4 +249,20 @@ test("outcome file holds ids and a fixed kind only", async () => {
   const json = JSON.stringify(t.w.outcomes);
   for (const part of HOSTILE.split(/\s+/)) assert.ok(!json.includes(part), part);
   assert.match(json, /^[\w\-":,{}\[\]. ]*$/);
+});
+
+test("a wontfix comment starts with its header and the fixed reason", async () => {
+  const t = building();
+  t.w.tickets[uuid(2)].comments = [];
+  t.w.triage = async () => ({ status: "wontfix", why: "cannot-reproduce", explanation: "Tried it; works." });
+  await buildTicket(p, entry, t.deps);
+  assert.ok(t.w.tickets[uuid(2)].comments.at(-1)!.body.startsWith(`*Won't do*\n\n${WONTFIX_TEXT["cannot-reproduce"]}`));
+});
+
+test("progress thoughts name the ticket by its reference", async () => {
+  const t = building();
+  t.w.implement = async () => { await t.w.advance(10 * MIN); return { status: "done", prTitle: "T", prBody: "B", summary: "Built it." }; };
+  await buildTicket(p, entry, t.deps);
+  const thought = t.w.activities.find((a) => a.type === "thought" && a.body.includes(stillWorking(9)));
+  assert.equal(thought?.body, `${ref(specRef(2))}: ${stillWorking(9)}`);
 });
