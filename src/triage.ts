@@ -23,6 +23,11 @@ export type TriageResult = z.infer<typeof triageSchema>;
 const BRIEF_HEAD = "## Agent Brief";
 const PROPOSAL_HEAD = "## Design Proposal";
 const HUMAN_HEAD = "## Human Brief";
+const WONTFIX_HEAD: Record<WontfixWhy, string> = {
+  "already-implemented": "Already implemented.",
+  rejected: "Rejected.",
+  "cannot-reproduce": "Could not reproduce.",
+};
 
 // Normalize the leading heading so comment detection is exact even if the model reuses "## Agent Brief".
 const withHeading = (head: string, body: string) => {
@@ -32,12 +37,6 @@ const withHeading = (head: string, body: string) => {
 
 const summaryOf = (brief: string) =>
   /\*\*Summary:\*\*[^\S\r\n]*(.+)/.exec(brief)?.[1]?.trim() || "Review the proposed design on the ticket.";
-
-const WONTFIX_HEAD: Record<WontfixWhy, string> = {
-  "already-implemented": "Already implemented.",
-  rejected: "Rejected.",
-  "cannot-reproduce": "Could not reproduce.",
-};
 
 export function triageComment(r: TriageResult): string {
   const body = r.status === "ready" ? withHeading(BRIEF_HEAD, r.brief)
