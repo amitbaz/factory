@@ -130,6 +130,7 @@ const makeTicket = (labels: Ticket["labels"] = []): Ticket => ({
 const makeHarness = (result: TriageResult, overrides: Partial<RunDeps["linear"]> = {}) => {
   const calls: { method: string; args: unknown[] }[] = [];
   const logs: string[] = [];
+  const prompts: string[] = [];
   const freshTicket = makeTicket();
   const linear = {
     postComment: async (issueId: string, body: string) => { calls.push({ method: "postComment", args: [issueId, body] }); return "c1"; },
@@ -144,10 +145,13 @@ const makeHarness = (result: TriageResult, overrides: Partial<RunDeps["linear"]>
     me: "app",
     messages: [],
     log: (step: string) => { logs.push(step); },
-    watch: async <T>(_branch: string, _prompt: string, _limitMs: number, agent: (a: never) => Promise<T>) => agent(undefined as never),
+    watch: async <T>(_branch: string, prompt: string, _limitMs: number, agent: (a: never) => Promise<T>) => {
+      prompts.push(prompt);
+      return agent(undefined as never);
+    },
   };
   const runTriage: RunDeps["runTriage"] = async () => result;
-  return { calls, logs, freshTicket, kit, deps: { git, linear, runTriage } };
+  return { calls, logs, prompts, freshTicket, kit, deps: { git, linear, runTriage } };
 };
 
 test("triage coerces ready to propose when design label is present and removes the design label", async () => {
@@ -187,4 +191,18 @@ test("triage ready posts Agent Brief and re-reads getTicket", async () => {
   assert.ok(posted);
   assert.ok((posted.args[1] as string).startsWith(`${TRIAGE_DISCLAIMER}\n\n## Agent Brief\n\n`));
   assert.deepEqual(calls.filter((c) => c.method === "getTicket"), [{ method: "getTicket", args: ["i1"] }]);
+});
+
+test("triage forwards the spec and wave notes into its prompt; without them it says so", async () => {
+  const withExtra = makeHarness({ status: "ready", brief: "## Agent Brief\nDo the work." });
+  await triage(makeTicket(), withExtra.kit, withExtra.deps, {
+    extra: { spec: { identifier: "ENG-0", title: "The spec", description: "Build it all." }, notes: "Call it blockedOn." },
+  });
+  assert.ok(withExtra.prompts[0].includes("SPEC\nIdentifier: ENG-0\nTitle: The spec\n\nDescription:\nBuild it all.\n"));
+  assert.ok(withExtra.prompts[0].includes("WAVE NOTES\nCall it blockedOn.\n"));
+
+  const without = makeHarness({ status: "ready", brief: "## Agent Brief\nDo the work." });
+  await triage(makeTicket(), without.kit, without.deps);
+  assert.ok(without.prompts[0].includes("SPEC\nNo spec.\n"));
+  assert.ok(without.prompts[0].includes("WAVE NOTES\nNo wave notes.\n"));
 });

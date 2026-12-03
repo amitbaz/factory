@@ -137,6 +137,8 @@ New, in `prompts/`, filled in by `src/prompt.ts` and passed inline like today's:
 
 `implement.md` gains a SPEC section (title, description) and a WAVE NOTES section, both data, with one rule: the ticket (or its brief) is the work; the spec and notes are context, and the notes' names are binding.
 
+`triage.md` gets the same SPEC and WAVE NOTES sections, so a sub-ticket is triaged with the spec and the notes the builder will see; the build job reads the notes once and gives both stations the same values.
+
 ## Linear
 
 New reads: a ticket's parent, the spec's sub-issues with their state and sort order, and each ticket's blockers (`inverseRelations`, type `blocks`). No new writes beyond today's (state, comment, activity, delegate), and no new scopes.
