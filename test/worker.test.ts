@@ -4,6 +4,7 @@ import worker, { withTimeout, type Env } from "../src/worker.ts";
 import { createLinear, type Gql } from "../src/linear.ts";
 import type { DispatchPayload } from "../src/github-app.ts";
 import { SafeError } from "../src/safe-error.ts";
+import { DISPATCH_FAILED, MISSING, NOT_A_TICKET, appNotInstalled, cantStartYet, dispatched } from "../src/voice.ts";
 import { sign } from "./sign.ts";
 
 const NOW = 1_800_000_000_000;
@@ -108,7 +109,7 @@ test("a session without an issue gets a plain answer and no dispatch", async () 
   const s = setup();
   const res = await post(event({ agentSession: { id: "sess", issueId: null } }), s.deps);
   assert.equal(res.status, 200);
-  assert.deepEqual(s.activities, [{ type: "response", body: "I only work on tickets for now" }]);
+  assert.deepEqual(s.activities, [{ type: "response", body: NOT_A_TICKET }]);
   assert.equal(s.dispatches.length, 0);
 });
 
@@ -118,18 +119,15 @@ test("unmet conditions get an elicitation listing every missing item", async () 
   assert.equal(res.status, 200);
   assert.equal(s.activities.length, 1);
   assert.equal(s.activities[0].type, "elicitation");
-  for (const m of [
-    "Delegate the ticket to this app.", "Move the ticket to Todo, Backlog or Triage.",
-    "Add a repo label such as repo:owner/name.",
-  ]) assert.ok(s.activities[0].body.includes(m), m);
+  assert.equal(s.activities[0].body, cantStartYet([MISSING.delegate, MISSING.state, MISSING.repoLabel]));
   assert.equal(s.dispatches.length, 0);
 });
 
 test("a reply while the ticket is In Progress says the run did not get it and dispatches nothing", async () => {
   const s = setup({ issue: { state: { id: "s2", name: "In Progress", type: "started", position: 1 } } });
   await post(event({ action: "prompted", agentActivity: { signal: null } }), s.deps);
-  assert.match(s.activities[0].body, /it did not get this message; moving the ticket would stop it/);
-  assert.doesNotMatch(s.activities[0].body, /Move the ticket to Todo, Backlog or Triage/);
+  assert.equal(s.activities[0].body, cantStartYet([MISSING.started]));
+  assert.ok(!s.activities[0].body.includes(MISSING.state));
   assert.equal(s.dispatches.length, 0);
 });
 
@@ -147,7 +145,7 @@ test("all met: one dispatch with exactly four keys, then a thought", async () =>
   assert.equal(s.dispatches[0].repo, "acme/app");
   assert.deepEqual(Object.keys(s.dispatches[0].payload).sort(), ["issueId", "issueIdentifier", "requestedAt", "sessionId"]);
   assert.deepEqual(s.dispatches[0].payload, { issueId: "iss", issueIdentifier: "ENG-1", sessionId: "sess", requestedAt: CREATED_AT });
-  assert.deepEqual(s.activities, [{ type: "thought", body: "Asked acme/app to start." }]);
+  assert.deepEqual(s.activities, [{ type: "thought", body: dispatched("acme/app") }]);
 });
 
 test("not-installed names the repo in an elicitation", async () => {
@@ -155,7 +153,7 @@ test("not-installed names the repo in an elicitation", async () => {
   const res = await post(event(), s.deps);
   assert.equal(res.status, 200);
   assert.equal(s.activities[0].type, "elicitation");
-  assert.ok(s.activities[0].body.includes("acme/app"));
+  assert.equal(s.activities[0].body, appNotInstalled("acme/app"));
 });
 
 test("a dispatch that throws says reply to try again, with 200, and logs no message", async () => {
@@ -163,8 +161,7 @@ test("a dispatch that throws says reply to try again, with 200, and logs no mess
   const res = await post(event(), s.deps);
   assert.equal(res.status, 200);
   assert.equal(s.activities[0].type, "error");
-  assert.ok(s.activities[0].body.includes("reply to try again"));
-  assert.ok(!/nothing was started/i.test(s.activities[0].body), "must not claim the outcome");
+  assert.equal(s.activities[0].body, DISPATCH_FAILED);
   assert.ok(!s.activities[0].body.includes("GH-TOKEN-LEAK"));
   assert.ok(!JSON.stringify((console.error as unknown as { mock: { calls: unknown[] } }).mock.calls).includes("GH-TOKEN-LEAK"));
 });
@@ -174,7 +171,7 @@ test("a ticket lookup that throws is treated the same way", async () => {
   const res = await post(event(), s.deps);
   assert.equal(res.status, 200);
   assert.equal(s.activities[0].type, "error");
-  assert.ok(s.activities[0].body.includes("reply to try again"));
+  assert.equal(s.activities[0].body, DISPATCH_FAILED);
   assert.ok(!JSON.stringify((console.error as unknown as { mock: { calls: unknown[] } }).mock.calls).includes("TOP-SECRET-TEXT"));
   assert.equal(s.dispatches.length, 0);
 });
@@ -232,11 +229,12 @@ test("a GraphQL error message from Linear never reaches the log", async () => {
 
 test("a ticket under a spec with an open blocker is refused with the blockers sentence", async () => {
   const s = setup({ issue: {
-    parent: { id: "p", identifier: "ENG-9", delegate: null, state: { type: "unstarted" } },
-    inverseRelations: { nodes: [{ type: "blocks", issue: { id: "b", identifier: "ENG-2", state: { type: "unstarted" } } }] },
+    parent: { id: "p", identifier: "ENG-9", url: "https://linear.app/x/issue/ENG-9", delegate: null, state: { type: "unstarted" } },
+    inverseRelations: { nodes: [{ type: "blocks", issue: { id: "b", identifier: "ENG-2", url: "https://linear.app/x/issue/ENG-2", state: { type: "unstarted" } } }] },
   } });
   await post(event(), s.deps);
   assert.equal(s.dispatches.length, 0);
   assert.equal(s.activities[0].type, "elicitation");
-  assert.ok(s.activities[0].body.includes("Finish its blockers first (ENG-2), or delegate the spec ENG-9 to build them together."));
+  assert.equal(s.activities[0].body, cantStartYet([MISSING.blockers(
+    [{ identifier: "ENG-2", url: "https://linear.app/x/issue/ENG-2" }], { identifier: "ENG-9", url: "https://linear.app/x/issue/ENG-9" })]));
 });

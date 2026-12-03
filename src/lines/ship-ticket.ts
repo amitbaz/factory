@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { checkConditions, hasDesignLabel, sameRepo } from "../conditions.ts";
 import {
-  CI_NOTE, PR_SETTING, leaveInProgress, sessionStopped, workflowNote,
+  leaveInProgress, sessionStopped, workflowNote,
   type AgentInput, type GitDeps, type Kit, type Linear, type PrDeps, type RunState,
 } from "../foreman.ts";
 import type { DispatchPayload } from "../github-app.ts";
@@ -9,6 +9,9 @@ import { pickStates } from "../linear.ts";
 import { decideOutcome, type Outcome, type resultSchema } from "../outcome.ts";
 import { implement, type Work } from "../stations/implement.ts";
 import { isTriagedReady, triage, type TriageResult } from "../stations/triage.ts";
+import {
+  CI_NOTE, FAILED, PR_SETTING, TRIAGED_IMPLEMENTING, closing, started,
+} from "../voice.ts";
 import { createWatch } from "../watch.ts";
 
 type Result = z.infer<typeof resultSchema>;
@@ -57,13 +60,13 @@ export async function shipTicket(
   const check = checkConditions({ ...ticket, stateType: ticket.state.type }, me);
   // Public log: fixed text only, nothing from the ticket.
   const skip = (why: string) => { deps.log(`skipped: ${why}`); return "skipped" as const; };
-  if (!check.ok) return skip(check.missing.join(" "));
+  if (!check.ok) return skip("the ticket does not meet the start conditions");
   if (!sameRepo(check.repo, deps.repo)) return skip("the repo label names another repository");
   if (await linear.leftStartedAfter(issueId, requestedAt)) return skip("this request is older than the last run's end");
   if (stoppedSince(session)) {
     try {
       await removeDelegate();
-      await linear.postActivity(sessionId, closing({ kind: "stopped" }, "", "", deps.runUrl));
+      await linear.postActivity(sessionId, closing({ kind: "stopped" }, { note: "", prUrl: "", runUrl: deps.runUrl }));
     } catch (err) {
       deps.log("reporting", err);
       return "failed"; // nothing was reported, so cleanup tries.
@@ -100,14 +103,14 @@ export async function shipTicket(
     if (inProgress) await linear.setState(issueId, inProgress.id);
     await bestEffort("adding the run link", linear.addLink(sessionId, "Run", deps.runUrl));
     await bestEffort("posting the start", linear.postActivity(sessionId,
-      { type: "thought", body: ready ? "Started." : "Started. Triaging first." }));
+      { type: "thought", body: started({ triageFirst: !ready }) }));
     let toImplement = ticket;
     if (!ready) {
       const t = await section("Triage", () => triage(ticket, kit, deps));
       if ("kind" in t) triageEnd = t;
       else {
         toImplement = t;
-        await bestEffort("posting the hand-off", linear.postActivity(sessionId, { type: "thought", body: "Triaged; implementing." }));
+        await bestEffort("posting the hand-off", linear.postActivity(sessionId, { type: "thought", body: TRIAGED_IMPLEMENTING }));
         // A stop that arrived while the brief was written must skip the implement sandbox.
         try { if (await isStopped()) stopped = true; } catch (err) { error = true; deps.log("checking Linear", err); }
       }
@@ -144,8 +147,8 @@ export async function shipTicket(
       await git.push(choice!.branch, token);
     } catch (err) {
       deps.log("pushing", err);
-      if (outcome.kind === "done") outcome = { kind: "failed", reason: "The commits could not be pushed." };
-      else note = "The partial work could not be pushed.";
+      if (outcome.kind === "done") outcome = { kind: "failed", reason: FAILED.pushFailed };
+      else note = FAILED.partialPushFailed;
       note = [note, await workflowNote(git, choice!.branch, deps.log)].filter(Boolean).join("\n\n");
     }
   }
@@ -159,7 +162,7 @@ export async function shipTicket(
         : await pr.update(choice!.openPr, { title, body }, token);
     } catch (err) {
       deps.log("opening the pull request", err);
-      outcome = { kind: "failed", reason: "The commits were pushed, but the pull request could not be opened or updated." };
+      outcome = { kind: "failed", reason: FAILED.prFailed };
       if (choice!.openPr === null && !token) outcome.reason += ` ${PR_SETTING}`;
     }
   }
@@ -171,35 +174,11 @@ export async function shipTicket(
       : state.todoStateId;
     if (to) await leaveInProgress(linear, state, to);
     if (outcome.kind === "stopped" || outcome.kind === "human" || outcome.kind === "wontfix") await removeDelegate();
-    await linear.postActivity(sessionId, closing(outcome, note, prUrl, deps.runUrl, ciNote));
+    await linear.postActivity(sessionId, closing(outcome, { note, prUrl, runUrl: deps.runUrl, ciNote }));
     deps.state.write({ ...state, reported: true });
   } catch (err) {
     deps.log("reporting", err);
     return "failed"; // reported is still false, so cleanup tries again.
   }
   return outcome.kind;
-}
-
-function closing(outcome: Outcome, note: string, prUrl: string, runUrl: string, ciNote = ""): Parameters<Linear["postActivity"]>[1] {
-  switch (outcome.kind) {
-    case "done": return { type: "response", body: [outcome.summary, prUrl, ciNote].filter(Boolean).join("\n\n") };
-    case "blocked": return { type: "elicitation", body: [outcome.question, note].filter(Boolean).join("\n\n") };
-    case "stopped": return { type: "response", body: ["Stopped. To start again, delegate this ticket to me again.", note].filter(Boolean).join(" ") };
-    case "failed": return {
-      type: "error", body: [outcome.reason, note, `Run: ${runUrl}`, "Reply to try again."].filter(Boolean).join("\n\n"),
-    };
-    case "propose": return {
-      type: "elicitation", body: `${outcome.proposal}\n\nThe full proposal is on the ticket. Reply to approve or ask for changes.`,
-    };
-    case "needs-info": return {
-      type: "elicitation", body: `${outcome.questions}\n\nMy triage notes are on the ticket. Reply to triage again.`,
-    };
-    case "human": return {
-      type: "response",
-      body: `This needs a person, so I stopped after triage: ${outcome.reason}\n\nThe brief is on the ticket. To have me implement it anyway, delegate it again and say so.`,
-    };
-    case "wontfix": return {
-      type: "response", body: `${outcome.explanation}\n\nI left the ticket open. Delegate it again if you want me to reconsider.`,
-    };
-  }
 }

@@ -4,6 +4,7 @@ import type { RunState } from "../../../src/foreman.ts";
 import { finishSpec, prBody } from "../../../src/lines/ship-spec/finish.ts";
 import { planWave } from "../../../src/lines/ship-spec/graph.ts";
 import { outcomeComment } from "../../../src/lines/ship-spec/text.ts";
+import { PR_SETTING } from "../../../src/voice.ts";
 import { IN_PROGRESS, ME, PR_URL, RUN_URL, SPEC_BRANCH, SPEC_ID, payload, specWorld, uuid } from "./fakes.ts";
 
 const state: RunState = { issueId: SPEC_ID, sessionId: payload.sessionId, todoStateId: "todo", inProgressStateId: "prog", reported: false };
@@ -61,7 +62,7 @@ test("done, the PR cannot be opened: failed, spec restored", async () => {
   t.w.fail.add("create");
   assert.equal(await finish(t, { kind: "done" }), "failed");
   assert.deepEqual(t.w.calls, [`pr:create:${SPEC_BRANCH}`, "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
-  assert.match(t.last().body, /^The commits were pushed, but the pull request could not be opened or updated\. If this is the first run/);
+  assert.ok(t.last().body.startsWith("The commits were pushed, but the pull request could not be opened or updated. ") && t.last().body.includes(PR_SETTING));
   assert.ok(t.last().body.includes(`Run: ${RUN_URL}\n\nReply to try again.`));
 });
 

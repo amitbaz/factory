@@ -1,4 +1,5 @@
 import type { AgentInput, Kit, Linear } from "./foreman.ts";
+import { stillWorking } from "./voice.ts";
 
 const MINUTE = 60_000;
 const WATCH_MS = MINUTE;
@@ -23,7 +24,7 @@ export function createWatch(o: {
     const stopProgress = o.every(PROGRESS_MS, () => {
       const minutes = Math.floor((o.now() - startedAt) / MINUTE);
       o.linear.postActivity(o.sessionId,
-        { type: "thought", body: `${o.progressPrefix ?? ""}Still working (${minutes} minutes).`, ephemeral: true },
+        { type: "thought", body: `${o.progressPrefix ?? ""}${stillWorking(minutes)}`, ephemeral: true },
       ).catch((err) => o.log("posting progress", err));
     });
     try {

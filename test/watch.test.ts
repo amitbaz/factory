@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { stillWorking } from "../src/voice.ts";
 import { createWatch } from "../src/watch.ts";
 
 const MIN = 60_000;
@@ -51,5 +52,5 @@ test("watch: a stop aborts the signal and wasStopped() is true", async () => {
 test("watch: progress after 9 minutes is an ephemeral thought with the prefix", async () => {
   const t = world();
   assert.deepEqual(await t.run(60 * MIN, 10 * MIN), { aborted: false });
-  assert.deepEqual(t.posted, [{ type: "thought", body: "ABC-2: Still working (9 minutes).", ephemeral: true }]);
+  assert.deepEqual(t.posted, [{ type: "thought", body: `ABC-2: ${stillWorking(9)}`, ephemeral: true }]);
 });

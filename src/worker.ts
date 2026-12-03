@@ -4,6 +4,7 @@ import { createGitHubApp, type DispatchPayload } from "./github-app.ts";
 import { postActivity, type Activity } from "./agent-session.ts";
 import { createLinear, getTicket, type Gql } from "./linear.ts";
 import { describeError } from "./safe-error.ts";
+import { DISPATCH_FAILED, NOT_A_TICKET, appNotInstalled, cantStartYet, dispatched as askedToStart } from "./voice.ts";
 import { parseEvent, verifySignature, type SessionEvent } from "./webhook.ts";
 
 export type Env = {
@@ -40,23 +41,17 @@ function linearFor(env: Env): Gql {
 
 const logError = (step: string, err: unknown) => console.error(`factory: ${step} failed: ${describeError(err)}`);
 
-const TRY_AGAIN: Activity = {
-  type: "error",
-  body: "Something went wrong while asking the repository to start. If no run appears, reply to try again.",
-};
+const TRY_AGAIN: Activity = { type: "error", body: DISPATCH_FAILED };
 
 async function decide(
   event: SessionEvent, gql: Gql, env: Env, deps: Deps,
 ): Promise<{ say: Activity; dispatched: boolean }> {
-  if (!event.issueId) return { say: { type: "response", body: "I only work on tickets for now" }, dispatched: false };
+  if (!event.issueId) return { say: { type: "response", body: NOT_A_TICKET }, dispatched: false };
   try {
     const ticket = await getTicket(gql, event.issueId);
     const check = checkConditions({ ...ticket, stateType: ticket.state.type }, event.appUserId);
     if (!check.ok)
-      return {
-        say: { type: "elicitation", body: `I can't start yet:\n${check.missing.map((m) => `- ${m}`).join("\n")}\nReply when that is done.` },
-        dispatched: false,
-      };
+      return { say: { type: "elicitation", body: cantStartYet(check.missing) }, dispatched: false };
     const github = deps.github ?? createGitHubApp(
       env.FACTORY_APP_ID, env.FACTORY_APP_PRIVATE_KEY, withTimeout((input, init) => fetch(input, init)));
     const result = await github.dispatch(check.repo, {
@@ -66,11 +61,8 @@ async function decide(
       requestedAt: event.createdAt,
     });
     if (result === "not-installed")
-      return {
-        say: { type: "elicitation", body: `The GitHub App is not installed on ${check.repo}. Install it there, then reply to try again.` },
-        dispatched: false,
-      };
-    return { say: { type: "thought", body: `Asked ${check.repo} to start.` }, dispatched: true };
+      return { say: { type: "elicitation", body: appNotInstalled(check.repo) }, dispatched: false };
+    return { say: { type: "thought", body: askedToStart(check.repo) }, dispatched: true };
   } catch (err) {
     logError("lookup or dispatch", err);
     return { say: TRY_AGAIN, dispatched: false };

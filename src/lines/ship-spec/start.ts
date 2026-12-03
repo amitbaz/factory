@@ -63,7 +63,7 @@ export async function startSpecWave(
   // it always ends with a message.
   if (!payload.spec) {
     const check = checkConditions({ ...spec, stateType: spec.state.type }, me);
-    if (!check.ok) return skip(check.missing.join(" "));
+    if (!check.ok) return skip("the ticket does not meet the start conditions");
     if (!sameRepo(check.repo, deps.repo)) return skip("the repo label names another repository");
     if (await linear.leftStartedAfter(issueId, requestedAt)) return skip("this request is older than the last run's end");
   } else if (!inProgress || spec.state.id !== inProgress.id) {

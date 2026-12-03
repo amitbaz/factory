@@ -6,6 +6,9 @@ import type { State, Ticket } from "../../src/linear.ts";
 import { shipTicket, type ShipTicketDeps } from "../../src/lines/ship-ticket.ts";
 import { describeError } from "../../src/safe-error.ts";
 import { TRIAGE_HEADER, type TriageResult } from "../../src/stations/triage.ts";
+import {
+  CI_NOTE, FAILED, PR_SETTING, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE, WORKFLOW_NOTE_TOO_LARGE, closing, failure, started, stillWorking,
+} from "../../src/voice.ts";
 
 const ME = "app-user";
 const TODO: State = { id: "todo", name: "Todo", type: "unstarted", position: 1 };
@@ -145,20 +148,22 @@ function world() {
 
 const BRANCH = "amy/abc-1-add-it";
 const START = ["save:false", "eyes", "state:prog", "link", "thought", `prepare:${BRANCH}`, "agent"];
-const STOPPED = "Stopped. To start again, delegate this ticket to me again.";
+// What the closing activity says, from voice.ts.
+const say = (outcome: Parameters<typeof closing>[0], o: { note?: string; prUrl?: string; ciNote?: string } = {}) =>
+  closing(outcome, { note: o.note ?? "", prUrl: o.prUrl ?? "", runUrl: RUN_URL, ciNote: o.ciNote }).body;
+const STOPPED = say({ kind: "stopped" });
 const withApp = (t: ReturnType<typeof world>, fail = false) => {
   t.deps.appToken = async () => { t.w.calls.push("mint"); if (fail) throw new Error("secret detail"); return "ghs_app"; };
 };
-const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
 
 // --- starting ---
 
-test("conditions unmet at start: skipped, no writes", async () => {
+test("conditions unmet at start: skipped, logs a fixed reason", async () => {
   const t = world();
   t.w.ticket.state = IN_PROGRESS;
   assert.equal(await t.run(), "skipped");
   assert.deepEqual(t.calls, []);
-  assert.deepEqual(t.logs, ["skipped: This ticket is In Progress or In Review. If a run is going, it did not get this message; moving the ticket would stop it. To start a new run, move the ticket to Todo and reply."]);
+  assert.deepEqual(t.logs, ["skipped: the ticket does not meet the start conditions"]);
 });
 
 test("label names another repo: skipped, no writes", async () => {
@@ -250,7 +255,7 @@ test("done: push, PR, In Review, response with the PR URL", async () => {
   const t = world();
   assert.equal(await t.run(), "done");
   assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
-  assert.equal(t.last().body, `Summary.\n\n${PR_URL}`);
+  assert.equal(t.last().body, say({ kind: "done", prTitle: "Title", prBody: "Body", summary: "Summary." }, { prUrl: PR_URL }));
   assert.deepEqual(t.saved[0], {
     issueId: payload.issueId, sessionId: payload.sessionId,
     todoStateId: "todo", inProgressStateId: "prog", reported: false,
@@ -312,7 +317,7 @@ test("blocked: push, no PR, Todo, elicitation with the question", async () => {
   t.w.agent = async () => ({ status: "blocked", question: "Which one?" });
   assert.equal(await t.run(), "blocked");
   assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "elicitation", "save:true"]);
-  assert.equal(t.last().body, "Which one?");
+  assert.equal(t.last().body, say({ kind: "blocked", question: "Which one?" }));
 });
 
 test("blocked with a failing push still asks the question and says so", async () => {
@@ -321,7 +326,7 @@ test("blocked with a failing push still asks the question and says so", async ()
   t.w.fail.add("push");
   assert.equal(await t.run(), "blocked");
   assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "elicitation", "save:true"]);
-  assert.equal(t.last().body, "Which one?\n\nThe partial work could not be pushed.");
+  assert.equal(t.last().body, say({ kind: "blocked", question: "Which one?" }, { note: FAILED.partialPushFailed }));
 });
 
 test("agent rejects: push, no PR, Todo, error with the run URL and no text from the error", async () => {
@@ -338,7 +343,7 @@ test("agent rejects and the push fails: still reported", async () => {
   t.w.agent = async () => { throw new Error("secret agent text"); };
   t.w.fail.add("push");
   assert.equal(await t.run(), "failed");
-  assert.match(t.last().body, /The partial work could not be pushed\./);
+  assert.ok(t.last().body.includes(FAILED.partialPushFailed));
   assert.doesNotMatch(t.last().body, /secret/);
 });
 
@@ -367,12 +372,11 @@ test("push throws on done: Todo, error, failed", async () => {
 test("push refused for a workflow change: error says why and carries the patch, fenced", async () => {
   const t = world();
   t.w.fail.add("push");
-  t.w.workflowPatch = "--- a/.github/workflows/ci.yml\n+  run: echo ```x```";
+  const patch = "--- a/.github/workflows/ci.yml\n+  run: echo ```x```";
+  t.w.workflowPatch = patch;
   assert.equal(await t.run(), "failed");
-  const body = t.last().body;
-  assert.match(body, /^The commits could not be pushed\.\n\nThey change files in \.github\/workflows/);
-  assert.ok(body.includes("````diff\n--- a/.github/workflows/ci.yml\n+  run: echo ```x```\n````"));
-  assert.match(body, /Reply to try again\.$/);
+  const fence = "````";
+  assert.equal(t.last().body, failure(FAILED.pushFailed, RUN_URL, `${WORKFLOW_NOTE}\n\n${fence}diff\n${patch}\n${fence}`));
 });
 
 test("push refused for a workflow change too large to show: says so, no patch", async () => {
@@ -380,7 +384,7 @@ test("push refused for a workflow change too large to show: says so, no patch", 
   t.w.fail.add("push");
   t.w.workflowPatch = "x".repeat(30_001);
   assert.equal(await t.run(), "failed");
-  assert.match(t.last().body, /too large to show here/);
+  assert.ok(t.last().body.includes(WORKFLOW_NOTE_TOO_LARGE));
   assert.doesNotMatch(t.last().body, /xxx/);
 });
 
@@ -449,7 +453,7 @@ test("stopped with a failing push: still says stopped", async () => {
   t.w.agent = async () => { t.w.session.dismissedAt = "2026-12-01T10:00:30.000Z"; return t.w.untilAborted(MIN); };
   t.w.fail.add("push");
   assert.equal(await t.run(), "stopped");
-  assert.equal(t.last().body, `${STOPPED} The partial work could not be pushed.`);
+  assert.equal(t.last().body, say({ kind: "stopped" }, { note: FAILED.partialPushFailed }));
 });
 
 test("a person moved the ticket to Done mid-run: aborted, state not changed, delegate removed", async () => {
@@ -538,7 +542,7 @@ test("a thought at least every 10 minutes, ephemeral, with minutes only", async 
   for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] <= 10 * MIN);
   for (const a of thoughts.slice(1)) {
     assert.equal(a.ephemeral, true);
-    assert.match(a.body, /^Still working \(\d+ minutes\)\.$/);
+    assert.ok(Array.from({ length: 61 }, (_, m) => stillWorking(m)).includes(a.body), a.body);
   }
 });
 
@@ -592,7 +596,7 @@ test("App: done mints once after the agent and uses the token for push and PR", 
   assert.equal(await t.run(), "done");
   assert.deepEqual(t.calls, [...START, "mint", `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
   assert.deepEqual(t.w.tokens, ["ghs_app", "ghs_app"]);
-  assert.equal(t.last().body, `Summary.\n\n${PR_URL}`);
+  assert.equal(t.last().body, say({ kind: "done", prTitle: "Title", prBody: "Body", summary: "Summary." }, { prUrl: PR_URL }));
 });
 
 test("App: an open PR is updated with the App token", async () => {
@@ -627,7 +631,7 @@ test("App: the token cannot be made: default token, PR opened, note in the respo
   assert.equal(await t.run(), "done");
   assert.deepEqual(t.w.tokens, [undefined, undefined]);
   assert.ok(t.w.logs.includes("making the App token"));
-  assert.equal(t.last().body, `Summary.\n\n${PR_URL}\n\nCI on this pull request waits for approval: the GitHub App token could not be made. Check the repository's FACTORY_APP_ID and FACTORY_APP_PRIVATE_KEY secrets, and that the App has the Pull requests (Read and write) permission, accepted on its installation. The run's log shows which failed.`);
+  assert.equal(t.last().body, say({ kind: "done", prTitle: "Title", prBody: "Body", summary: "Summary." }, { prUrl: PR_URL, ciNote: CI_NOTE }));
   assert.doesNotMatch(t.last().body, /secret detail/);
 });
 
@@ -666,7 +670,7 @@ test("already-triaged ticket skips triage", async () => {
   const t = world();
   assert.equal(await t.run(), "done");
   assert.ok(!t.calls.includes("triage"));
-  assert.equal(t.activities[0].body, "Started.");
+  assert.equal(t.activities[0].body, started({ triageFirst: false }));
 });
 
 test("triage ready: comment, re-read, implement, PR", async () => {
@@ -676,8 +680,8 @@ test("triage ready: comment, re-read, implement, PR", async () => {
   assert.deepEqual(t.calls.filter((c) => order.includes(c)), order);
   assert.ok(t.w.comments[0].startsWith(TRIAGE_HEADER));
   const thoughts = t.activities.filter((a) => a.type === "thought").map((a) => a.body);
-  assert.equal(thoughts[0], "Started. Triaging first.");
-  assert.ok(thoughts.includes("Triaged; implementing."));
+  assert.equal(thoughts[0], started({ triageFirst: true }));
+  assert.ok(thoughts.includes(TRIAGED_IMPLEMENTING));
   assert.equal(t.w.triageInput?.branch, "factory-triage");
   assert.match(t.w.triageInput!.prompt, /Please `!id` \$\(id\)/);
   assert.equal(t.w.agentInput?.branch, BRANCH);
@@ -689,13 +693,13 @@ test("triage ready: comment, re-read, implement, PR", async () => {
 
 for (const [kind, result, type, cleared, body] of [
   ["needs-info", { status: "needs-info", notes: "Notes.", questions: "Which one?" }, "elicitation", false,
-    "Which one?\n\nMy triage notes are on the ticket. Reply to triage again."],
+    say({ kind: "needs-info", questions: "Which one?" })],
   ["human", { status: "human", brief: "## Agent Brief\nBig.", reason: "It needs a design call." }, "response", true,
-    "This needs a person, so I stopped after triage: It needs a design call.\n\nThe brief is on the ticket. To have me implement it anyway, delegate it again and say so."],
+    say({ kind: "human", reason: "It needs a design call." })],
   ["wontfix", { status: "wontfix", why: "already-implemented", explanation: "It exists in billing." }, "response", true,
-    "It exists in billing.\n\nI left the ticket open. Delegate it again if you want me to reconsider."],
+    say({ kind: "wontfix", why: "already-implemented", explanation: "It exists in billing." })],
   ["wontfix", { status: "wontfix", why: "cannot-reproduce", explanation: "Tried it; works." }, "response", true,
-    "Tried it; works.\n\nI left the ticket open. Delegate it again if you want me to reconsider."],
+    say({ kind: "wontfix", why: "cannot-reproduce", explanation: "Tried it; works." })],
 ] as const) {
   test(`triage ${kind}${"why" in result ? ` (${result.why})` : ""}: comment, ${type}, state restored, nothing pushed`, async () => {
     const t = world(); untriaged(t);
@@ -865,7 +869,7 @@ test("untriaged propose from Triage: posts proposal, graduates to Backlog, keeps
   assert.equal(t.w.ticket.state, BACKLOG);
   assert.equal(t.w.ticket.delegateId, ME);
   assert.equal(t.last().type, "elicitation");
-  assert.equal(t.last().body, "We should use X.\n\nThe full proposal is on the ticket. Reply to approve or ask for changes.");
+  assert.equal(t.last().body, say({ kind: "propose", proposal: "We should use X." }));
   notImplemented(t);
   assert.equal(t.saved.at(-1)!.reported, true);
   fixedLogs(t);
@@ -883,7 +887,7 @@ test("design label overrides already-triaged Agent Brief and coerces ready to pr
   assert.equal(t.w.ticket.delegateId, ME);
   assert.equal(t.w.ticket.labels.some((l) => l.name === "design"), false);
   assert.equal(t.last().type, "elicitation");
-  assert.equal(t.last().body, "Use X.\n\nThe full proposal is on the ticket. Reply to approve or ask for changes.");
+  assert.equal(t.last().body, say({ kind: "propose", proposal: "Use X." }));
   notImplemented(t);
   fixedLogs(t);
 });
@@ -924,7 +928,7 @@ test("human started in Triage: graduates to Backlog, clears delegate before resp
   assert.equal(t.w.ticket.delegateId, null);
   assert.equal(t.last().type, "response");
   assert.ok(!t.last().body.includes("ready-for-agent"));
-  assert.equal(t.last().body, "This needs a person, so I stopped after triage: It needs a design call.\n\nThe brief is on the ticket. To have me implement it anyway, delegate it again and say so.");
+  assert.equal(t.last().body, say({ kind: "human", reason: "It needs a design call." }));
   notImplemented(t);
   fixedLogs(t);
 });
@@ -939,7 +943,7 @@ for (const why of ["rejected", "cannot-reproduce"] as const) {
     assert.equal(t.w.ticket.state, BACKLOG);
     assert.equal(t.w.ticket.delegateId, null);
     assert.equal(t.last().type, "response");
-    assert.equal(t.last().body, "Out of scope.\n\nI left the ticket open. Delegate it again if you want me to reconsider.");
+    assert.equal(t.last().body, say({ kind: "wontfix", why, explanation: "Out of scope." }));
     notImplemented(t);
     fixedLogs(t);
   });

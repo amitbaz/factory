@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildTicket } from "../../../src/lines/ship-spec/build.ts";
 import { notesComment, outcomeComment } from "../../../src/lines/ship-spec/text.ts";
+import { WORKFLOW_NOTE } from "../../../src/voice.ts";
 import { HOSTILE, IN_PROGRESS, ME, SPEC_BRANCH, SPEC_ID, TODO, payload, specWorld, uuid } from "./fakes.ts";
 
 const p = { ...payload, spec: { priorStateId: "todo", setAside: [] } };
@@ -147,7 +148,7 @@ test("push refused for a workflow change: failed comment says why and carries th
   b.w.workflowPatch = "--- a/.github/workflows/ci.yml";
   assert.deepEqual(await buildTicket(p, entry, b.deps), outcome("set-aside"));
   const body = b.w.tickets[uuid(2)].comments.at(-1)!.body;
-  assert.ok(body.startsWith(outcomeComment("failed", "The commits could not be pushed.\n\nThey change files in .github/workflows")));
+  assert.ok(body.startsWith(outcomeComment("failed", `The commits could not be pushed.\n\n${WORKFLOW_NOTE}`)));
   assert.ok(body.endsWith("```diff\n--- a/.github/workflows/ci.yml\n```"));
 });
 

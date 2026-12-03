@@ -58,7 +58,7 @@ test("fresh dispatch for a spec already In Progress: skipped, no writes", async 
   assert.deepEqual(await startSpecWave(payload, t.deps), { mode: "ended", result: "skipped" });
   assert.deepEqual(t.w.calls, []);
   assert.equal(t.w.logs.length, 1);
-  assert.match(t.w.logs[0], /^skipped: This ticket is In Progress/);
+  assert.equal(t.w.logs[0], "skipped: the ticket does not meet the start conditions");
 
   const left = specWorld();
   left.w.left = true;

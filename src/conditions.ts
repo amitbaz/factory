@@ -1,4 +1,5 @@
 import type { Ticket } from "./linear.ts";
+import { MISSING } from "./voice.ts";
 
 export type Label = { id?: string; name: string; parent: string | null };
 export type Checkable = {
@@ -38,26 +39,22 @@ export function forRepo(labels: Label[], repo: string): boolean {
 
 export const START_STATES = ["triage", "backlog", "unstarted"];
 
-// A run may be going, and moving the ticket stops it.
-const STARTED = "This ticket is In Progress or In Review. If a run is going, it did not get this message; " +
-  "moving the ticket would stop it. To start a new run, move the ticket to Todo and reply.";
-
 export function checkConditions(ticket: Checkable, appUserId: string): Check {
   const missing: string[] = [];
   const delegated = ticket.delegateId === appUserId;
-  if (!delegated) missing.push("Delegate the ticket to this app.");
-  if (delegated && ticket.stateType === "started") missing.push(STARTED);
-  else if (!START_STATES.includes(ticket.stateType)) missing.push("Move the ticket to Todo, Backlog or Triage.");
+  if (!delegated) missing.push(MISSING.delegate);
+  if (delegated && ticket.stateType === "started") missing.push(MISSING.started);
+  else if (!START_STATES.includes(ticket.stateType)) missing.push(MISSING.state);
   const repos = reposOf(ticket.labels);
-  if (repos.length === 0) missing.push("Add a repo label such as repo:owner/name.");
-  if (repos.length > 1) missing.push(`Keep only one repo label (found ${repos.length}).`);
+  if (repos.length === 0) missing.push(MISSING.repoLabel);
+  if (repos.length > 1) missing.push(MISSING.oneRepoLabel(repos.length));
   const { parent } = ticket;
   if (parent) {
     const open = ticket.blockers.filter((b) => b.stateType !== "completed" && b.stateType !== "canceled");
     if (parent.delegateId === appUserId && parent.stateType === "started")
-      missing.push(`Its spec ${parent.identifier} is being built by me, and that run will build this ticket too.`);
+      missing.push(MISSING.specBusy(parent));
     else if (open.length > 0)
-      missing.push(`Finish its blockers first (${open.map((b) => b.identifier).join(", ")}), or delegate the spec ${parent.identifier} to build them together.`);
+      missing.push(MISSING.blockers(open, parent));
   }
   if (missing.length > 0) return { ok: false, missing };
   return { ok: true, repo: repos[0] };

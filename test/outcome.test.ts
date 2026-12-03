@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { FAILED } from "../src/voice.ts";
 import { chooseBranch, decideOutcome, resultSchema, type Pr } from "../src/outcome.ts";
 
 const done = { status: "done" as const, prTitle: "T", prBody: "B", summary: "S" };
@@ -12,20 +13,19 @@ test("stop beats an error", () =>
 test("done with commits carries the result", () =>
   assert.deepEqual(decideOutcome({ ...none, result: done }), { kind: "done", prTitle: "T", prBody: "B", summary: "S" }));
 test("done without commits fails", () =>
-  assert.equal(decideOutcome({ ...none, result: done, commits: 0 }).kind, "failed"));
+  assert.deepEqual(decideOutcome({ ...none, result: done, commits: 0 }), { kind: "failed", reason: FAILED.noCommits }));
 test("blocked keeps the question", () =>
   assert.deepEqual(decideOutcome({ ...none, result: { status: "blocked", question: "Q?" } }), { kind: "blocked", question: "Q?" }));
 test("blocked without commits is still blocked", () =>
   assert.deepEqual(decideOutcome({ ...none, commits: 0, result: { status: "blocked", question: "Q?" } }), { kind: "blocked", question: "Q?" }));
 test("error fails even with commits", () =>
-  assert.equal(decideOutcome({ ...none, error: true, commits: 3 }).kind, "failed"));
+  assert.deepEqual(decideOutcome({ ...none, error: true, commits: 3 }), { kind: "failed", reason: FAILED.runError }));
 test("error beats a blocked or done result", () => {
   assert.equal(decideOutcome({ ...none, error: true, result: done }).kind, "failed");
   assert.equal(decideOutcome({ ...none, error: true, result: { status: "blocked", question: "Q?" } }).kind, "failed");
 });
 test("missing result fails", () => {
-  const o = decideOutcome({ ...none });
-  assert.equal(o.kind, "failed");
+  assert.deepEqual(decideOutcome({ ...none }), { kind: "failed", reason: FAILED.noResult });
 });
 test("failed reason is fixed text, never agent output", () => {
   const o = decideOutcome({ ...none, result: { ...done, summary: "AGENT TEXT" }, commits: 0 });

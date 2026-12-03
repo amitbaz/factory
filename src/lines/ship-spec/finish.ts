@@ -1,5 +1,6 @@
 // How a spec run ends: the PR, one question for everything set aside, a stop or a failure.
-import { CI_NOTE, PR_SETTING, leaveInProgress, type RunState, type SpecCarry } from "../../foreman.ts";
+import { leaveInProgress, type RunState, type SpecCarry } from "../../foreman.ts";
+import { CI_NOTE, PR_SETTING } from "../../voice.ts";
 import { pickStates, type Ticket } from "../../linear.ts";
 import type { chooseBranch } from "../../outcome.ts";
 import type { Graph } from "./graph.ts";
