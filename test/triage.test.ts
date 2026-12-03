@@ -10,6 +10,7 @@ const results: TriageResult[] = [
   { status: "human", brief: "## Agent Brief\nDo it by hand.", reason: "Needs production access." },
   { status: "wontfix", why: "already-implemented", explanation: "The export command does this." },
   { status: "wontfix", why: "rejected", explanation: "Intended behavior." },
+  { status: "wontfix", why: "cannot-reproduce", explanation: "Ran the export with the given CSV; it completed." },
 ];
 
 test("triageSchema accepts each status", () => {
@@ -30,6 +31,8 @@ test("triageComment starts with the disclaimer and carries the right text", () =
     `${TRIAGE_DISCLAIMER}\n\n## Human Brief\n\nDo it by hand.\n\n**Why this needs a person:** Needs production access.`);
   assert.equal(triageComment(results[3]), `${TRIAGE_DISCLAIMER}\n\nAlready implemented.\n\nThe export command does this.`);
   assert.equal(triageComment(results[4]), `${TRIAGE_DISCLAIMER}\n\nRejected.\n\nIntended behavior.`);
+  assert.equal(triageComment(results[5]),
+    `${TRIAGE_DISCLAIMER}\n\nCould not reproduce.\n\nRan the export with the given CSV; it completed.`);
 });
 
 test("triageComment adds the Agent Brief or Human Brief heading to a brief that lacks it", () => {
@@ -177,6 +180,14 @@ test("triage treats removeLabel failure as non-fatal and still returns propose",
   const out = await triage(ticket, kit, deps);
   assert.deepEqual(out, { kind: "propose", proposal: "Option A vs B." });
   assert.ok(logs.includes("removing the design label"));
+});
+
+test("triage wontfix cannot-reproduce posts its comment and returns a wontfix outcome carrying the reason", async () => {
+  const { calls, kit, deps } = makeHarness({ status: "wontfix", why: "cannot-reproduce", explanation: "Tried it; works." });
+  const out = await triage(makeTicket(), kit, deps);
+  assert.deepEqual(out, { kind: "wontfix", why: "cannot-reproduce", explanation: "Tried it; works." });
+  const posted = calls.find((c) => c.method === "postComment");
+  assert.equal(posted?.args[1], `${TRIAGE_DISCLAIMER}\n\nCould not reproduce.\n\nTried it; works.`);
 });
 
 test("triage ready posts Agent Brief and re-reads getTicket", async () => {

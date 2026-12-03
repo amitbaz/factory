@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { designLabelId, hasDesignLabel } from "./conditions.ts";
 import type { Ticket } from "./linear.ts";
-import type { Outcome } from "./outcome.ts";
+import { type Outcome, WONTFIX_WHY, type WontfixWhy } from "./outcome.ts";
 import { buildPrompt, type PromptExtra } from "./prompt.ts";
 import type { Kit, RunDeps } from "./run.ts";
 
@@ -16,13 +16,18 @@ export const triageSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("propose"), brief: text, proposal: text }),
   z.object({ status: z.literal("needs-info"), notes: text, questions: text }),
   z.object({ status: z.literal("human"), brief: text, reason: text }),
-  z.object({ status: z.literal("wontfix"), why: z.enum(["already-implemented", "rejected"]), explanation: text }),
+  z.object({ status: z.literal("wontfix"), why: z.enum(WONTFIX_WHY), explanation: text }),
 ]);
 export type TriageResult = z.infer<typeof triageSchema>;
 
 const BRIEF_HEAD = "## Agent Brief";
 const PROPOSAL_HEAD = "## Design Proposal";
 const HUMAN_HEAD = "## Human Brief";
+const WONTFIX_HEAD: Record<WontfixWhy, string> = {
+  "already-implemented": "Already implemented.",
+  rejected: "Rejected.",
+  "cannot-reproduce": "Could not reproduce.",
+};
 
 // Normalize the leading heading so comment detection is exact even if the model reuses "## Agent Brief".
 const withHeading = (head: string, body: string) => {
@@ -38,7 +43,7 @@ export function triageComment(r: TriageResult): string {
     : r.status === "propose" ? withHeading(PROPOSAL_HEAD, r.brief)
     : r.status === "needs-info" ? r.notes
     : r.status === "human" ? `${withHeading(HUMAN_HEAD, r.brief)}\n\n**Why this needs a person:** ${r.reason}`
-    : `${r.why === "already-implemented" ? "Already implemented." : "Rejected."}\n\n${r.explanation}`;
+    : `${WONTFIX_HEAD[r.why]}\n\n${r.explanation}`;
   return `${TRIAGE_DISCLAIMER}\n\n${body}`;
 }
 

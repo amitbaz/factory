@@ -5,6 +5,10 @@ export const resultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("blocked"), question: z.string().min(1) }),
 ]);
 
+// Why triage says the work should not be done; each reads differently on the ticket.
+export const WONTFIX_WHY = ["already-implemented", "rejected", "cannot-reproduce"] as const;
+export type WontfixWhy = (typeof WONTFIX_WHY)[number];
+
 export type Outcome =
   | { kind: "done"; prTitle: string; prBody: string; summary: string }
   | { kind: "blocked"; question: string }
@@ -13,7 +17,7 @@ export type Outcome =
   | { kind: "propose"; proposal: string }
   | { kind: "needs-info"; questions: string }
   | { kind: "human"; reason: string }
-  | { kind: "wontfix"; why: "already-implemented" | "rejected"; explanation: string };
+  | { kind: "wontfix"; why: WontfixWhy; explanation: string };
 
 // `reason` is our own text; agent output never goes into it.
 export function decideOutcome(i: {

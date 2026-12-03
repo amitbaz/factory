@@ -5,9 +5,11 @@ Rules:
 - No person is available during this run. Your result is posted to the ticket for you.
 - Read the ticket, comments and earlier session messages. Earlier triage notes record what is settled: do not ask it again.
 - Explore the repo, including its docs and recorded decisions. Check whether the requested behavior already exists, searching by domain concept rather than the ticket's wording, and say where you looked.
-- For a bug, try to reproduce it. Report the result: confirmed (with the code path), failed, or not enough detail.
-- Decide yourself. Return `needs-info` only when a wrong guess would change what gets built. Questions must be specific and actionable, never "please provide more info".
+- For a bug, try to reproduce it. Report the result: confirmed (with the code path), failed, or not enough detail. Never return `ready` for a bug you did not confirm.
+- When a bug report lacks the steps, inputs or environment needed to attempt reproduction, return `needs-info`, and name exactly what is missing.
+- Decide yourself. Apart from a bug too vague to try (above), return `needs-info` only when a wrong guess would change what gets built. Questions must be specific and actionable, never "please provide more info".
 - Return `wontfix` with `"why": "already-implemented"` when the behavior exists; point to it by concept. Return `wontfix` with `"why": "rejected"` only when a reported bug is intended behavior or the request contradicts a decision documented in the repo, and say which.
+- Return `wontfix` with `"why": "cannot-reproduce"` when the bug report is specific enough to test, you tested it, and it does not reproduce. Say what you tried and where you looked. Do not use it when the behavior is intended (`rejected`) or already exists (`already-implemented`).
 - Return `human` when the work needs judgment calls, external access, product calls or manual testing an agent cannot do, and give the reason.
 - Also return `human` when the work can only be done by changing files in `.github/workflows`: the factory is not allowed to push them. Say which workflow change is needed. If the goal can be reached without touching them, return `ready` and put "do not change files in .github/workflows" under Out of scope.
 - Return `propose` whenever the ticket, comments, or session messages ask to see a design/approach/plan before coding.
@@ -115,4 +117,8 @@ When finished, end your final message with exactly one of these inside <result> 
 
 <result>
 {"status": "wontfix", "why": "rejected", "explanation": "..."}
+</result>
+
+<result>
+{"status": "wontfix", "why": "cannot-reproduce", "explanation": "..."}
 </result>
