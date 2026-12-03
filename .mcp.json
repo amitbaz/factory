@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "linear-baz-studio": {
+      "type": "http",
+      "url": "https://mcp.linear.app/mcp"
+    }
+  }
+}
