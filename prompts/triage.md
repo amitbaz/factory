@@ -60,7 +60,7 @@ TRIAGE NOTES
 
 ## Triage Notes
 
-**What we've established so far:**
+**What I've established so far:**
 
 - point 1
 - point 2

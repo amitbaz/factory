@@ -129,7 +129,7 @@ export async function buildTicket(
       }
     } catch (err) {
       deps.log("pushing", err);
-      if (outcome.kind === "done") outcome = { kind: "failed", reason: FAILED.pushFailed };
+      if (outcome.kind === "done") outcome = { kind: "failed", reason: FAILED.ticketPushFailed };
       note = await workflowNote(git, branch, deps.log);
     }
   }

@@ -74,6 +74,12 @@ for (const [name, sample] of Object.entries(samples)) {
   });
 }
 
+test("a spec ticket's push failure claims only its own branch", () => {
+  assert.ok(voice.FAILED.ticketPushFailed.includes("this ticket's"));
+  assert.ok(!voice.FAILED.ticketPushFailed.includes("this run"));
+  assert.ok(!voice.SAFE.specBranchUntouched.includes("anything"));
+});
+
 test("cantStartYet is a checklist", () => assert.ok(voice.cantStartYet(["a", "b"]).includes("- [ ] a\n- [ ] b")));
 
 test("a failure says what happened, then what is safe, and ends with the run link", () => {

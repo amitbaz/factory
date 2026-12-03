@@ -146,7 +146,7 @@ test("push refused for a workflow change: failed comment says why and carries th
   b.w.workflowPatch = "--- a/.github/workflows/ci.yml";
   assert.deepEqual(await buildTicket(p, entry, b.deps), outcome("set-aside"));
   const body = b.w.tickets[uuid(2)].comments.at(-1)!.body;
-  assert.ok(body.startsWith(outcomeComment("failed", `${FAILED.pushFailed}\n\n${WORKFLOW_NOTE}`)));
+  assert.ok(body.startsWith(outcomeComment("failed", `${FAILED.ticketPushFailed}\n\n${WORKFLOW_NOTE}`)));
   assert.ok(body.endsWith("```diff\n--- a/.github/workflows/ci.yml\n```"));
 });
 

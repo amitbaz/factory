@@ -113,6 +113,8 @@ export const FAILED = {
   noResult: "The agent finished without a result I could use.",
   noCommits: "The agent said it was done but made no commits, so there's nothing to open a pull request from.",
   pushFailed: "I couldn't push the commits, so nothing from this run reached GitHub.",
+  // A spec ticket's build job: a push is one ref update, so a failed one leaves that ticket's branch as it was.
+  ticketPushFailed: "I couldn't push this ticket's commits, so its branch on GitHub is unchanged.",
   // A note, not a reason: the outcome is blocked or stopped, and its commits did not reach the branch.
   partialPushFailed: "I couldn't push the partial work.",
   prFailed: "The commits are pushed, but I couldn't open or update the pull request.",
@@ -141,7 +143,7 @@ export const WORKFLOW_NOTE_TOO_LARGE = `${WORKFLOW_WHY} The patch is too large t
 export const SAFE = {
   nothingPushed: "Nothing from this run reached GitHub.",
   partialPushed: (branch: string) => `The work so far is pushed to \`${branch}\`.`,
-  specBranchUntouched: "I didn't push anything to the spec branch.",
+  specBranchUntouched: "This step pushed nothing to the spec branch.",
   waveNotOnSpec: "The spec branch on GitHub has none of this wave's tickets.",
   waveOnSpec: (merged: Ref[]) => `These are merged into the spec branch on GitHub: ${refs(merged)}.`,
 };
