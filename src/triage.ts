@@ -64,7 +64,7 @@ export async function triage(
     }
     if (r.status === "needs-info") return { kind: "needs-info", questions: r.questions };
     if (r.status === "human") return { kind: "human", reason: r.reason };
-    return { kind: "wontfix", explanation: r.explanation };
+    return { kind: "wontfix", why: r.why, explanation: r.explanation };
   }
   await linear.postComment(ticket.id, triageComment(r));
   // Re-read so implement() sees the newly posted Agent Brief comment.

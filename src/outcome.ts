@@ -13,7 +13,7 @@ export type Outcome =
   | { kind: "propose"; proposal: string }
   | { kind: "needs-info"; questions: string }
   | { kind: "human"; reason: string }
-  | { kind: "wontfix"; explanation: string };
+  | { kind: "wontfix"; why: "already-implemented" | "rejected"; explanation: string };
 
 // `reason` is our own text; agent output never goes into it.
 export function decideOutcome(i: {
