@@ -21,7 +21,6 @@ const blockOn = (t: ReturnType<typeof specWorld>, n: number, by: number) =>
 test("no open sub-issues: today's ticket run", async () => {
   const t = specWorld();
   for (const id of t.w.children) t.w.tickets[id].state = DONE;
-  t.w.tickets[SPEC_ID].labels.push({ name: "ready-for-agent", parent: null });
   assert.deepEqual(await startRun(payload, t.deps), { mode: "ticket", result: "done" });
   assert.deepEqual(t.w.calls, [
     "save:SPEC-1:false", "eyes:SPEC-1", "state:SPEC-1:prog", "link", "thought", `prepare:${SPEC_BRANCH}`,
@@ -176,7 +175,7 @@ test("default branch conflict: merger agent; still not contained: failed, spec r
 
 test("two-ticket wave: planner notes posted on the spec, hold-back applied, at least one kept", async () => {
   const t = specWorld();
-  t.w.tickets[uuid(4)].labels = [];
+  t.w.tickets[uuid(4)].comments = [];
   t.w.plan = async () => ({ notes: "Call it blockedOn.", holdBack: [{ identifier: "SPEC-4", reason: "collides" }] });
   const r = await startRun(payload, t.deps);
   assert.deepEqual(r.mode === "wave" && r.wave, [{ issueId: uuid(2), identifier: "SPEC-2", notesCommentId: "comment-1" }]);

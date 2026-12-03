@@ -1,20 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkConditions, hasReadyLabel, sameRepo, type Checkable, type Label } from "../src/conditions.ts";
+import { checkConditions, designLabelId, hasDesignLabel, sameRepo, type Checkable, type Label } from "../src/conditions.ts";
 
 const ready: Checkable = {
   delegateId: "app", stateType: "unstarted", parent: null, blockers: [],
-  labels: [{ name: "ready-for-agent", parent: "Role" }, { name: "repo:acme/app", parent: null }],
+  labels: [{ name: "repo:acme/app", parent: null }],
 };
-const withRepo = (...labels: Label[]) => ({ ...ready, labels: [ready.labels[0], ...labels] });
+const withRepo = (...labels: Label[]) => ({ ...ready, labels });
 
 test("ready ticket passes", () =>
-  assert.deepEqual(checkConditions(ready, "app"), { ok: true, repo: "acme/app", ready: true }));
+  assert.deepEqual(checkConditions(ready, "app"), { ok: true, repo: "acme/app" }));
 for (const l of [{ name: "acme/app", parent: "repo" }, { name: "app", parent: "repo:acme" }])
   test(`grouped label ${l.parent} > ${l.name}`, () =>
-    assert.deepEqual(checkConditions(withRepo(l), "app"), { ok: true, repo: "acme/app", ready: true }));
-test("no ready-for-agent label still passes, not ready", () =>
-  assert.deepEqual(checkConditions({ ...ready, labels: [ready.labels[1]] }, "app"), { ok: true, repo: "acme/app", ready: false }));
+    assert.deepEqual(checkConditions(withRepo(l), "app"), { ok: true, repo: "acme/app" }));
 for (const stateType of ["triage", "backlog", "unstarted"])
   test(`state type ${stateType} is accepted`, () =>
     assert.equal(checkConditions({ ...ready, stateType }, "app").ok, true));
@@ -23,9 +21,12 @@ for (const stateType of ["completed", "canceled"])
     const c = checkConditions({ ...ready, stateType }, "app");
     assert.ok(!c.ok && c.missing.includes("Move the ticket to Todo, Backlog or Triage."));
   });
-test("hasReadyLabel", () => {
-  assert.equal(hasReadyLabel([{ name: "ready-for-agent", parent: "Role" }]), true);
-  assert.equal(hasReadyLabel([]), false);
+test("hasDesignLabel and designLabelId", () => {
+  assert.equal(hasDesignLabel([{ id: "l1", name: "design", parent: null }]), true);
+  assert.equal(hasDesignLabel([{ name: "repo:acme/app", parent: null }]), false);
+  assert.equal(designLabelId([{ id: "l1", name: "design", parent: null }]), "l1");
+  assert.equal(designLabelId([{ name: "design", parent: null }]), null);
+  assert.equal(designLabelId([]), null);
 });
 test("each unmet condition is named", () => {
   const c = checkConditions({ ...ready, delegateId: null, stateType: "started", labels: [] }, "app");

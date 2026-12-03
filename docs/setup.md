@@ -147,35 +147,34 @@ Do this once for every repository you installed the GitHub App on. In a clone of
 
 ## 7. Create the labels in Linear
 
-In your Linear workspace create two labels:
+In your Linear workspace create:
 
-- `ready-for-agent`. It means "ready for the implementer". Triage adds it when it finds a ticket ready. If you add it yourself, the ticket skips triage and goes straight to the implementer.
-- `repo:owner/name`, with your repository in place of `owner/name`, for example `repo:amitbaz/my-app`. Type it exactly like that. Linear shows it as a group called `repo` with `owner/name` inside; that is expected.
-
-Make one `repo:` label for each repository.
+- `repo:owner/name`, with your repository in place of `owner/name`, for example `repo:amitbaz/my-app`. Type it exactly like that. Linear shows it as a group called `repo` with `owner/name` inside; that is expected. Make one `repo:` label for each repository.
+- `design` (optional). Add it to a ticket when you want triage to pause with a design proposal before writing code, even for a small change. The factory removes it automatically once the proposal is posted. Workspaces that do not use it do not need to create it.
 
 ## 8. Try it
 
-1. Create a ticket. Give it the label `repo:owner/name` and a description of what you want. It can be in Backlog, Triage or Todo. It needs no `ready-for-agent` label: the factory triages it first, and adds the label itself when the ticket is ready.
+1. Create a ticket. Give it the label `repo:owner/name` and a description of what you want. It can be in Backlog, Triage or Todo. Add the optional `design` label if you want to review a design proposal before implementation.
 2. Set its **Delegate** to `factory`. The ticket must be created and saved first. Linear tells no one about a ticket still being written.
-3. A session opens on the ticket. After a few seconds it says the repository was asked to start, then the ticket moves to In Progress with a link to the run, which you can follow in the repository's Actions tab. The session says it is triaging, then that it is implementing.
+3. A session opens on the ticket. After a few seconds it says the repository was asked to start, then the ticket moves to In Progress with a link to the run, which you can follow in the repository's Actions tab. The session says it is triaging, then either proposes a design or moves straight to implementing.
 4. To build a whole spec, make a parent issue with the label `repo:owner/name`, and give it sub-issues. Set "blocked by" links between the sub-issues for the order they must be built in. The sub-issues need no `repo:` label. Delegate the parent issue to `factory`. The session says it is building the spec and lists the first wave. The run is a set of jobs in the Actions tab: `start`, one `build` job per ticket, and `merge`. When every ticket is merged, the factory opens one pull request that closes the spec and all its tickets.
 
 ## What happens
 
 | Situation | Result |
 |---|---|
-| All conditions met, no `ready-for-agent` label | The ticket moves to In Progress, the session links to the run and says it is triaging. |
-| All conditions met, with `ready-for-agent` | No triage. The ticket moves to In Progress and the agent implements it. |
-| Triage finds it ready | An Agent Brief comment is posted, `ready-for-agent` is added, the session says it is implementing, then the same as "The agent finished" below. |
-| Triage needs information | A Triage Notes comment is posted with what is settled and what is open. The questions appear in the session and the ticket returns to the state it had. Reply to triage again. |
-| Triage finds it needs a person | A brief comment is posted with why an agent cannot do it, the session says so, and the ticket returns to the state it had. To implement it anyway, add `ready-for-agent` and reply. |
-| Triage finds it already built, or rejects it | A comment explains why, the session says so, and the ticket returns to the state it had. It is not closed. Reply to triage again. |
+| All conditions met, no Agent Brief yet (or has `design` label) | The ticket moves to In Progress, the session links to the run and says it is triaging. |
+| All conditions met, latest app triage comment is an Agent Brief (and no `design` label) | No triage. The ticket moves to In Progress and the agent implements it. |
+| Triage finds it ready | An Agent Brief comment is posted, the session says it is implementing, then the same as "The agent finished" below. |
+| Triage proposes a design (or `design` label was set) | A Design Proposal comment is posted, the `design` label is removed if present, and the proposal appears in the session. If the ticket started in Triage, it moves to Backlog (or Todo if there is no Backlog state); otherwise it returns to the state it had. Reply to approve or ask for changes. |
+| Triage needs information | A Triage Notes comment is posted with what is settled and what is open. The questions appear in the session, the ticket returns to the state it had (including Triage), and `factory` stays as delegate. Reply to triage again. |
+| Triage finds it needs a person | A Human Brief comment is posted with why an agent cannot do it, the session says so, and `factory` is taken off the ticket. If the ticket started in Triage, it moves to Backlog (or Todo if there is no Backlog state); otherwise it returns to the state it had. To have it implemented anyway, delegate it again and say so. |
+| Triage finds it already built, or rejects it | A comment explains why, the session says so, and `factory` is taken off the ticket. If the ticket started in Triage, it moves to Backlog (or Todo if there is no Backlog state); otherwise it returns to the state it had. It is not closed. Delegate it again if you want it reconsidered. |
 | Something is missing (not in Todo, Backlog or Triage, no or two `repo:` labels, App not installed on that repository) | No run. The session says what is missing. Fix it and reply in the session to check again. |
 | The agent finished | A pull request is opened, the ticket moves to In Review, the session links to the PR. |
 | The agent has a question | No PR. The question appears in the session and the ticket returns to the state it had. Reply to start a new run that includes your answer. |
 | The run crashed or timed out, or made no commits | The session shows an error with the run link, and the ticket returns to the state it had. This includes triage crashing, timing out or returning an unreadable result. Commits made so far are pushed to the branch. Reply in the session to try again. |
-| Triage found it ready, then the implementer fails or asks a question | The label stays on the ticket, so your reply goes straight to the implementer without triage. |
+| Triage found it ready, then the implementer fails or asks a question | The Agent Brief comment stays on the ticket, so your reply goes straight to the implementer without triage. |
 | You reply or delegate again while the ticket is In Progress | No new run, and nothing is queued. The session says that a run that is going did not get the message. |
 | You want changes on the open pull request | Write on the ticket what to change, move it to Todo, then reply in the session. The new run continues on the same pull request. |
 | You stop the session, take the ticket off `factory` or move it away from In Progress | The run stops within about a minute, no PR is opened, `factory` is taken off the ticket, and the session says so. Replies do not restart it: delegate the ticket to `factory` again. |
@@ -188,7 +187,7 @@ A spec is a delegated issue that has at least one open sub-issue. Its sub-issues
 |---|---|
 | Spec delegated | The spec moves to In Progress, the session links to the run and says it is building the spec. |
 | A wave starts | Each ticket in it moves to In Progress and the session lists the wave. With two or more tickets, a planner agent first posts notes for the wave as a comment on the spec, so the builders agree on names. It may hold a ticket back for a later wave. |
-| A ticket is built | A builder job runs the ticket on its own runner, with triage first if it lacks `ready-for-agent`. Its summary is posted as a comment on the ticket. |
+| A ticket is built | A builder job runs the ticket on its own runner, with triage first if it has no Agent Brief comment yet (or has the `design` label). Its summary is posted as a comment on the ticket. |
 | A wave is merged | The built tickets are merged into the spec branch and pushed, and their ticket branches are deleted. With two or more tickets, a merger agent merges them, fixes conflicts and runs the repository's checks. The session says what merged and what is next, and the next wave starts. |
 | Every ticket merged | One pull request from the spec branch. Its title is the spec's title, its body has one section per ticket, and it closes the spec and every ticket. The spec and the tickets move to In Review, and the session links to the PR. |
 | A ticket gets stuck (question, needs information, needs a person, rejected, failed, or could not be merged) | The ticket and every ticket that depends on it are set aside. The others go on. When nothing more is ready, the session asks one question per set-aside ticket, and the spec and every unmerged ticket return to the state they had. Merged tickets stay In Progress. |

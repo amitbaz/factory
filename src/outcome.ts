@@ -10,6 +10,7 @@ export type Outcome =
   | { kind: "blocked"; question: string }
   | { kind: "stopped" }
   | { kind: "failed"; reason: string }
+  | { kind: "propose"; proposal: string }
   | { kind: "needs-info"; questions: string }
   | { kind: "human"; reason: string }
   | { kind: "wontfix"; explanation: string };

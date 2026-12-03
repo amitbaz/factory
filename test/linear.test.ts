@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, clearDelegate, addEyes,
-  leftStartedAfter, pickStates, postComment, addLabel, getChildren, getComment, type Gql,
+  leftStartedAfter, pickStates, postComment, removeLabel, getChildren, getComment, type Gql,
 } from "../src/linear.ts";
 import { SafeError } from "../src/safe-error.ts";
 import { postActivity, addLink, getSession } from "../src/agent-session.ts";
@@ -109,7 +109,25 @@ test("pickStates: first started by position, In Review by name", () =>
     { id: "r", name: "In Review", type: "started", position: 3 },
     { id: "p", name: "Doing", type: "started", position: 2 },
     { id: "t", name: "Todo", type: "unstarted", position: 1 },
-  ]), { inProgress: { id: "p", name: "Doing", type: "started", position: 2 }, inReview: { id: "r", name: "In Review", type: "started", position: 3 } }));
+  ]), {
+    inProgress: { id: "p", name: "Doing", type: "started", position: 2 },
+    inReview: { id: "r", name: "In Review", type: "started", position: 3 },
+    triaged: { id: "t", name: "Todo", type: "unstarted", position: 1 },
+  }));
+
+test("pickStates: triaged picks first backlog by position, falling back to first unstarted", () => {
+  assert.equal(pickStates([
+    { id: "b2", name: "Icebox", type: "backlog", position: 2 },
+    { id: "b1", name: "Backlog", type: "backlog", position: 1 },
+    { id: "t1", name: "Todo", type: "unstarted", position: 0 },
+  ]).triaged?.id, "b1");
+  assert.equal(pickStates([
+    { id: "t2", name: "Later", type: "unstarted", position: 2 },
+    { id: "t1", name: "Todo", type: "unstarted", position: 1 },
+    { id: "p1", name: "In Progress", type: "started", position: 3 },
+  ]).triaged?.id, "t1");
+  assert.equal(pickStates([{ id: "tr", name: "Triage", type: "triage", position: 0 }]).triaged, undefined);
+});
 
 test("pickStates ignores an In Review state that is not started", () => {
   const states = [
@@ -145,7 +163,7 @@ const issue = {
   delegate: { id: "app" },
   state: { id: "s1", name: "Todo", type: "unstarted", position: 1 },
   team: { states: { nodes: [{ id: "s1", name: "Todo", type: "unstarted", position: 1 }] } },
-  labels: { nodes: [{ name: "repo:a/b", parent: null }, { name: "ready", parent: { name: "Role" } }] },
+  labels: { nodes: [{ id: "l1", name: "repo:a/b", parent: null }, { id: "l2", name: "ready", parent: { name: "Role" } }] },
   parent: null,
   inverseRelations: { nodes: [] },
   comments: { nodes: [
@@ -160,7 +178,8 @@ test("getTicket maps the issue, flattens label parents and sorts comments oldest
   assert.deepEqual(calls[0].variables, { id: "i1" });
   assert.equal(t.delegateId, "app");
   assert.deepEqual(t.teamStates, issue.team.states.nodes);
-  assert.deepEqual(t.labels, [{ name: "repo:a/b", parent: null }, { name: "ready", parent: "Role" }]);
+  assert.deepEqual(t.labels, [{ id: "l1", name: "repo:a/b", parent: null }, { id: "l2", name: "ready", parent: "Role" }]);
+  assert.equal(t.labels[0].id, "l1");
   assert.deepEqual(t.comments, [
     { author: "unknown", authorId: null, body: "first", createdAt: "2026-12-01T01:00:00Z" },
     { author: "Ann", authorId: "u1", body: "second", createdAt: "2026-12-01T02:00:00Z" },
@@ -246,29 +265,14 @@ test("postComment sends commentCreate with the body verbatim", async () => {
   await assert.rejects(postComment(fakeGql({ commentCreate: { success: false } }).gql, "i", "b"), SafeError);
 });
 
-test("addLabel picks the workspace or the team's label, never another team's", async () => {
-  const nodes = [
-    { id: "other", team: { id: "t2" } },
-    { id: "mine", team: { id: "t1" } },
-    { id: "ws", team: null },
-  ];
-  const a = fakeGql({ issue: { team: { id: "t1" } } }, { issueLabels: { nodes } }, { issueAddLabel: { success: true } });
-  assert.equal(await addLabel(a.gql, "i1", "ready"), true);
-  assert.match(a.calls[1].query, /issueLabels\(filter: \{ name: \{ eq: \$name \} \}\)/);
-  assert.deepEqual(a.calls[1].variables, { name: "ready" });
-  assert.match(a.calls[2].query, /issueAddLabel/);
-  assert.equal((a.calls[2].variables as { labelId: string }).labelId, "mine");
-  const b = fakeGql({ issue: { team: { id: "t1" } } }, { issueLabels: { nodes: [nodes[0], nodes[2]] } }, { issueAddLabel: { success: true } });
-  await addLabel(b.gql, "i1", "ready");
-  assert.deepEqual(b.calls[2].variables, { id: "i1", labelId: "ws" });
-});
+test("removeLabel sends issueRemoveLabel and throws SafeError on failure", async () => {
+  const ok = fakeGql({ issueRemoveLabel: { success: true } });
+  await removeLabel(ok.gql, "i1", "l1");
+  assert.match(ok.calls[0].query, /issueRemoveLabel/);
+  assert.deepEqual(ok.calls[0].variables, { id: "i1", labelId: "l1" });
 
-test("addLabel returns false and sends no mutation when no label fits", async () => {
-  const a = fakeGql({ issue: { team: { id: "t1" } } }, { issueLabels: { nodes: [{ id: "other", team: { id: "t2" } }] } });
-  assert.equal(await addLabel(a.gql, "i1", "ready"), false);
-  assert.equal(a.calls.length, 2);
-  assert.ok(a.calls.every((c) => !/mutation/.test(c.query)));
-  await assert.rejects(addLabel(fakeGql({ issue: { team: { id: "t1" } } }, { issueLabels: { nodes: [{ id: "x", team: null }] } }, { issueAddLabel: { success: false } }).gql, "i", "ready"), SafeError);
+  const fail = fakeGql({ issueRemoveLabel: { success: false } });
+  await assert.rejects(removeLabel(fail.gql, "i1", "l1"), SafeError);
 });
 
 test("success:false rejects", async () => {

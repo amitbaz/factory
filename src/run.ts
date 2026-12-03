@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { addLink, getSession, postActivity } from "./agent-session.ts";
-import { checkConditions, sameRepo } from "./conditions.ts";
+import { checkConditions, hasDesignLabel, sameRepo } from "./conditions.ts";
 import type { DispatchPayload } from "./github-app.ts";
-import { addEyes, addLabel, appUserId, clearDelegate, getChildren, getComment, getTicket, leftStartedAfter, pickStates, postComment, setState, type Gql } from "./linear.ts";
+import { addEyes, appUserId, clearDelegate, getChildren, getComment, getTicket, leftStartedAfter, pickStates, postComment, removeLabel, setState, type Gql } from "./linear.ts";
 import { chooseBranch, decideOutcome, type Outcome, type resultSchema } from "./outcome.ts";
 import { implement, type Work } from "./implement.ts";
-import { triage, type TriageResult } from "./triage.ts";
+import { isTriagedReady, triage, type TriageResult } from "./triage.ts";
 import { createWatch } from "./watch.ts";
 
 export const PR_SETTING = "If this is the first run, check that Settings › Actions › General › Allow GitHub Actions to create and approve pull requests is on.";
@@ -62,7 +62,7 @@ export const bindLinear = (gql: Gql) => ({
   clearDelegate: (issueId: string) => clearDelegate(gql, issueId),
   addEyes: (issueId: string) => addEyes(gql, issueId),
   postComment: (issueId: string, body: string) => postComment(gql, issueId, body),
-  addLabel: (issueId: string, name: string) => addLabel(gql, issueId, name),
+  removeLabel: (issueId: string, labelId: string) => removeLabel(gql, issueId, labelId),
   addLink: (sessionId: string, label: string, url: string) => addLink(gql, sessionId, label, url),
   postActivity: (sessionId: string, a: Parameters<typeof postActivity>[2]) => postActivity(gql, sessionId, a),
 });
@@ -133,7 +133,7 @@ export async function leaveInProgress(
 
 export async function runTicket(
   payload: DispatchPayload, deps: RunDeps,
-): Promise<"done" | "skipped" | "blocked" | "stopped" | "failed" | "needs-info" | "human" | "wontfix"> {
+): Promise<"done" | "skipped" | "blocked" | "stopped" | "failed" | "propose" | "needs-info" | "human" | "wontfix"> {
   const { linear, git, pr } = deps;
   const { issueId, sessionId, requestedAt } = payload;
 
@@ -168,7 +168,8 @@ export async function runTicket(
     return "stopped";
   }
 
-  const { inProgress, inReview } = pickStates(ticket.teamStates);
+  const { inProgress, inReview, triaged } = pickStates(ticket.teamStates);
+  const ready = isTriagedReady(ticket.comments, me) && !hasDesignLabel(ticket.labels);
   const state: RunState = {
     issueId, sessionId, todoStateId: ticket.state.id, inProgressStateId: inProgress?.id ?? null, reported: false,
   };
@@ -196,15 +197,15 @@ export async function runTicket(
     if (inProgress) await linear.setState(issueId, inProgress.id);
     await bestEffort("adding the run link", linear.addLink(sessionId, "Run", deps.runUrl));
     await bestEffort("posting the start", linear.postActivity(sessionId,
-      { type: "thought", body: check.ready ? "Started." : "Started. Triaging first." }));
+      { type: "thought", body: ready ? "Started." : "Started. Triaging first." }));
     let toImplement = ticket;
-    if (!check.ready) {
+    if (!ready) {
       const t = await section("Triage", () => triage(ticket, kit, deps));
       if ("kind" in t) triageEnd = t;
       else {
         toImplement = t;
         await bestEffort("posting the hand-off", linear.postActivity(sessionId, { type: "thought", body: "Triaged; implementing." }));
-        // A stop that arrived while the brief and label were written must skip the implement sandbox.
+        // A stop that arrived while the brief was written must skip the implement sandbox.
         try { if (await isStopped()) stopped = true; } catch (err) { error = true; deps.log("checking Linear", err); }
       }
     }
@@ -261,9 +262,12 @@ export async function runTicket(
   }
 
   try {
-    const to = outcome.kind === "done" ? inReview?.id : state.todoStateId;
+    const graduate = ticket.state.type === "triage" ? (triaged?.id ?? state.todoStateId) : state.todoStateId;
+    const to = outcome.kind === "done" ? inReview?.id
+      : outcome.kind === "propose" || outcome.kind === "human" || outcome.kind === "wontfix" ? graduate
+      : state.todoStateId;
     if (to) await leaveInProgress(linear, state, to);
-    if (outcome.kind === "stopped") await removeDelegate();
+    if (outcome.kind === "stopped" || outcome.kind === "human" || outcome.kind === "wontfix") await removeDelegate();
     await linear.postActivity(sessionId, closing(outcome, note, prUrl, deps.runUrl, ciNote));
     deps.state.write({ ...state, reported: true });
   } catch (err) {
@@ -281,15 +285,18 @@ function closing(outcome: Outcome, note: string, prUrl: string, runUrl: string, 
     case "failed": return {
       type: "error", body: [outcome.reason, note, `Run: ${runUrl}`, "Reply to try again."].filter(Boolean).join("\n\n"),
     };
+    case "propose": return {
+      type: "elicitation", body: `${outcome.proposal}\n\nThe full proposal is on the ticket. Reply to approve or ask for changes.`,
+    };
     case "needs-info": return {
       type: "elicitation", body: `${outcome.questions}\n\nMy triage notes are on the ticket. Reply to triage again.`,
     };
     case "human": return {
       type: "response",
-      body: `This needs a person, so I stopped after triage: ${outcome.reason}\n\nThe brief is on the ticket. To have me implement it anyway, add the ready-for-agent label and reply.`,
+      body: `This needs a person, so I stopped after triage: ${outcome.reason}\n\nThe brief is on the ticket. To have me implement it anyway, delegate it again and say so.`,
     };
     case "wontfix": return {
-      type: "response", body: `${outcome.explanation}\n\nI left the ticket open. Reply if you want me to triage it again.`,
+      type: "response", body: `${outcome.explanation}\n\nI left the ticket open. Delegate it again if you want me to reconsider.`,
     };
   }
 }

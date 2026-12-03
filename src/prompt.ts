@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Ticket } from "./linear.ts";
 import { SafeError } from "./safe-error.ts";
-import { latestBrief } from "./triage.ts";
+import { latestBrief, latestProposalOrBrief } from "./triage.ts";
 
 const sh = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
@@ -44,7 +44,7 @@ export function buildPrompt(
   const earlier = messages.length
     ? messages.map((m) => `--- ${m.from === "person" ? "Person" : "Agent"}\n${m.body}`).join("\n\n")
     : "No earlier messages.";
-  const brief = latestBrief(ticket.comments, appUserId);
+  const brief = kind === "triage" ? latestProposalOrBrief(ticket.comments, appUserId) : latestBrief(ticket.comments, appUserId);
   const values: Record<string, string> = {
     IDENTIFIER: ticket.identifier, TITLE: ticket.title, DESCRIPTION: ticket.description,
     BRIEF: brief ? `--- ${brief.createdAt}\n${brief.body}` : "No agent brief.", COMMENTS: comments, EARLIER_MESSAGES: earlier,

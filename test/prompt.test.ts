@@ -111,7 +111,7 @@ test("triage prompt has no slash command, the no-Linear rule and every result st
   assert.ok(p.includes("Do not use Linear"));
   assert.ok(p.indexOf("Do not use Linear") < p.indexOf("Add a thing"));
   assert.ok(p.includes("<result>"));
-  for (const s of ["ready", "needs-info", "human", "wontfix"]) assert.ok(p.includes(`"status": "${s}"`), s);
+  for (const s of ["ready", "propose", "needs-info", "human", "wontfix"]) assert.ok(p.includes(`"status": "${s}"`), s);
   assert.ok(p.includes("## Agent Brief"));
   assert.ok(p.includes("## Triage Notes"));
   assert.ok(p.trimEnd().endsWith("</result>"));
@@ -120,8 +120,27 @@ test("triage prompt has no slash command, the no-Linear rule and every result st
 test("the triage prompt lives in prompts/triage.md and every placeholder in it is filled", () => {
   const template = readFileSync(new URL("../prompts/triage.md", import.meta.url), "utf8");
   assert.deepEqual([...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]),
-    ["IDENTIFIER", "TITLE", "DESCRIPTION", "COMMENTS", "EARLIER_MESSAGES", "SPEC"]);
+    ["IDENTIFIER", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES", "SPEC"]);
   assert.doesNotMatch(buildPrompt("triage", ticket, [], "app"), /\{\{\w+\}\}/);
+});
+
+test("triage prompt includes prior Design Proposal and propose guidance; implement prompt ignores Design Proposal", () => {
+  const proposal = `${TRIAGE_DISCLAIMER}\n\n## Design Proposal\n**Summary:** Pick approach A`;
+  const proposed: Ticket = {
+    ...ticket,
+    comments: [
+      ...ticket.comments,
+      { author: "Bot", authorId: "app", body: proposal, createdAt: "2026-12-01T11:00:00.000Z" },
+    ],
+  };
+  const tp = buildPrompt("triage", proposed, [], "app");
+  assert.ok(tp.includes(`PRIOR BRIEF OR PROPOSAL\n--- 2026-12-01T11:00:00.000Z\n${proposal}\n`));
+  assert.ok(tp.indexOf("PRIOR BRIEF OR PROPOSAL") < tp.indexOf("COMMENTS (oldest first)"));
+  assert.ok(tp.includes('"status": "propose"'));
+  assert.ok(tp.includes("**Design decisions:**"));
+
+  const ip = buildPrompt("implement", proposed, [], "app");
+  assert.ok(ip.includes("AGENT BRIEF\nNo agent brief.\n"));
 });
 
 test("implement prompt: no spec, no notes and nothing first by default", () => {
