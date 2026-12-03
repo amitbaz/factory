@@ -10,13 +10,13 @@ The worker uses this App to tell your repository that a ticket was delegated. Th
 
 1. Open this link and click **Create GitHub App**:
 
-   https://github.com/settings/apps/new?name=factory-YOURNAME&url=https://github.com/amitbaz/factory&public=false&webhook_active=false&contents=write&pull_requests=write
+   https://github.com/settings/apps/new?name=hopper-YOURNAME&url=https://github.com/amitbaz/hopper&public=false&webhook_active=false&contents=write&pull_requests=write
 
    (App names are unique across GitHub, so put your own name in place of `YOURNAME`. The link sets the webhook off and the Contents and Pull requests permissions to Read and write. Leave everything else.)
 
    This creates an App owned by your personal account, which cannot be installed on an organization's repositories. For an organization, use this link instead, with the organization's name in place of `ORG`:
 
-   https://github.com/organizations/ORG/settings/apps/new?name=factory-YOURNAME&url=https://github.com/amitbaz/factory&public=false&webhook_active=false&contents=write&pull_requests=write
+   https://github.com/organizations/ORG/settings/apps/new?name=hopper-YOURNAME&url=https://github.com/amitbaz/hopper&public=false&webhook_active=false&contents=write&pull_requests=write
 
    An App you created before Pull requests was added needs it by hand: open the App's **Permissions & events**, set **Pull requests** to **Read and write** and save. Then each installation must accept the request, on the account's **Settings > Applications** page (for an organization, its own Installed GitHub Apps page). Until it does, runs fall back to waiting for approval (see "Before you rely on it").
 2. On the App's page, write down the **App ID**.
@@ -29,7 +29,7 @@ From a clone of this repository:
 
 1. `npm ci`
 2. `npx wrangler login` and approve in the browser.
-3. `npx wrangler deploy`. If it asks you to choose a `workers.dev` subdomain, pick one. It prints the worker's address, `https://factory.YOURSUBDOMAIN.workers.dev`. Write down `YOURSUBDOMAIN`.
+3. `npx wrangler deploy`. If it asks you to choose a `workers.dev` subdomain, pick one. It prints the worker's address, `https://hopper.YOURSUBDOMAIN.workers.dev`. Write down `YOURSUBDOMAIN`.
 
 A subdomain you have only just created or changed can take a few minutes before its certificate works. If Linear says it cannot reach the address in the next step, wait and try again.
 
@@ -37,7 +37,7 @@ A subdomain you have only just created or changed can take a few minutes before 
 
 1. Open this link (you must be a workspace admin):
 
-   https://linear.app/settings/api/applications/new?distribution=private&developer.name=YOURNAME&oauth.client_name=Hopper&oauth.client_uri=https%3A%2F%2Fgithub.com%2Famitbaz%2Ffactory&oauth.grant_types=authorization_code&oauth.grant_types=client_credentials&webhook.enabled=true&webhook.url=https%3A%2F%2Ffactory.YOURSUBDOMAIN.workers.dev&webhook.resourceTypes=AgentSessionEvent
+   https://linear.app/settings/api/applications/new?distribution=private&developer.name=YOURNAME&oauth.client_name=Hopper&oauth.client_uri=https%3A%2F%2Fgithub.com%2Famitbaz%2Fhopper&oauth.grant_types=authorization_code&oauth.grant_types=client_credentials&webhook.enabled=true&webhook.url=https%3A%2F%2Fhopper.YOURSUBDOMAIN.workers.dev&webhook.resourceTypes=AgentSessionEvent
 
    It fills in the app name `Hopper`, turns on client credentials, and points the webhook at your worker with **Agent session events** ticked. `Hopper` is the default Foreman name you delegate to in Linear (you may choose any name you prefer; the code resolves its own identity from the token). Check those three and save.
 2. Write down the **Client ID**, the **Client secret** and the **Webhook signing secret**.
@@ -123,9 +123,11 @@ Do this once for every repository you installed the GitHub App on. In a clone of
    gh secret set CLAUDE_CODE_OAUTH_TOKEN
    ```
 3. On GitHub open the repository's **Settings > Actions > General**, scroll to **Workflow permissions**, and tick **Allow GitHub Actions to create and approve pull requests**. Save. Without the two secrets of step 6.5, this is needed: the pull request is opened with the workflow's own token. With them, it is still needed when a run falls back to that token.
-4. The caller points at `amitbaz/factory/.github/workflows/run.yml@main`, which follows every later change to this repository. Change `@main` to a release tag once one exists, or to a full commit SHA, which cannot be moved. A tag can be moved by the repository's owner. Even then, Claude Code, pnpm and the skills are installed at their latest versions on each run.
+4. The caller points at `amitbaz/hopper/.github/workflows/run.yml@main`, which follows every later change to this repository. Change `@main` to a release tag once one exists, or to a full commit SHA, which cannot be moved. A tag can be moved by the repository's owner. Even then, Claude Code, pnpm and the skills are installed at their latest versions on each run.
 
    Set up when the caller used `factory-ticket` and `factory.yml@main`? Copy [`templates/factory.yml`](../templates/factory.yml) over `.github/workflows/factory.yml` in each target repository and redeploy the worker (`npx wrangler deploy`), which now dispatches `factory-run` into `run.yml`. Do both together: an old caller and a new worker, or the reverse, start nothing. You can also rename your Linear app from `factory` to `Hopper` on its Linear settings page without changing any secrets or tokens.
+
+   Set up when this repository was `amitbaz/factory`? In each target repository, change the caller's `uses:` to `amitbaz/hopper/...`. `npx wrangler deploy` now makes a new worker named `hopper` next to the old `factory` one, so set its five secrets again (step 4), change the Linear app's webhook URL to `https://hopper.YOURSUBDOMAIN.workers.dev`, then delete the old worker with `npx wrangler delete --name factory`. Renaming your GitHub App to `hopper-YOURNAME` is optional and changes nothing else.
 
 5. Optional, to let CI start by itself. Without it, CI on each pull request waits for someone with write access to approve it. With it, a finished run's pull request is opened with a token from your GitHub App, and CI starts at once. The author is the App's bot, not you, so you can approve the pull request. Run each command on its own and paste the value when it asks.
 
