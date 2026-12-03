@@ -2,8 +2,9 @@ import { z } from "zod";
 import { designLabelId, hasDesignLabel } from "../conditions.ts";
 import type { AgentInput, GitDeps, Kit, Linear } from "../foreman.ts";
 import type { Ticket } from "../linear.ts";
-import { type Outcome, WONTFIX_WHY, type WontfixWhy } from "../outcome.ts";
+import { type Outcome, WONTFIX_WHY } from "../outcome.ts";
 import { buildPrompt, type PromptExtra } from "../prompt.ts";
+import { PROPOSAL_FALLBACK, TRIAGE_WONTFIX_HEAD } from "../voice.ts";
 
 export const TRIAGE_BRANCH = "factory-triage";
 export const TRIAGE_MODEL = "claude-sonnet-5-5";
@@ -25,11 +26,6 @@ export type TriageResult = z.infer<typeof triageSchema>;
 const BRIEF_HEAD = "## Agent Brief";
 const PROPOSAL_HEAD = "## Design Proposal";
 const HUMAN_HEAD = "## Human Brief";
-const WONTFIX_HEAD: Record<WontfixWhy, string> = {
-  "already-implemented": "Already implemented.",
-  rejected: "Rejected.",
-  "cannot-reproduce": "Could not reproduce.",
-};
 
 // Normalize the leading heading so comment detection is exact even if the model reuses "## Agent Brief".
 const withHeading = (head: string, body: string) => {
@@ -38,14 +34,14 @@ const withHeading = (head: string, body: string) => {
 };
 
 const summaryOf = (brief: string) =>
-  /\*\*Summary:\*\*[^\S\r\n]*(.+)/.exec(brief)?.[1]?.trim() || "Review the proposed design on the ticket.";
+  /\*\*Summary:\*\*[^\S\r\n]*(.+)/.exec(brief)?.[1]?.trim() || PROPOSAL_FALLBACK;
 
 export function triageComment(r: TriageResult): string {
   const body = r.status === "ready" ? withHeading(BRIEF_HEAD, r.brief)
     : r.status === "propose" ? withHeading(PROPOSAL_HEAD, r.brief)
     : r.status === "needs-info" ? r.notes
     : r.status === "human" ? `${withHeading(HUMAN_HEAD, r.brief)}\n\n**Why this needs a person:** ${r.reason}`
-    : `${WONTFIX_HEAD[r.why]}\n\n${r.explanation}`;
+    : `${TRIAGE_WONTFIX_HEAD[r.why]}\n\n${r.explanation}`;
   return `${TRIAGE_HEADER}\n\n${body}`;
 }
 

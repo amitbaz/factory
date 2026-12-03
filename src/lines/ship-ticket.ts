@@ -10,7 +10,7 @@ import { decideOutcome, type Outcome, type resultSchema } from "../outcome.ts";
 import { implement, type Work } from "../stations/implement.ts";
 import { isTriagedReady, triage, type TriageResult } from "../stations/triage.ts";
 import {
-  CI_NOTE, FAILED, PR_SETTING, TRIAGED_IMPLEMENTING, closing, started,
+  CI_NOTE, FAILED, PR_SETTING, SAFE, TRIAGED_IMPLEMENTING, closing, started,
 } from "../voice.ts";
 import { createWatch } from "../watch.ts";
 
@@ -145,12 +145,16 @@ export async function shipTicket(
     try {
       deps.log("pushing");
       await git.push(choice!.branch, token);
+      if (outcome.kind === "failed") note = SAFE.partialPushed(choice!.branch);
     } catch (err) {
       deps.log("pushing", err);
       if (outcome.kind === "done") outcome = { kind: "failed", reason: FAILED.pushFailed };
       else note = FAILED.partialPushFailed;
       note = [note, await workflowNote(git, choice!.branch, deps.log)].filter(Boolean).join("\n\n");
     }
+  } else if (outcome.kind === "failed" && outcome.reason !== FAILED.noCommits) {
+    // The push above is this run's only write to GitHub. "No commits" already says there is nothing to deliver.
+    note = SAFE.nothingPushed;
   }
   let prUrl = "";
   if (outcome.kind === "done") {

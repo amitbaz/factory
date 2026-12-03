@@ -34,6 +34,11 @@ test("leadSentence: the first non-empty line without its markdown prefix", () =>
   assert.equal(leadSentence("  > - * Quoted item\nnext"), "Quoted item");
   assert.equal(leadSentence(""), "");
   assert.equal(leadSentence("\n  \n"), "");
+  assert.equal(leadSentence("**Built the thing**"), "Built the thing");
+  assert.equal(leadSentence("---\nFixed it."), "Fixed it.");
+  assert.equal(leadSentence("+++ Details\nx\n+++"), "");
+  assert.equal(leadSentence(">>> Details\nx\n>>>\nAfter the fold."), "After the fold.");
+  assert.equal(leadSentence("+++ Details\nx\n+++\n\nAfter the fold."), "After the fold.");
 });
 
 test("prBody: each ticket's section holds only its lead sentence", () => {

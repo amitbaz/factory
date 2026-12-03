@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { payloadSchema } from "../../../src/foreman.ts";
 import { startSpecWave } from "../../../src/lines/ship-spec/start.ts";
 import { notesComment, outcomeComment } from "../../../src/lines/ship-spec/text.ts";
-import { FAILED, SPEC_STARTED, STOPPED_SPEC, building, failure, specAlreadyMerged, specStuck } from "../../../src/voice.ts";
+import { FAILED, SAFE, SPEC_STARTED, STOPPED_SPEC, building, failure, specAlreadyMerged, specStuck } from "../../../src/voice.ts";
 import {
   DONE, HOSTILE, IN_PROGRESS, ME, PR_URL, RUN_URL, SESSION_ID, SPEC_BRANCH, SPEC_ID, payload, specRef, specWorld, uuid,
 } from "./fakes.ts";
@@ -34,7 +34,7 @@ test("continuation whose tickets all closed: done with what merged, else failed"
   running(f);
   assert.deepEqual(await startSpecWave(cont(), f.deps), { mode: "ended", result: "failed" });
   assert.deepEqual(f.w.calls, ["save:SPEC-1:false", `prepare:${SPEC_BRANCH}`, "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
-  assert.equal(f.last().body, failure(FAILED.noOpenTickets, RUN_URL));
+  assert.equal(f.last().body, failure(FAILED.noOpenTickets, RUN_URL, SAFE.specBranchUntouched));
 });
 
 test("fresh spec: In Progress, spec branch pushed, first wave of ready tickets", async () => {
@@ -51,6 +51,19 @@ test("fresh spec: In Progress, spec branch pushed, first wave of ready tickets",
   assert.deepEqual(t.w.saved[0], { issueId: SPEC_ID, sessionId: SESSION_ID, todoStateId: "todo", inProgressStateId: "prog", reported: false });
   assert.deepEqual(t.w.activities.map((a) => a.body), [SPEC_STARTED, building([specRef(2)])]);
   assert.equal(t.w.timers.size, 0);
+});
+
+test("an error before the push says the spec branch is untouched; one after it says nothing about the branch", async () => {
+  const before = specWorld();
+  before.w.fail.add("push");
+  assert.deepEqual(await startSpecWave(payload, before.deps), { mode: "ended", result: "failed" });
+  assert.equal(before.last().body, failure(FAILED.runError, RUN_URL, SAFE.specBranchUntouched));
+
+  const after = specWorld();
+  after.w.fail.add("setState");
+  assert.deepEqual(await startSpecWave(payload, after.deps), { mode: "ended", result: "failed" });
+  assert.ok(after.w.calls.includes(`push:${SPEC_BRANCH}`));
+  assert.equal(after.last().body, failure(FAILED.runError, RUN_URL));
 });
 
 test("fresh dispatch for a spec already In Progress: skipped, no writes", async () => {
@@ -153,7 +166,7 @@ test("default branch conflict: merger agent; still not contained: failed, spec r
   assert.deepEqual(await startSpecWave(cont(), t.deps), { mode: "ended", result: "failed" });
   assert.deepEqual(t.w.calls, ["save:SPEC-1:false", `prepare:${SPEC_BRANCH}`, SYNC, `merge-agent:${SPEC_BRANCH}`, "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
   assert.ok(t.w.agentInputs[0].prompt.includes('1. git merge --no-ff -m "Merge origin/main" origin/main\n'));
-  assert.equal(t.last().body, failure(FAILED.defaultBranchMerge, RUN_URL));
+  assert.equal(t.last().body, failure(FAILED.defaultBranchMerge, RUN_URL, SAFE.specBranchUntouched));
 
   // Resolved by the agent: the wave goes on.
   const ok = specWorld();

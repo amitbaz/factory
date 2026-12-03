@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { isTriagedReady, latestBrief, latestProposalOrBrief, TRIAGE_BRANCH, TRIAGE_HEADER, triage, triageComment, triageSchema, type TriageResult } from "../../src/stations/triage.ts";
 import type { Ticket } from "../../src/linear.ts";
 import type { AgentInput, GitDeps, Kit, Linear } from "../../src/foreman.ts";
+import { PROPOSAL_FALLBACK, TRIAGE_WONTFIX_HEAD } from "../../src/voice.ts";
 
 const results: TriageResult[] = [
   { status: "ready", brief: "## Agent Brief\nDo it." },
@@ -29,10 +30,11 @@ test("triageComment starts with the disclaimer and carries the right text", () =
   assert.equal(triageComment(results[1]), `${TRIAGE_HEADER}\n\n## Triage Notes\nWhat?`);
   assert.equal(triageComment(results[2]),
     `${TRIAGE_HEADER}\n\n## Human Brief\n\nDo it by hand.\n\n**Why this needs a person:** Needs production access.`);
-  assert.equal(triageComment(results[3]), `${TRIAGE_HEADER}\n\nAlready implemented.\n\nThe export command does this.`);
-  assert.equal(triageComment(results[4]), `${TRIAGE_HEADER}\n\nRejected.\n\nIntended behavior.`);
+  const head = TRIAGE_WONTFIX_HEAD;
+  assert.equal(triageComment(results[3]), `${TRIAGE_HEADER}\n\n${head["already-implemented"]}\n\nThe export command does this.`);
+  assert.equal(triageComment(results[4]), `${TRIAGE_HEADER}\n\n${head.rejected}\n\nIntended behavior.`);
   assert.equal(triageComment(results[5]),
-    `${TRIAGE_HEADER}\n\nCould not reproduce.\n\nRan the export with the given CSV; it completed.`);
+    `${TRIAGE_HEADER}\n\n${head["cannot-reproduce"]}\n\nRan the export with the given CSV; it completed.`);
 });
 
 test("triageComment adds the Agent Brief or Human Brief heading to a brief that lacks it", () => {
@@ -184,6 +186,12 @@ test("triage coerces ready to propose when design label is present and removes t
   assert.deepEqual(calls.filter((c) => c.method === "removeLabel"), [{ method: "removeLabel", args: ["i1", "lbl-design"] }]);
 });
 
+test("a coerced proposal without a **Summary:** line falls back to the voice's fixed text", async () => {
+  const { kit, deps } = makeHarness({ status: "ready", brief: "## Agent Brief\n\nDetails." });
+  const out = await triage(makeTicket([{ id: "lbl-design", name: "design", parent: null }]), kit, deps);
+  assert.deepEqual(out, { kind: "propose", proposal: PROPOSAL_FALLBACK });
+});
+
 test("triage treats removeLabel failure as non-fatal and still returns propose", async () => {
   const { logs, kit, deps } = makeHarness(
     { status: "propose", brief: "## Design Proposal\nUse option A.", proposal: "Option A vs B." },
@@ -200,7 +208,7 @@ test("triage wontfix cannot-reproduce posts its comment and returns a wontfix ou
   const out = await triage(makeTicket(), kit, deps);
   assert.deepEqual(out, { kind: "wontfix", why: "cannot-reproduce", explanation: "Tried it; works." });
   const posted = calls.find((c) => c.method === "postComment");
-  assert.equal(posted?.args[1], `${TRIAGE_HEADER}\n\nCould not reproduce.\n\nTried it; works.`);
+  assert.equal(posted?.args[1], `${TRIAGE_HEADER}\n\n${TRIAGE_WONTFIX_HEAD["cannot-reproduce"]}\n\nTried it; works.`);
 });
 
 test("triage ready posts Agent Brief and re-reads getTicket", async () => {

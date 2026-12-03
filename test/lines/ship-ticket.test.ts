@@ -7,7 +7,7 @@ import { shipTicket, type ShipTicketDeps } from "../../src/lines/ship-ticket.ts"
 import { describeError } from "../../src/safe-error.ts";
 import { TRIAGE_HEADER, type TriageResult } from "../../src/stations/triage.ts";
 import {
-  CI_NOTE, FAILED, PR_SETTING, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE, WORKFLOW_NOTE_TOO_LARGE, closing, failure, started, stillWorking,
+  CI_NOTE, FAILED, PR_SETTING, SAFE, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE, WORKFLOW_NOTE_TOO_LARGE, closing, failure, started, stillWorking,
 } from "../../src/voice.ts";
 
 const ME = "app-user";
@@ -310,6 +310,7 @@ test("comparing a continued branch with the default branch fails: pushed, no PR,
   t.deps.git.countCommits = async (start) => { if (start === null) throw new Error("x"); return 1; };
   assert.equal(await t.run(), "failed");
   assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
+  assert.equal(t.last().body, failure(FAILED.runError, RUN_URL, SAFE.partialPushed(BRANCH)));
 });
 
 test("blocked: push, no PR, Todo, elicitation with the question", async () => {
@@ -336,6 +337,7 @@ test("agent rejects: push, no PR, Todo, error with the run URL and no text from 
   assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
   assert.match(t.last().body, /actions\/runs\/1/);
   assert.doesNotMatch(t.last().body, /secret/);
+  assert.equal(t.last().body, failure(FAILED.runError, RUN_URL, SAFE.partialPushed(BRANCH)));
 });
 
 test("agent rejects and the push fails: still reported", async () => {
@@ -352,6 +354,8 @@ test("no new commits: no push, Todo, error", async () => {
   t.w.newCommits = 0;
   assert.equal(await t.run(), "failed");
   assert.deepEqual(t.calls, [...START, "state:todo", "error", "save:true"]);
+  // The reason already says there is nothing to deliver.
+  assert.equal(t.last().body, failure(FAILED.noCommits, RUN_URL));
 });
 
 test("preparing the branch fails: no agent, no push, Todo, error", async () => {
@@ -359,6 +363,7 @@ test("preparing the branch fails: no agent, no push, Todo, error", async () => {
   t.w.fail.add("prepare");
   assert.equal(await t.run(), "failed");
   assert.deepEqual(t.calls, [...START.slice(0, -1), "state:todo", "error", "save:true"]);
+  assert.equal(t.last().body, failure(FAILED.runError, RUN_URL, SAFE.nothingPushed));
 });
 
 test("push throws on done: Todo, error, failed", async () => {
@@ -366,6 +371,7 @@ test("push throws on done: Todo, error, failed", async () => {
   t.w.fail.add("push");
   assert.equal(await t.run(), "failed");
   assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
+  assert.equal(t.last().body, failure(FAILED.pushFailed, RUN_URL));
   assert.doesNotMatch(t.last().body, /secret/);
 });
 
@@ -732,7 +738,7 @@ test("triage malformed (runTriage rejects): failed, no push, error with run URL"
   t.w.triage = async () => { throw new Error("secret agent text"); };
   assert.equal(await t.run(), "failed");
   assert.deepEqual(t.calls, [...TRIAGE_START, "state:todo", "error", "save:true"]);
-  assert.match(t.last().body, /actions\/runs\/1/);
+  assert.equal(t.last().body, failure(FAILED.runError, RUN_URL, SAFE.nothingPushed));
   assert.doesNotMatch(t.last().body, /secret/);
   // A station that throws still closes its log section.
   assert.deepEqual(t.logs, ["::group::Triage", "running triage", "::endgroup::", "the run"]);

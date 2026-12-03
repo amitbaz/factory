@@ -7,11 +7,23 @@ import type { Graph } from "./graph.ts";
 import type { ShipSpecDeps } from "./start.ts";
 import { LABELS, latestOutcome } from "./text.ts";
 
-export type Finish = { kind: "done" } | { kind: "stuck"; graph: Graph } | { kind: "stopped" } | { kind: "failed"; reason: string };
+export type Finish =
+  | { kind: "done" } | { kind: "stuck"; graph: Graph } | { kind: "stopped" }
+  // `note`: what is safe, only where the caller's code path knows it.
+  | { kind: "failed"; reason: string; note?: string };
 
-// The first line of a summary, as plain text: the PR shows one sentence per ticket, not its whole comment.
-export const leadSentence = (summary: string): string =>
-  (summary.split("\n").find((l) => l.trim()) ?? "").replace(/^[#\-*>\s]+/, "");
+// The first line of prose in a summary, as plain text: the PR shows one sentence per ticket, not its whole comment.
+// A collapsible section (`+++ Title` … `+++`, or `>>>` once Linear normalizes it) is detail, never the lead.
+export function leadSentence(summary: string): string {
+  let folded = false;
+  for (const line of summary.split("\n")) {
+    const t = line.trim();
+    if (/^(\+\+\+|>>>)/.test(t)) { folded = t.length > 3 || !folded; continue; }
+    const text = t.replace(/^[#\-*>\s]+/, "").replace(/\*+$/, "").trim();
+    if (!folded && text) return text;
+  }
+  return "";
+}
 
 export function prBody(spec: Ticket, built: { identifier: string; title: string; summary: string }[]): string {
   return [
@@ -72,7 +84,7 @@ export async function finishSpec(
     }
     if (f.kind === "failed") {
       await leaveInProgress(linear, state, ctx.carry.priorStateId);
-      await linear.postActivity(state.sessionId, { type: "error", body: failure(f.reason, deps.runUrl) });
+      await linear.postActivity(state.sessionId, { type: "error", body: failure(f.reason, deps.runUrl, f.note) });
     }
     deps.state.write({ ...state, reported: true });
   } catch (err) {

@@ -50,6 +50,12 @@ const samples: Record<string, () => string[]> = {
   WORKFLOW_NOTE: () => [voice.WORKFLOW_NOTE],
   WORKFLOW_NOTE_TOO_LARGE: () => [voice.WORKFLOW_NOTE_TOO_LARGE],
   WONTFIX_TEXT: () => Object.values(voice.WONTFIX_TEXT),
+  TRIAGE_WONTFIX_HEAD: () => Object.values(voice.TRIAGE_WONTFIX_HEAD),
+  PROPOSAL_FALLBACK: () => [voice.PROPOSAL_FALLBACK],
+  SAFE: () => {
+    const { partialPushed, waveOnSpec, ...fixed } = voice.SAFE;
+    return [...Object.values(fixed), partialPushed("amy/eng-1-fix"), waveOnSpec([a, b])];
+  },
 };
 
 const NEVER = ["great question", "i hope this helps", "sorry", "apolog", "happy to help", "as an ai"];
@@ -94,6 +100,11 @@ test("specStuck gives each set-aside ticket its own block", () => {
   });
   assert.ok(body.includes(`**${a.url} · Question**\n\nWhich one?`));
   assert.ok(body.includes(`**${b.url} · Question**\n\nWhy?`));
+});
+
+test("the coerced proposal's fallback does not repeat closing()'s pointer to the ticket", () => {
+  const body = voice.closing({ kind: "propose", proposal: voice.PROPOSAL_FALLBACK }, { note: "", prUrl: "", runUrl: run }).body;
+  assert.equal(body.split("on the ticket").length, 2);
 });
 
 test("building names every ticket by its url", () => {

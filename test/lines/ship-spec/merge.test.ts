@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { BuildOutcome } from "../../../src/lines/ship-spec/build.ts";
 import { mergeWave, readOutcomes } from "../../../src/lines/ship-spec/merge.ts";
 import { outcomeComment } from "../../../src/lines/ship-spec/text.ts";
-import { FAILED, failure, mergedNext, specBuilt, specStuck } from "../../../src/voice.ts";
+import { FAILED, SAFE, failure, mergedNext, specBuilt, specStuck } from "../../../src/voice.ts";
 import { HOSTILE, IN_PROGRESS, ME, PR_URL, RUN_URL, SPEC_BRANCH, SPEC_ID, TODO, payload, specRef, specWorld, uuid } from "./fakes.ts";
 
 const carry = { priorStateId: "todo", setAside: [] as string[] };
@@ -164,7 +164,7 @@ test("cancelled in GitHub: no comment, merge, push or dispatch; built tickets re
   const t = merging([2, 4]);
   assert.equal(await mergeWave(p, [entry(2), entry(3), entry(4)], carry, [out(2), out(4)], t.deps, true), "failed");
   assert.deepEqual(t.w.calls, ["save:SPEC-1:false", "state:SPEC-2:todo", "state:SPEC-4:todo", "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
-  assert.equal(t.last().body, failure(FAILED.cancelled, RUN_URL));
+  assert.equal(t.last().body, failure(FAILED.cancelled, RUN_URL, SAFE.waveNotOnSpec));
   assert.deepEqual(t.w.dispatched, []);
 });
 
@@ -173,7 +173,7 @@ test("the spec branch cannot be pushed: built tickets restored, failed, nothing 
   t.w.fail.add("push");
   assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], t.deps), "failed");
   assert.deepEqual(t.w.calls.slice(-5), [`push:${SPEC_BRANCH}`, "state:SPEC-2:todo", "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
-  assert.equal(t.last().body, failure(FAILED.mergedPushFailed, RUN_URL));
+  assert.equal(t.last().body, failure(FAILED.mergedPushFailed, RUN_URL, SAFE.waveNotOnSpec));
   assert.deepEqual(t.w.dispatched, []);
 });
 
@@ -182,7 +182,7 @@ test("an error before the push: built tickets restored, one failing restore does
   t.w.fail.add("merge"); // not a conflict: git itself failed
   assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], t.deps), "failed");
   assert.deepEqual(t.w.calls.slice(-5), [`merge:${SPEC_BRANCH}<${br(2)}`, "state:SPEC-2:todo", "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
-  assert.equal(t.last().body, failure(FAILED.runError, RUN_URL));
+  assert.equal(t.last().body, failure(FAILED.runError, RUN_URL, SAFE.waveNotOnSpec));
   assert.ok(t.w.logs.includes("the run"));
 
   const r = merging([2, 4]);
@@ -205,6 +205,7 @@ test("an error after the push: tickets merged on the spec branch stay In Progres
     `push:${SPEC_BRANCH}`, `delete:${br(2)}`, "thought", "dispatch", "state:SPEC-1:todo", "error", "save:SPEC-1:true",
   ]);
   assert.equal(t.w.tickets[uuid(2)].state.id, "prog");
+  assert.equal(t.last().body, failure(FAILED.runError, RUN_URL, SAFE.waveOnSpec([specRef(2)])));
 });
 
 test("dispatch payload holds ids only", async () => {

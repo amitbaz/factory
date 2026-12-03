@@ -6,7 +6,7 @@ import { pickStates, type Child } from "../../linear.ts";
 import { chooseBranch } from "../../outcome.ts";
 import { merge, type MergeResult } from "../../stations/merge.ts";
 import { plan, type PlanResult } from "../../stations/plan.ts";
-import { FAILED, SPEC_STARTED, building, specAlreadyMerged } from "../../voice.ts";
+import { FAILED, SAFE, SPEC_STARTED, building, specAlreadyMerged } from "../../voice.ts";
 import { createWatch } from "../../watch.ts";
 import type { ShipTicketDeps } from "../ship-ticket.ts";
 import { finishSpec, type Finish } from "./finish.ts";
@@ -56,6 +56,9 @@ export async function startSpecWave(
   let choice: ReturnType<typeof chooseBranch> = { branch: spec.branchName, continueFrom: false, openPr: null };
   const ended = async (f: Finish): Promise<SpecWaveResult> =>
     ({ mode: "ended", result: await finishSpec(f, { spec, specBranch: choice.branch, choice, carry, me, state, requestedAt }, deps) });
+  // The push is this job's only write to GitHub. After it, a failure can't tell what the branch holds, so it says nothing.
+  let pushed = false;
+  const failed = (reason: string) => ended({ kind: "failed", reason, note: pushed ? "" : SAFE.specBranchUntouched });
   // Public log: fixed text only, nothing from the spec.
   const skip = (why: string): SpecWaveResult => { deps.log(`skipped: ${why}`); return { mode: "ended", result: "skipped" }; };
 
@@ -94,8 +97,7 @@ export async function startSpecWave(
     const merged = new Set(await git.trailers(choice.branch));
     // Every ticket closed during the run: what merged is the spec's result.
     if (!open) {
-      return await ended(children.some((c) => merged.has(c.id))
-        ? { kind: "done" } : { kind: "failed", reason: FAILED.noOpenTickets });
+      return await (children.some((c) => merged.has(c.id)) ? ended({ kind: "done" }) : failed(FAILED.noOpenTickets));
     }
     // The default-branch sync merges no ticket, so the wave can be planned before it.
     const graph = planWave(children, { merged, setAside: new Set(carry.setAside), ours: await oursOf(children, merged, me, linear) });
@@ -115,11 +117,12 @@ export async function startSpecWave(
         } catch (err) { deps.log("merging the default branch", err); }
         if (watch.wasStopped()) return await ended({ kind: "stopped" });
         if (!(await git.contains(choice.branch, main)))
-          return await ended({ kind: "failed", reason: FAILED.defaultBranchMerge });
+          return await failed(FAILED.defaultBranchMerge);
       }
     }
     deps.log("pushing");
     await git.push(choice.branch);
+    pushed = true;
 
     if (!payload.spec) {
       await bestEffort("adding the reaction", linear.addEyes(issueId));
@@ -153,6 +156,6 @@ export async function startSpecWave(
     return { mode: "wave", wave: wave.map((c) => ({ issueId: c.id, identifier: c.identifier, notesCommentId })), spec: carry };
   } catch (err) {
     deps.log("the run", err);
-    return ended({ kind: "failed", reason: FAILED.runError });
+    return failed(FAILED.runError);
   }
 }

@@ -20,8 +20,8 @@ export const cantStartYet = (missing: string[]) =>
 export const MISSING = {
   delegate: "Delegate this ticket to me.",
   state: "Move the ticket to Todo, Backlog or Triage.",
-  started: "Move the ticket to Todo and reply to start a new run. It's In Progress or In Review, so a run may still be going: " +
-    "that run won't see this message, and moving the ticket stops it.",
+  started: "It's In Progress or In Review, so a run may still be going: that run won't see this message, and moving the ticket stops it. " +
+    "Move the ticket to Todo and reply to start a new run.",
   repoLabel: "Add a repo label such as `repo:owner/name`, so I know which repository to work in.",
   oneRepoLabel: (n: number) => `Keep only one repo label. I found ${n}, and I work in one repository per ticket.`,
   specBusy: (spec: Ref) => `Wait for its spec ${ref(spec)}: I'm building it, and that run builds this ticket too.`,
@@ -32,7 +32,7 @@ export const MISSING = {
 export const appNotInstalled = (repo: string) =>
   `The GitHub App isn't installed on ${repo}, so I can't start a run there. Install it, then reply and I'll try again.`;
 
-export const dispatched = (repo: string) => `Got it. I've asked ${repo} to start a run.`;
+export const dispatched = (repo: string) => `I've asked ${repo} to start a run.`;
 
 export const DISPATCH_FAILED =
   "Something went wrong before the run could start. If no run shows up, reply and I'll try again.";
@@ -40,7 +40,7 @@ export const DISPATCH_FAILED =
 // Progress
 
 export const started = (o: { triageFirst: boolean }) => o.triageFirst
-  ? "On it. Triaging first, then I'll check back with a PR or a question."
+  ? "On it. Triaging first, then I'll check back when there's something for you."
   : "On it. The ticket is already triaged, so I'm going straight to the code. I'll check back with a PR or a question.";
 
 export const TRIAGED_IMPLEMENTING = "Triage is done and the brief is on the ticket. Moving on to the code.";
@@ -112,7 +112,7 @@ export const FAILED = {
   runError: "The run ended with an error.",
   noResult: "The agent finished without a result I could use.",
   noCommits: "The agent said it was done but made no commits, so there's nothing to open a pull request from.",
-  pushFailed: "I couldn't push the commits.",
+  pushFailed: "I couldn't push the commits, so nothing from this run reached GitHub.",
   // A note, not a reason: the outcome is blocked or stopped, and its commits did not reach the branch.
   partialPushFailed: "I couldn't push the partial work.",
   prFailed: "The commits are pushed, but I couldn't open or update the pull request.",
@@ -137,9 +137,28 @@ const WORKFLOW_ASK = "or reply and ask me to do it without touching those files.
 export const WORKFLOW_NOTE = `${WORKFLOW_WHY} Apply this patch by hand, ${WORKFLOW_ASK}`;
 export const WORKFLOW_NOTE_TOO_LARGE = `${WORKFLOW_WHY} The patch is too large to show here, so make the change by hand, ${WORKFLOW_ASK}`;
 
+// What is safe after a failure: a note under the reason, said only where the code path knows it.
+export const SAFE = {
+  nothingPushed: "Nothing from this run reached GitHub.",
+  partialPushed: (branch: string) => `The work so far is pushed to \`${branch}\`.`,
+  specBranchUntouched: "I didn't push anything to the spec branch.",
+  waveNotOnSpec: "The spec branch on GitHub has none of this wave's tickets.",
+  waveOnSpec: (merged: Ref[]) => `These are merged into the spec branch on GitHub: ${refs(merged)}.`,
+};
+
 // Leads a won't-do comment on a spec's ticket, above the explanation.
 export const WONTFIX_TEXT: Record<WontfixWhy, string> = {
   "already-implemented": "This is already implemented, so there's nothing to build. Close the ticket or take it out of the spec.",
   rejected: "I'd advise against building this, for the reasons below. Close the ticket or take it out of the spec.",
   "cannot-reproduce": "I couldn't reproduce this. Add steps that reproduce it, or close the ticket or take it out of the spec.",
 };
+
+// Leads triage's won't-do comment on the ticket, above the explanation.
+export const TRIAGE_WONTFIX_HEAD: Record<WontfixWhy, string> = {
+  "already-implemented": "This is already implemented, so there's nothing to build.",
+  rejected: "I'd advise against building this, for the reasons below.",
+  "cannot-reproduce": "I couldn't reproduce this.",
+};
+
+// The proposal of a design-labelled ticket whose brief has no **Summary:** line. closing() adds where the proposal is.
+export const PROPOSAL_FALLBACK = "The ticket has the design label, so I wrote up a design instead of building it.";

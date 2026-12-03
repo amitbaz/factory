@@ -6,7 +6,7 @@ import { leaveInProgress, sessionStopped, type Payload, type RunState, type Spec
 import { pickStates, type Child } from "../../linear.ts";
 import { chooseBranch } from "../../outcome.ts";
 import { merge } from "../../stations/merge.ts";
-import { FAILED, mergedNext } from "../../voice.ts";
+import { FAILED, SAFE, mergedNext } from "../../voice.ts";
 import { createWatch } from "../../watch.ts";
 import { buildOutcomeSchema, type BuildOutcome } from "./build.ts";
 import { finishSpec, type Finish } from "./finish.ts";
@@ -67,9 +67,10 @@ export async function mergeWave(
 
   // Until the push, nothing of this wave is on origin: a failure leaves every built ticket unmerged.
   let pushed = false;
+  let done: Child[] = [];
   const failed = async (reason: string) => {
     if (!pushed) for (const c of built) await restore(c);
-    return ended({ kind: "failed", reason });
+    return ended({ kind: "failed", reason, note: pushed && done.length ? SAFE.waveOnSpec(done) : SAFE.waveNotOnSpec });
   };
 
   // Before anything can move the spec, so cleanup can restore it.
@@ -105,7 +106,7 @@ export async function mergeWave(
     }
 
     const merged = new Set(await git.trailers(choice.branch));
-    const done = built.filter((c) => merged.has(c.id));
+    done = built.filter((c) => merged.has(c.id));
     for (const c of built.filter((c) => !merged.has(c.id))) {
       setAside.add(c.id);
       await restore(c);
