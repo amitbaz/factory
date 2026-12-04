@@ -170,3 +170,17 @@ Verified on `amitbaz/sandcastle-dummy` on 2026-12-03, with the worker deployed f
 | `- [ ]` renders in an activity body | **renders, not clickable**: BAZ-163 showed boxes nobody can tick, so missing conditions are now a plain bullet list |
 | A Linear URL renders as a mention in an activity body (including inside bold) | **not exercised**: no message in these runs named another ticket; the spec stuck message was not run |
 | Re-delegating a ticket that already has a session | **observed**: removing and re-adding the delegate on BAZ-157 started no run; a reply in its session thread did |
+
+## Conversation spike (BAZ-155)
+
+On `amitbaz/sandcastle-dummy` (throwaway branch `spike-155`) and Linear BAZ-164, on 2026-12-04. Details, run links and timings are in `docs/research/2026-12-04-hopper-architecture-and-cost.md`, section 8.
+
+| Check | Result |
+|---|---|
+| Agent text and tool calls reach the host while the agent runs (sandcastle `onAgentStreamEvent`) | **pass**: first event after 0.7 s |
+| A session resumes inside the live `bwrap()` sandbox with `captureSessions: false` | **pass**: `claude -p --continue` through `sandbox.exec` answered from the earlier run in 2.1 s; the session file never left the sandbox's home |
+| A `PostToolUse` hook passes a message the host writes mid-run to the agent | **pass**: it arrived with the next tool result, and the agent acted on it |
+| `total_cost_usd` in the `result` line under subscription auth | **present** |
+| A thread reply made through the API while the app's turn is open | **delivered at once**: `prompt` activity 0.2 s later, the worker answered 1 s later |
+| A new top-level @mention while a session's turn is open | **opens a new session**; it does not reach the open one |
+| A reply typed in Linear's UI while the turn is open | **held in the web app**, not on the server: it waits above the input with Send and ✕ until the turn ends (a `response`). Pressing Send delivered it at once, and the worker answered 0.7 s later. This explains the hold under "Known issue" |
