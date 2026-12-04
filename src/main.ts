@@ -93,7 +93,7 @@ async function main() {
   });
 
   // The job's one sandbox, created by the first station that runs an agent. Sandcastle's output stays muted:
-  // it prints the branch name. Install commands run in the sandbox, beside the token only.
+  // it prints the branch name. Install commands run in the sandbox with the token unset.
   const setup = setupCommand(readdirSync(env.TARGET_DIR));
   const openSandbox = async (branch: string): Promise<Box> => {
     const unguard = quietOnShutdown();

@@ -8,9 +8,11 @@ export const sh = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
 // The package install only; "" when the target has no package.json.
 export function setupCommand(rootFiles: string[]): string {
+  // The install doesn't need the Claude token; the agent is started separately and still gets it.
   const has = (f: string) => rootFiles.includes(f);
   if (!has("package.json")) return "";
-  return has("pnpm-lock.yaml") ? "pnpm install --frozen-lockfile" : has("package-lock.json") ? "npm ci" : "npm install";
+  const install = has("pnpm-lock.yaml") ? "pnpm install --frozen-lockfile" : has("package-lock.json") ? "npm ci" : "npm install";
+  return `unset CLAUDE_CODE_OAUTH_TOKEN; ${install}`;
 }
 
 // Read here and passed inline. Never use sandcastle's promptFile: it runs !`commands` found

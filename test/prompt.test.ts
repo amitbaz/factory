@@ -235,9 +235,9 @@ test("merge prompt: an unsafe identifier, id, branch or into throws SafeError", 
 });
 
 test("setupCommand installs packages only, never skills", () => {
-  assert.equal(setupCommand(["package.json", "pnpm-lock.yaml", "package-lock.json"]), "pnpm install --frozen-lockfile");
-  assert.equal(setupCommand(["package.json", "package-lock.json"]), "npm ci");
-  assert.equal(setupCommand(["package.json"]), "npm install");
+  assert.equal(setupCommand(["package.json", "pnpm-lock.yaml", "package-lock.json"]), "unset CLAUDE_CODE_OAUTH_TOKEN; pnpm install --frozen-lockfile");
+  assert.equal(setupCommand(["package.json", "package-lock.json"]), "unset CLAUDE_CODE_OAUTH_TOKEN; npm ci");
+  assert.equal(setupCommand(["package.json"]), "unset CLAUDE_CODE_OAUTH_TOKEN; npm install");
   assert.doesNotMatch(setupCommand(["package.json"]), /skills/);
 });
 
