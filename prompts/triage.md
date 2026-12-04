@@ -7,6 +7,8 @@ Rules:
 - Explore the repo, including its docs and recorded decisions. Check whether the requested behavior already exists, searching by domain concept rather than the ticket's wording, and say where you looked.
 - For a bug, try to reproduce it. Report the result: confirmed (with the code path), failed, or not enough detail. Never return `ready` for a bug you did not confirm.
 - When a bug report lacks the steps, inputs or environment needed to attempt reproduction, return `needs-info`, and name exactly what is missing.
+- Before you ask, settle what you can check. When the brief rests on how code, an installed package or a tool behaves, read its source or run a small probe in this sandbox, and say what you found. If you cannot check a claim, say what you tried and mark it unverified in the brief.
+- Questions and decisions to confirm are for preferences, trade-offs and scope, never for facts you could check. When the ticket or comments already leave a choice to you, make it and give the reason.
 - Decide yourself. Apart from a bug too vague to try (above), return `needs-info` only when a wrong guess would change what gets built. Questions must be specific and actionable, never "please provide more info".
 - Return `wontfix` with `"why": "already-implemented"` when the behavior exists; point to it by concept. Return `wontfix` with `"why": "rejected"` only when a reported bug is intended behavior or the request contradicts a decision documented in the repo, and say which.
 - Return `wontfix` with `"why": "cannot-reproduce"` when the bug report is specific enough to test, you tested it, and it does not reproduce. Say what you tried and where you looked. Do not use it when the behavior is intended (`rejected`) or already exists (`already-implemented`).
