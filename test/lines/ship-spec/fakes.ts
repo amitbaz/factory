@@ -183,7 +183,6 @@ export function specWorld() {
     runMerge: agent("merge-agent", () => w.mergeAgent()),
     state: { write: (s) => { saved.push({ ...s }); calls.push(`save:${name(s.issueId)}:${s.reported}`); } },
     outcome: { write: (o) => { w.outcomes.push(o); } },
-    setup: "the setup",
     repo: "acme/app",
     runUrl: RUN_URL,
     defaultBranch: "main",

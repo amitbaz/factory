@@ -2,7 +2,7 @@ import { secrets } from "./secrets.ts"; // first
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudeCode, Output, run } from "@ai-hero/sandcastle";
+import { claudeCode, createSandbox, type Sandbox } from "@ai-hero/sandcastle";
 import { bwrap } from "@ai-hero/sandcastle/sandboxes/bwrap";
 import { z } from "zod";
 import { bindLinear, payloadSchema, startOrder, type ForemanDeps } from "./foreman.ts";
@@ -11,14 +11,10 @@ import { createGitHubApp } from "./github-app.ts";
 import { createLinear } from "./linear.ts";
 import { buildTicket } from "./lines/ship-spec/build.ts";
 import { mergeWave, readOutcomes } from "./lines/ship-spec/merge.ts";
-import { muted } from "./mute.ts";
-import { resultSchema } from "./outcome.ts";
+import { muted, quietOnShutdown } from "./mute.ts";
 import { setupCommand } from "./prompt.ts";
 import { describeError, SafeError } from "./safe-error.ts";
-import { IMPLEMENT_MODEL, IMPLEMENT_TIMEOUT_MS } from "./stations/implement.ts";
-import { MERGE_MODEL, MERGE_TIMEOUT_MS, mergeSchema } from "./stations/merge.ts";
-import { PLAN_MODEL, PLAN_TIMEOUT_MS, planSchema } from "./stations/plan.ts";
-import { TRIAGE_MODEL, TRIAGE_TIMEOUT_MS, triageSchema } from "./stations/triage.ts";
+import { createSandboxSession, stationsIn, withSandbox, type Box } from "./sandbox.ts";
 
 // Step names and error classes only: this log is public on public repositories.
 const log = (step: string, err?: unknown) =>
@@ -81,34 +77,42 @@ async function main() {
     }
   }
 
-  // One sandboxed agent run; the stations differ only in branch, prompt, model, output schema and time limit.
-  const runSandboxed = <T>(
-    { branch, prompt, setup, signal }: { branch: string; prompt: string; setup: string; signal: AbortSignal },
-    model: string, schema: z.ZodType<T>, timeoutMs: number,
-  ): Promise<T> => muted(async () => (await run({
-    cwd: env.TARGET_DIR,
-    // Capture follows symlinks out of the sandbox and a retry copies the file back in, so a hostile agent could read host files.
-    agent: claudeCode(model, { captureSessions: false }),
-    sandbox: bwrap({ env: { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } }),
-    branchStrategy: { type: "branch", branch },
-    prompt,
-    hooks: { sandbox: { onSandboxReady: [{ command: setup, timeoutMs: 900_000 }] } },
-    output: Output.object({ tag: "result", schema }),
-    logging: { type: "file", path: join(env.RUNNER_TEMP, "agent.log") },
-    idleTimeoutSeconds: timeoutMs / 1000,
-    signal,
-  })).output);
+  // The job's one sandbox, created by the first station that runs an agent. Sandcastle's output stays muted:
+  // it prints the branch name. Install commands run in the sandbox, beside the token only.
+  const setup = setupCommand(readdirSync(env.TARGET_DIR), env.FACTORY_NODE_BIN);
+  const openSandbox = async (branch: string): Promise<Box> => {
+    const unguard = quietOnShutdown();
+    let sandbox: Sandbox;
+    try {
+      sandbox = await muted(() => createSandbox({
+        cwd: env.TARGET_DIR,
+        branch,
+        sandbox: bwrap({ env: { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } }),
+        hooks: { sandbox: { onSandboxReady: [{ command: setup, timeoutMs: 900_000 }] } },
+      }));
+    } catch (err) { unguard(); throw err; }
+    return {
+      // Inline prompts only: sandcastle runs !`commands` in a promptFile, and ticket text is untrusted.
+      run: ({ model, prompt, idleTimeoutSeconds, signal }) => muted(() => sandbox.run({
+        // Capture follows symlinks out of the sandbox, so a hostile agent could read host files.
+        agent: claudeCode(model, { captureSessions: false }),
+        prompt,
+        logging: { type: "file", path: join(env.RUNNER_TEMP, "agent.log") },
+        idleTimeoutSeconds,
+        signal,
+      })),
+      exec: (command) => muted(() => sandbox.exec(command)),
+      close: async () => { try { return await muted(() => sandbox.close()); } finally { unguard(); } },
+    };
+  };
+  const session = createSandboxSession({ open: openSandbox, now: Date.now, log });
 
   const deps: ForemanDeps = {
     linear: bindLinear(createLinear({ clientId: linearClientId, clientSecret: linearClientSecret })),
     git: createGit(config, gh),
     pr: createPr(config, gh),
-    runImplement: (a) => runSandboxed(a, IMPLEMENT_MODEL, resultSchema, IMPLEMENT_TIMEOUT_MS),
-    runTriage: (a) => runSandboxed(a, TRIAGE_MODEL, triageSchema, TRIAGE_TIMEOUT_MS),
-    runPlan: (a) => runSandboxed(a, PLAN_MODEL, planSchema, PLAN_TIMEOUT_MS),
-    runMerge: (a) => runSandboxed(a, MERGE_MODEL, mergeSchema, MERGE_TIMEOUT_MS),
+    ...stationsIn(session),
     state: { write: (s) => writeJson(statePath, s) },
-    setup: setupCommand(readdirSync(env.TARGET_DIR), env.FACTORY_NODE_BIN),
     repo: env.GITHUB_REPOSITORY,
     runUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
     now: Date.now,
@@ -125,28 +129,33 @@ async function main() {
     defaultBranch: env.DEFAULT_BRANCH,
   };
 
-  switch (env.FACTORY_ROLE) {
-    case "start": {
-      const { GITHUB_OUTPUT } = z.object({ GITHUB_OUTPUT: text }).parse(process.env);
-      const r = await startOrder(payload, deps);
-      // Ids only: job outputs can show in the public log.
-      appendFileSync(GITHUB_OUTPUT, r.mode === "wave"
-        ? `mode=wave\nwave=${JSON.stringify(r.wave)}\nspec=${JSON.stringify(r.spec)}\n`
-        : `mode=${r.mode}\n`);
-      return r.mode === "wave" ? r.mode : r.result;
-    }
-    case "build": {
-      const { TICKET } = z.object({ TICKET: json(waveEntry) }).parse(process.env);
-      const outcomePath = join(env.RUNNER_TEMP, `outcome-${TICKET.issueId}.json`);
-      const r = await buildTicket(payload, TICKET, { ...deps, outcome: { write: (o) => writeJson(outcomePath, o) } });
-      // Exit 1 runs the job's cleanup step, which retries a failed restore.
-      return r.restoreFailed ? "failed" : r.kind;
-    }
-    case "merge": {
-      const { WAVE, SPEC, OUTCOMES_DIR } = z.object({
-        WAVE: json(z.array(waveEntry)), SPEC: json(payloadSchema.shape.spec.unwrap()), OUTCOMES_DIR: text,
-      }).parse(process.env);
-      return mergeWave(payload, WAVE, SPEC, readOutcomes(OUTCOMES_DIR), deps, process.env.RUN_CANCELLED === "true");
+  // Every role closes its sandbox, if a station made one, however the job ends.
+  return withSandbox(session, () => runRole(env.FACTORY_ROLE));
+
+  async function runRole(role: typeof env.FACTORY_ROLE) {
+    switch (role) {
+      case "start": {
+        const { GITHUB_OUTPUT } = z.object({ GITHUB_OUTPUT: text }).parse(process.env);
+        const r = await startOrder(payload, deps);
+        // Ids only: job outputs can show in the public log.
+        appendFileSync(GITHUB_OUTPUT, r.mode === "wave"
+          ? `mode=wave\nwave=${JSON.stringify(r.wave)}\nspec=${JSON.stringify(r.spec)}\n`
+          : `mode=${r.mode}\n`);
+        return r.mode === "wave" ? r.mode : r.result;
+      }
+      case "build": {
+        const { TICKET } = z.object({ TICKET: json(waveEntry) }).parse(process.env);
+        const outcomePath = join(env.RUNNER_TEMP, `outcome-${TICKET.issueId}.json`);
+        const r = await buildTicket(payload, TICKET, { ...deps, outcome: { write: (o) => writeJson(outcomePath, o) } });
+        // Exit 1 runs the job's cleanup step, which retries a failed restore.
+        return r.restoreFailed ? "failed" : r.kind;
+      }
+      case "merge": {
+        const { WAVE, SPEC, OUTCOMES_DIR } = z.object({
+          WAVE: json(z.array(waveEntry)), SPEC: json(payloadSchema.shape.spec.unwrap()), OUTCOMES_DIR: text,
+        }).parse(process.env);
+        return mergeWave(payload, WAVE, SPEC, readOutcomes(OUTCOMES_DIR), deps, process.env.RUN_CANCELLED === "true");
+      }
     }
   }
 }

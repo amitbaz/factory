@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildTicket } from "../../../src/lines/ship-spec/build.ts";
 import { notesComment, outcomeComment } from "../../../src/lines/ship-spec/text.ts";
+import { createSandboxSession, stationsIn, withSandbox, type Box } from "../../../src/sandbox.ts";
+import { TRIAGE_MODEL } from "../../../src/stations/triage.ts";
 import { FAILED, WONTFIX_TEXT, WORKFLOW_NOTE, ref, stillWorking } from "../../../src/voice.ts";
 import { HOSTILE, IN_PROGRESS, ME, SPEC_BRANCH, SPEC_ID, TODO, payload, specRef, specWorld, uuid } from "./fakes.ts";
 
@@ -265,4 +267,35 @@ test("progress thoughts name the ticket by its reference", async () => {
   await buildTicket(p, entry, t.deps);
   const thought = t.w.activities.find((a) => a.type === "thought" && a.body.includes(stillWorking(9)));
   assert.equal(thought?.body, `${ref(specRef(2))}: ${stillWorking(9)}`);
+});
+
+// --- one sandbox per job ---
+
+test("sandbox: triage then implement in one build job install once, on the triage branch, then switch to the ticket branch", async () => {
+  const t = building();
+  t.w.tickets[uuid(2)].comments = [];
+  // The fake sandbox hands each station to the world's own agents, on the branch it is checked out on.
+  const { runTriage, runImplement } = t.deps;
+  const sb = { creates: [] as string[], checkouts: [] as string[], closes: 0, branch: "" };
+  const box: Box = {
+    run: async ({ model, prompt, signal }) => {
+      const r = await (model === TRIAGE_MODEL ? runTriage : runImplement)({ branch: sb.branch, prompt, signal });
+      return { stdout: `<result>${JSON.stringify(r)}</result>` };
+    },
+    exec: async (c) => {
+      const to = /checkout -q '(.*)' --/.exec(c)?.[1];
+      if (to) { sb.checkouts.push(to); sb.branch = to; }
+      return { stdout: c.includes("rev-parse") ? `${sb.branch}\n` : "", stderr: "", exitCode: 0 };
+    },
+    close: async () => { sb.closes++; return {}; },
+  };
+  const session = createSandboxSession({
+    open: async (branch) => { sb.creates.push(branch); sb.branch = branch; return box; }, now: t.deps.now, log: t.deps.log,
+  });
+  const deps = { ...t.deps, ...stationsIn(session) };
+  assert.deepEqual(await withSandbox(session, () => buildTicket(p, entry, deps)), outcome("built"));
+  assert.deepEqual(sb, { creates: ["factory-triage"], checkouts: [T2], closes: 1, branch: T2 });
+  assert.deepEqual(t.w.calls.filter((c) => /^(prepare|triage|implement|push):/.test(c)), [
+    `prepare:factory-triage:${SPEC_BRANCH}`, "triage:factory-triage", `prepare:${T2}:${SPEC_BRANCH}`, `implement:${T2}`, `push:${T2}`,
+  ]);
 });

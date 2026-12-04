@@ -47,7 +47,7 @@ test("plan station: prepares throwaway branch from specBranch, filters held-back
         assert.equal(branch, PLAN_BRANCH);
         watchedPrompt = prompt;
         watchedTimeout = limitMs;
-        return agent({ branch, prompt, setup: "s", signal: new AbortController().signal });
+        return agent({ branch, prompt, signal: new AbortController().signal });
       },
     },
     {
@@ -69,7 +69,7 @@ test("plan station: prepares throwaway branch from specBranch, filters held-back
     spec,
     children,
     [t2, t3],
-    { me: "me", log: () => {}, watch: async (b, p, _l, agent) => agent({ branch: b, prompt: p, setup: "s", signal: new AbortController().signal }) },
+    { me: "me", log: () => {}, watch: async (b, p, _l, agent) => agent({ branch: b, prompt: p, signal: new AbortController().signal }) },
     {
       git: { prepareBranch: async () => "sha" },
       runPlan: async () => ({

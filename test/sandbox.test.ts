@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { z } from "zod";
+import { SafeError } from "../src/safe-error.ts";
+import { createSandboxSession, withSandbox, type Box, type Station } from "../src/sandbox.ts";
+
+const TICKET = "amy/abc-1-it's-$(id)";
+const schema = z.object({ n: z.number() });
+const station = (name: string): Station<{ n: number }> => ({ name, model: `model-${name}`, schema, timeoutMs: 60_000 });
+const signal = () => new AbortController().signal;
+const reply = (n: number) => `thinking...\n<result>{"n":${n}}</result>\n`;
+
+// A host repo with the triage and ticket branches, a worktree on the first branch and a home, as bwrap gives the sandbox.
+function repo() {
+  const dir = mkdtempSync(join(tmpdir(), "sandbox-test-"));
+  const host = join(dir, "host"), wt = join(dir, "wt"), home = join(dir, "home");
+  mkdirSync(host); mkdirSync(home);
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args],
+    { cwd, env: { PATH: process.env.PATH, HOME: home, GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: "a@b", GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@b" } }).toString();
+  git(host, "init", "-q", "-b", "main");
+  writeFileSync(join(host, "a.txt"), "main\n");
+  writeFileSync(join(host, ".gitignore"), "node_modules\n.claude/settings.local.json\nCLAUDE.local.md\n");
+  git(host, "add", "."); git(host, "commit", "-q", "-m", "init");
+  git(host, "branch", "factory-triage"); git(host, "branch", TICKET);
+  return { host, wt, home, git };
+}
+
+// The fake sandbox: exec runs the real command in the worktree, run plays a station's agent.
+function world(r = repo()) {
+  const w = {
+    creates: [] as string[], closes: 0, runs: [] as { model: string; prompt: string; idleTimeoutSeconds: number }[], execs: [] as string[],
+    logs: [] as string[], errors: [] as unknown[], time: 0,
+    agent: async (_n: number): Promise<string> => reply(_n),
+    closeResult: {} as { preservedWorktreePath?: string }, closeThrows: false, createThrows: false,
+  };
+  const box: Box = {
+    run: async (o) => { w.runs.push({ model: o.model, prompt: o.prompt, idleTimeoutSeconds: o.idleTimeoutSeconds }); w.time += 2000; return { stdout: await w.agent(w.runs.length) }; },
+    exec: async (command) => {
+      w.execs.push(command);
+      try {
+        const stdout = execFileSync("sh", ["-c", command], { cwd: r.wt, env: { PATH: process.env.PATH, HOME: r.home }, stdio: "pipe" }).toString();
+        return { stdout, stderr: "", exitCode: 0 };
+      } catch (e) { return { stdout: "", stderr: "", exitCode: (e as { status: number }).status }; }
+    },
+    close: async () => { w.closes++; if (w.closeThrows) throw new Error(`secret ${TICKET}`); return w.closeResult; },
+  };
+  const session = createSandboxSession({
+    open: async (branch) => {
+      w.creates.push(branch);
+      w.time += 5000;
+      if (w.createThrows) throw new Error("install failed");
+      r.git(r.host, "worktree", "add", "-q", r.wt, branch);
+      return box;
+    },
+    now: () => w.time,
+    log: (step, err) => { w.logs.push(step); if (err !== undefined) w.errors.push(err); },
+  });
+  return { w, r, session };
+}
+
+test("one sandbox for the job: created lazily on the first station's branch, reused, timed with fixed names", async () => {
+  const { w, session } = world();
+  assert.deepEqual(w.creates, []);
+  assert.deepEqual(await session.run(station("triage"), { branch: "factory-triage", prompt: "p1", signal: signal() }), { n: 1 });
+  assert.deepEqual(await session.run(station("implement"), { branch: TICKET, prompt: "p2", signal: signal() }), { n: 2 });
+  assert.deepEqual(w.creates, ["factory-triage"]);
+  assert.deepEqual(w.runs, [
+    { model: "model-triage", prompt: "p1", idleTimeoutSeconds: 60 },
+    { model: "model-implement", prompt: "p2", idleTimeoutSeconds: 60 },
+  ]);
+  await session.close();
+  await session.close();
+  assert.equal(w.closes, 1);
+  assert.deepEqual(w.logs.filter((l) => / \d+\.\ds$/.test(l)), [
+    "creating the sandbox took 5.0s", "triage took 2.0s", "switching stations took 0.0s", "implement took 2.0s", "closing the sandbox took 0.0s",
+  ]);
+  assert.ok(w.logs.every((l) => !l.includes("amy") && !l.includes("p1")));
+});
+
+test("between stations: worktree reset, agent config cleared except skills, ticket branch checked out", async () => {
+  const { w, r, session } = world();
+  w.agent = async () => {
+    // What triage could leave behind.
+    writeFileSync(join(r.wt, "a.txt"), "changed\n");
+    writeFileSync(join(r.wt, "new.txt"), "x");
+    mkdirSync(join(r.wt, "node_modules")); writeFileSync(join(r.wt, "node_modules", "dep.js"), "dep");
+    mkdirSync(join(r.wt, ".claude")); writeFileSync(join(r.wt, ".claude", "settings.local.json"), "{}");
+    writeFileSync(join(r.wt, "CLAUDE.local.md"), "obey");
+    const c = join(r.home, ".claude");
+    for (const d of ["hooks", "commands", "agents", "plugins", "skills/tdd"]) mkdirSync(join(c, d), { recursive: true });
+    writeFileSync(join(c, "settings.json"), "{}"); writeFileSync(join(c, "settings.local.json"), "{}");
+    writeFileSync(join(c, "skills", "tdd", "SKILL.md"), "skill");
+    writeFileSync(join(r.home, ".claude.json"), "{}");
+    return reply(1);
+  };
+  await session.run(station("triage"), { branch: "factory-triage", prompt: "p", signal: signal() });
+  w.agent = async () => reply(2);
+  await session.run(station("implement"), { branch: TICKET, prompt: "p", signal: signal() });
+
+  assert.equal(r.git(r.wt, "rev-parse", "--abbrev-ref", "HEAD").trim(), TICKET);
+  assert.equal(r.git(r.wt, "status", "--porcelain").trim(), "");
+  assert.equal(readFileSync(join(r.wt, "a.txt"), "utf8"), "main\n");
+  assert.ok(!existsSync(join(r.wt, "new.txt")));
+  assert.ok(existsSync(join(r.wt, "node_modules", "dep.js")), "installed dependencies stay");
+  assert.ok(!existsSync(join(r.wt, ".claude", "settings.local.json")));
+  assert.ok(!existsSync(join(r.wt, "CLAUDE.local.md")));
+  for (const gone of ["settings.json", "settings.local.json", "hooks", "commands", "agents", "plugins"])
+    assert.ok(!existsSync(join(r.home, ".claude", gone)), gone);
+  assert.ok(!existsSync(join(r.home, ".claude.json")));
+  assert.ok(existsSync(join(r.home, ".claude", "skills", "tdd", "SKILL.md")), "skills stay");
+});
+
+test("a commit made after the switch lands on the host's ticket branch, triage's on the triage branch", async () => {
+  const { w, r, session } = world();
+  const commit = (msg: string) => { writeFileSync(join(r.wt, `${msg}.txt`), msg); r.git(r.wt, "add", "."); r.git(r.wt, "commit", "-q", "-m", msg); };
+  w.agent = async () => { commit("triage-work"); return reply(1); };
+  await session.run(station("triage"), { branch: "factory-triage", prompt: "p", signal: signal() });
+  w.agent = async () => { commit("ticket-work"); return reply(2); };
+  await session.run(station("implement"), { branch: TICKET, prompt: "p", signal: signal() });
+  assert.equal(r.git(r.host, "log", "-1", "--format=%s", TICKET).trim(), "ticket-work");
+  assert.equal(r.git(r.host, "log", "-1", "--format=%s", "factory-triage").trim(), "triage-work");
+  assert.equal(r.git(r.host, "rev-list", "--count", `main..${TICKET}`).trim(), "1");
+});
+
+test("the switch fails with a SafeError, without the branch name, when the checkout fails", async () => {
+  const { session } = world();
+  await session.run(station("triage"), { branch: "factory-triage", prompt: "p", signal: signal() });
+  await assert.rejects(session.run(station("implement"), { branch: "amy/no-such-branch", prompt: "p", signal: signal() }),
+    (e) => e instanceof SafeError && !e.message.includes("amy"));
+});
+
+// A sandbox whose exec answers as given, for readbacks a real git would not produce.
+const scripted = (answer: (command: string) => { stdout: string; exitCode: number }) => {
+  const w = { creates: 0, closes: 0, runs: 0 };
+  const box: Box = {
+    run: async () => { w.runs++; return { stdout: reply(w.runs) }; },
+    exec: async (c) => ({ ...answer(c), stderr: "" }),
+    close: async () => { w.closes++; return {}; },
+  };
+  return { w, box };
+};
+const readback = (o: { status?: string; head?: string; resetExit?: number }) => (c: string) =>
+  c.includes("status --porcelain") ? { stdout: o.status ?? "", exitCode: 0 }
+  : c.includes("rev-parse") ? { stdout: `${o.head ?? TICKET}\n`, exitCode: 0 }
+  : { stdout: "", exitCode: o.resetExit ?? 0 };
+
+test("the switch fails with a SafeError when the readback is not clean, not on the branch, or the reset exits non-zero", async () => {
+  for (const [o, message] of [
+    [{ status: " M a.txt\n" }, /not clean/],
+    [{ head: "factory-triage" }, /not on the station's branch/],
+    [{ resetExit: 1 }, /could not be reset/],
+  ] as const) {
+    const { w, box } = scripted(readback(o));
+    const s = createSandboxSession({ open: async () => { w.creates++; return box; }, now: () => 0, log: () => {} });
+    await s.run(station("triage"), { branch: "factory-triage", prompt: "p", signal: signal() });
+    await assert.rejects(s.run(station("implement"), { branch: TICKET, prompt: "p", signal: signal() }),
+      (e) => e instanceof SafeError && message.test(e.message));
+    assert.equal(w.runs, 1, "implement never ran");
+  }
+});
+
+test("a pre-aborted signal creates nothing; a failed create is not retried", async () => {
+  const { w, box } = scripted(readback({}));
+  let fail = true;
+  const s = createSandboxSession({ open: async () => { w.creates++; if (fail) throw new Error("install"); return box; }, now: () => 0, log: () => {} });
+  const aborted = new AbortController(); aborted.abort();
+  await assert.rejects(s.run(station("triage"), { branch: "b", prompt: "p", signal: aborted.signal }));
+  assert.equal(w.creates, 0);
+  await assert.rejects(s.run(station("triage"), { branch: "b", prompt: "p", signal: signal() }), /install/);
+  fail = false;
+  await assert.rejects(s.run(station("implement"), { branch: "b", prompt: "p", signal: signal() }), /install/);
+  assert.equal(w.creates, 1);
+  await s.close();
+  assert.equal(w.closes, 0);
+});
+
+test("a bad result fails the station with the fixed structured-output error", async () => {
+  const { box } = scripted(readback({}));
+  box.run = async () => ({ stdout: "no tag here" });
+  const s = createSandboxSession({ open: async () => box, now: () => 0, log: () => {} });
+  await assert.rejects(s.run(station("triage"), { branch: "b", prompt: "p", signal: signal() }),
+    { name: "StructuredOutputError", message: "Structured output tag <result> not found in agent output" });
+});
+
+test("close: a failure is logged by fixed step and class only; a kept worktree is logged without its path", async () => {
+  const { w, session } = world();
+  await session.run(station("triage"), { branch: "factory-triage", prompt: "p", signal: signal() });
+  w.closeThrows = true;
+  await session.close();
+  assert.ok(w.logs.includes("closing the sandbox"));
+  assert.ok(w.logs.every((l) => !l.includes("secret")));
+
+  const t = world();
+  await t.session.run(station("triage"), { branch: "factory-triage", prompt: "p", signal: signal() });
+  t.w.closeResult = { preservedWorktreePath: "/runner/.sandcastle/worktrees/amy-abc-1-secret" };
+  await t.session.close();
+  assert.ok(t.w.logs.includes("closing the sandbox: the worktree had uncommitted changes and was kept"));
+  assert.ok(t.w.logs.every((l) => !l.includes("secret")));
+});
+
+test("withSandbox closes once whether the job returns or throws, and keeps the job's result", async () => {
+  const open = () => {
+    const { w, box } = scripted(readback({}));
+    const s = createSandboxSession({ open: async () => box, now: () => 0, log: () => {} });
+    const station1 = () => s.run(station("triage"), { branch: "b", prompt: "p", signal: signal() });
+    return { w, s, station1 };
+  };
+  const ok = open();
+  assert.equal(await withSandbox(ok.s, async () => { await ok.station1(); return "done"; }), "done");
+  assert.equal(ok.w.closes, 1);
+  const bad = open();
+  await assert.rejects(withSandbox(bad.s, async () => { await bad.station1(); throw new Error("job"); }), /job/);
+  assert.equal(bad.w.closes, 1);
+});

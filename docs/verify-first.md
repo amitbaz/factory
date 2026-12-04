@@ -204,3 +204,17 @@ A delegated ticket in the team's In Review state now passes the start conditions
 | A reply on a ticket In Review with an open PR starts one run that updates that PR, and the ticket ends In Review | **not tested** |
 | Linear's issue history returns `toState { name }`, so a run that finished In Review is seen as an end by `leftStartedAfter` | **not tested** |
 | Two replies sent quickly on a ticket In Review start one run, not two | **not tested** |
+
+## One sandbox per job (BAZ-165)
+
+A job now creates one `bwrap()` sandbox with `createSandbox()` on its first station's branch, installs once, and runs every station in it; implement switches to the ticket branch inside the sandbox after a reset. Covered by unit tests, which run the reset and checkout with real git in a plain worktree (`test/sandbox.test.ts`). Nothing was run in a real sandbox or against `sandcastle-dummy`.
+
+| Check | Result |
+|---|---|
+| Install count per job: a ticket run that triages then implements, and a spec builder job, run the setup hook once | **not tested** on `sandcastle-dummy`; unit tests count one create |
+| Before and after timings: the `creating the sandbox took …s` and per-station lines in the Actions log, against a run on `main` | **not tested** |
+| A ticket goes from triage to a PR in one job | **not tested** |
+| `git checkout` inside a real `bwrap()` sandbox moves `HEAD`, and implement's commits land on the host's ticket branch | **not tested** in `bwrap`; passes in a plain git worktree |
+| A stop or timeout during a station, then `close()`: the handle closes after an aborted `sandbox.run()` | **not tested**; read from sandcastle 0.16.1's typings and code |
+| A cancelled job prints no worktree path (it holds the branch name) | **not tested**; `quietOnShutdown()` covers it in unit tests |
+| `createSandbox()` takes no abort signal, so a stop during the install takes effect only when the install ends | **known**, read from sandcastle 0.16.1 |

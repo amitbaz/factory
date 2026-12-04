@@ -1,0 +1,112 @@
+// The job's sandbox: created once, on the first station's branch, so the target repo is installed once.
+// Every station of the job runs in it, one after another; main.ts closes it when the job ends.
+import type { z } from "zod";
+import type { AgentInput } from "./foreman.ts";
+import { sh } from "./prompt.ts";
+import { extractResult } from "./result.ts";
+import { resultSchema } from "./outcome.ts";
+import { SafeError } from "./safe-error.ts";
+import { IMPLEMENT_MODEL, IMPLEMENT_TIMEOUT_MS } from "./stations/implement.ts";
+import { MERGE_MODEL, MERGE_TIMEOUT_MS, mergeSchema } from "./stations/merge.ts";
+import { PLAN_MODEL, PLAN_TIMEOUT_MS, planSchema } from "./stations/plan.ts";
+import { TRIAGE_MODEL, TRIAGE_TIMEOUT_MS, triageSchema } from "./stations/triage.ts";
+
+export type Station<T> = { name: string; model: string; schema: z.ZodType<T>; timeoutMs: number };
+
+// What the session needs from sandcastle's Sandbox; main.ts binds the model, logging and mute.
+export type Box = {
+  run(o: { model: string; prompt: string; idleTimeoutSeconds: number; signal: AbortSignal }): Promise<{ stdout: string }>;
+  exec(command: string): Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  close(): Promise<{ preservedWorktreePath?: string }>;
+};
+
+export type SandboxSession = {
+  run<T>(station: Station<T>, a: AgentInput): Promise<T>;
+  // Never throws: a failed close is logged and leaves the job's result as it was.
+  close(): Promise<void>;
+};
+
+const GIT = "git -c core.hooksPath=/dev/null";
+// Agent config an earlier station could have written, so it cannot reach the next one: the home's settings,
+// hooks, commands, agents, plugins and MCP servers, and the repo's usually-ignored local settings.
+// ~/.claude/skills stays: the setup hook installed the skills there, once.
+const CLEAR_CONFIG = [
+  `rm -rf "$HOME"/.claude/settings*.json "$HOME"/.claude/hooks "$HOME"/.claude/commands "$HOME"/.claude/agents "$HOME"/.claude/plugins "$HOME"/.claude.json`,
+  "rm -rf .claude/settings.local.json CLAUDE.local.md",
+];
+// Without -x, so the installed (ignored) node_modules survives.
+const resetTo = (branch: string) =>
+  [...CLEAR_CONFIG, `${GIT} reset -q --hard`, `${GIT} clean -fdq`, `${GIT} checkout -q ${sh(branch)} --`].join(" && ");
+
+export function createSandboxSession(o: {
+  open(branch: string): Promise<Box>;
+  now(): number;
+  log(step: string, err?: unknown): void;
+}): SandboxSession {
+  let opened: Promise<Box> | undefined;
+  let closed = false;
+
+  // Fixed step names only: the time saved shows in the public log, nothing from the ticket does.
+  const timed = async <T>(step: string, fn: () => Promise<T>): Promise<T> => {
+    const start = o.now();
+    try { return await fn(); } finally { o.log(`${step} took ${((o.now() - start) / 1000).toFixed(1)}s`); }
+  };
+
+  // Each later station starts from a clean tree on its own branch, with no config the last one left.
+  async function switchTo(box: Box, branch: string) {
+    if ((await box.exec(resetTo(branch))).exitCode !== 0) throw new SafeError("the sandbox could not be reset between stations");
+    const status = await box.exec(`${GIT} status --porcelain`);
+    if (status.exitCode !== 0 || status.stdout.trim() !== "") throw new SafeError("the sandbox worktree is not clean after the reset");
+    const head = await box.exec(`${GIT} rev-parse --abbrev-ref HEAD`);
+    if (head.exitCode !== 0 || head.stdout.trim() !== branch) throw new SafeError("the sandbox is not on the station's branch");
+  }
+
+  return {
+    async run(station, { branch, prompt, signal }) {
+      signal.throwIfAborted();
+      if (closed) throw new SafeError("the sandbox is closed");
+      let box: Box;
+      if (!opened) {
+        // A failed create (the install) stays failed: no station retries on a fresh sandbox.
+        opened = timed("creating the sandbox", () => o.open(branch));
+        box = await opened;
+      } else {
+        box = await opened;
+        await timed("switching stations", () => switchTo(box, branch));
+      }
+      const { stdout } = await timed(station.name, () =>
+        box.run({ model: station.model, prompt, idleTimeoutSeconds: station.timeoutMs / 1000, signal }));
+      return extractResult(stdout, "result", station.schema);
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      if (!opened) return;
+      let box: Box;
+      try { box = await opened; } catch { return; } // sandcastle already tore down a failed create.
+      try {
+        const r = await timed("closing the sandbox", () => box.close());
+        // The path holds the branch name, which holds the ticket title.
+        if (r.preservedWorktreePath !== undefined) o.log("closing the sandbox: the worktree had uncommitted changes and was kept");
+      } catch (err) {
+        o.log("closing the sandbox", err);
+      }
+    },
+  };
+}
+
+// The station functions a Line takes, bound to the job's one sandbox. Each keeps its own model, schema and time limit.
+export const stationsIn = (session: Pick<SandboxSession, "run">) => {
+  const bind = <T>(station: Station<T>) => (a: AgentInput) => session.run(station, a);
+  return {
+    runTriage: bind({ name: "triage", model: TRIAGE_MODEL, schema: triageSchema, timeoutMs: TRIAGE_TIMEOUT_MS }),
+    runImplement: bind({ name: "implement", model: IMPLEMENT_MODEL, schema: resultSchema, timeoutMs: IMPLEMENT_TIMEOUT_MS }),
+    runPlan: bind({ name: "plan", model: PLAN_MODEL, schema: planSchema, timeoutMs: PLAN_TIMEOUT_MS }),
+    runMerge: bind({ name: "merge", model: MERGE_MODEL, schema: mergeSchema, timeoutMs: MERGE_TIMEOUT_MS }),
+  };
+};
+
+// Runs one job with its sandbox and closes it however the job ends: done, failed, stopped or timed out.
+export async function withSandbox<T>(session: Pick<SandboxSession, "close">, job: () => Promise<T>): Promise<T> {
+  try { return await job(); } finally { await session.close(); }
+}
