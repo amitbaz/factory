@@ -59,14 +59,12 @@ export async function implement(
   // Without this answer a PR could be opened against the person's wish, so it counts as an error.
   try { if (await isStopped()) work.stopped = true; } catch (err) { work.error = true; kit.log("checking Linear", err); }
   work.start = start;
-  const counted = work.error;
-  await countWork(git, work, base);
-  if (work.error && !counted) kit.log("counting commits");
+  await countWork(git, work, base, kit.log);
   return work;
 }
 
-// What the agent added since `work.start`, and what a PR would carry; counting that throws sets `error`.
-export async function countWork(git: Pick<GitDeps, "countCommits">, work: Work, base?: string): Promise<void> {
+// What the agent added since `work.start`, and what a PR would carry; counting that throws sets `error` and logs.
+export async function countWork(git: Pick<GitDeps, "countCommits">, work: Work, base: string | undefined, log: Kit["log"]): Promise<void> {
   if (work.start === undefined || !work.choice) return;
   try {
     work.toDeliver = work.newCommits = await git.countCommits(work.start, work.choice.branch);
@@ -74,7 +72,7 @@ export async function countWork(git: Pick<GitDeps, "countCommits">, work: Work, 
     // Work an earlier run pushed without a PR is still to be delivered.
     else if (work.choice.continueFrom && work.choice.openPr === null)
       work.toDeliver = await git.countCommits(null, work.choice.branch);
-  } catch (err) { work.error = true; }
+  } catch (err) { work.error = true; log("counting commits", err); }
 }
 
 // A fix round: the implementer on the branch again, with the findings to fix. The caller logs a failure.

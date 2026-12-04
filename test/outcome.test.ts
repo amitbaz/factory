@@ -41,7 +41,7 @@ test("resultSchema: a done result needs checks", () => {
   assert.ok(resultSchema.safeParse({ status: "done", summary: "S", checks: [] }).success);
 });
 test("resultSchema rejects empty strings and unknown status", () => {
-  for (const k of ["summary"]) assert.ok(!resultSchema.safeParse({ ...done, [k]: "" }).success, k);
+  assert.ok(!resultSchema.safeParse({ ...done, summary: "" }).success);
   assert.ok(!resultSchema.safeParse({ status: "blocked", question: "" }).success);
   assert.ok(!resultSchema.safeParse({ status: "other", question: "Q?" }).success);
   assert.ok(!resultSchema.safeParse({ status: "done", summary: "S" }).success);

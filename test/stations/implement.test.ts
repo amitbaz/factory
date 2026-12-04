@@ -69,10 +69,18 @@ test("implement: Work.start is the prepared start", async () => {
   assert.equal(work.start, "start-sha");
 });
 
-test("countWork: counts from start, and flags an error when counting throws", async () => {
+test("countWork: counts from start", async () => {
   const work: Work = { choice: { branch: "b", continueFrom: false, openPr: null }, start: "s", newCommits: 0, toDeliver: 0, error: false, stopped: false };
-  await countWork({ countCommits: async () => 3 }, work);
-  assert.deepEqual([work.newCommits, work.toDeliver, work.error], [3, 3, false]);
-  await countWork({ countCommits: async () => { throw new Error("x"); } }, work);
+  const logs: unknown[][] = [];
+  await countWork({ countCommits: async () => 3 }, work, undefined, (...a) => { logs.push(a); });
+  assert.deepEqual([work.newCommits, work.toDeliver, work.error, logs], [3, 3, false, []]);
+});
+
+for (const already of [false, true]) test(`countWork: a throw sets error and logs it (error already ${already})`, async () => {
+  const work: Work = { choice: { branch: "b", continueFrom: false, openPr: null }, start: "s", newCommits: 0, toDeliver: 0, error: already, stopped: false };
+  const boom = new Error("x");
+  const logs: unknown[][] = [];
+  await countWork({ countCommits: async () => { throw boom; } }, work, undefined, (...a) => { logs.push(a); });
   assert.equal(work.error, true);
+  assert.deepEqual(logs, [["counting commits", boom]]);
 });
