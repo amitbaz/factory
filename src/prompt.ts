@@ -20,7 +20,7 @@ export function setupCommand(rootFiles: string[]): string {
 // Read here and passed inline. Never use sandcastle's promptFile: it runs !`commands` found
 // in the prompt, and ticket text is untrusted.
 const read = (name: string) => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), "utf8");
-const templates = { implement: read("implement"), triage: read("triage"), plan: read("plan"), merge: read("merge"), review: read("review") };
+const templates = { implement: read("implement"), triage: read("triage"), plan: read("plan"), merge: read("merge"), review: read("review"), pr: read("pr") };
 const PERSONA = read("persona");
 
 // One pass with a function, so placeholders or $-patterns inside ticket text stay literal.
@@ -46,8 +46,12 @@ const findingList = (fs: Finding[]) => fs.map((f, n) => `${n + 1}. [${f.axis}] \
 // The agent types the range into a shell, so it carries only 40-hex SHAs.
 const SHA = /^[0-9a-f]{40}$/;
 
+function checkRange(r: Range) {
+  if (!SHA.test(r.base) || !SHA.test(r.head)) throw new SafeError("Unsafe review range");
+}
+
 function reviewValues(r: NonNullable<PromptExtra["review"]>): Record<string, string> {
-  if (!SHA.test(r.range.base) || !SHA.test(r.range.head)) throw new SafeError("Unsafe review range");
+  checkRange(r.range);
   const checks = r.claims.checks.length
     ? `Checks:\n${r.claims.checks.map((c) => `- \`${c.command}\`: ${c.result}`).join("\n")}` : "Checks:\nNo checks reported.";
   return {
@@ -81,6 +85,18 @@ export function buildPrompt(
     Object.assign(values, reviewValues(extra.review));
   }
   return fill(templates[kind], values);
+}
+
+// One ticket's part of the PR writer's prompt.
+export type PrWork = { identifier: string; title: string; description: string; brief: string | null; summary: string };
+
+export function buildPrPrompt(o: { range: Range; work: PrWork[]; spec?: { identifier: string; title: string; description: string } }): string {
+  checkRange(o.range);
+  const items = o.work.map((w) =>
+    `--- ${w.identifier}: ${w.title}\n${w.description}\nAgent brief:\n${w.brief ?? "No agent brief."}\nImplementer summary:\n${w.summary}`);
+  return fill(templates.pr, {
+    BASE: o.range.base, HEAD: o.range.head, WORK: [...(o.spec ? [describe(o.spec)] : []), ...items].join("\n\n"),
+  });
 }
 
 export function buildPlanPrompt(spec: Ticket, wave: { ticket: Ticket; triaged: boolean }[], appUserId: string): string {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildMergePrompt, buildPlanPrompt, buildPrompt, setupCommand, type PromptExtra } from "../src/prompt.ts";
+import { buildMergePrompt, buildPlanPrompt, buildPrPrompt, buildPrompt, setupCommand, type PromptExtra } from "../src/prompt.ts";
 import { SafeError } from "../src/safe-error.ts";
 import { TRIAGE_HEADER } from "../src/stations/triage.ts";
 import type { Ticket } from "../src/linear.ts";
@@ -323,4 +323,33 @@ test("implement prompt: no findings says it is the first round", () => {
 test("implement prompt: findings are a numbered list", () => {
   const findings = [{ blocking: true, axis: "brief" as const, where: "src/a.ts:3", text: "Missing 404." }];
   assert.ok(buildPrompt("implement", ticket, [], "app", { findings }).includes("REVIEW FINDINGS\n1. [brief] `src/a.ts:3`: Missing 404.\n"));
+});
+
+const prWork = (description: string) => [
+  { identifier: "ENG-1", title: "Add a thing", description, brief: "Do it.", summary: "Did it." },
+  { identifier: "ENG-2", title: "Other", description: "d2", brief: null, summary: "Did that." },
+];
+
+test("pr prompt carries the range as SHAs and each work item", () => {
+  const p = buildPrPrompt({
+    range: { base: A, head: B }, work: prWork("Make it."),
+    spec: { identifier: "ENG-0", title: "Spec", description: "The spec." },
+  });
+  assert.ok(p.includes(`git diff ${A}...${B}`));
+  const work = p.slice(p.indexOf("\nWORK\n"), p.indexOf("\nRESULT FORMAT\n"));
+  const at = (t: string) => work.indexOf(t);
+  assert.ok(at("Identifier: ENG-0") >= 0 && at("The spec.") > at("Identifier: ENG-0"));
+  assert.ok(at("--- ENG-1: Add a thing\nMake it.\nAgent brief:\nDo it.\nImplementer summary:\nDid it.") > at("The spec."));
+  assert.ok(at("--- ENG-2: Other\nd2\nAgent brief:\nNo agent brief.\nImplementer summary:\nDid that.") > at("--- ENG-1"));
+  assert.ok(!p.includes("{{") && !p.includes("undefined"));
+});
+
+test("pr prompt: an unsafe range throws SafeError", () => {
+  for (const range of [{ base: "main; rm -rf /", head: B }, { base: A, head: "HEAD" }, { base: A, head: `${B}\n` }])
+    assert.throws(() => buildPrPrompt({ range, work: prWork("d") }), SafeError);
+});
+
+test("pr prompt: a description asking for {{WORK}} stays literal", () => {
+  const p = buildPrPrompt({ range: { base: A, head: B }, work: prWork("{{WORK}} {{BASE}} $& $1") });
+  assert.ok(p.includes("--- ENG-1: Add a thing\n{{WORK}} {{BASE}} $& $1\nAgent brief:"));
 });
