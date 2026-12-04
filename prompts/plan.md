@@ -17,7 +17,7 @@ TICKETS (in the order they will be merged)
 {{TICKETS}}
 
 RESULT FORMAT
-When finished, end your final message with this inside <result> tags, as JSON (escape newlines in strings). `holdBack` is empty when every ticket stays in the wave.
+When finished, end your final message with this inside <result> tags, as JSON (escape newlines in strings, and write `</result>` inside a string as `<\/result>`). `holdBack` is empty when every ticket stays in the wave.
 
 <result>
 {"notes": "...", "holdBack": [{"identifier": "...", "reason": "..."}]}
