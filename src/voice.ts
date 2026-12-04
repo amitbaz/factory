@@ -15,7 +15,7 @@ const paragraphs = (...parts: string[]) => parts.filter(Boolean).join("\n\n");
 export const NOT_A_TICKET = "I only work on tickets for now. Delegate a ticket to me and I'll take it from there.";
 
 export const cantStartYet = (missing: string[]) =>
-  paragraphs("I can't start this yet:", missing.map((m) => `- [ ] ${m}`).join("\n"), "Reply when that's done and I'll start.");
+  paragraphs("I can't start this yet:", missing.map((m) => `- ${m}`).join("\n"), "Reply when that's done and I'll start.");
 
 export const MISSING = {
   delegate: "Delegate this ticket to me.",
