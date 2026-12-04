@@ -5,7 +5,7 @@ An Order delegated to **Hopper** (the Foreman) in Linear moves across processes 
 ```text
           ┌───────────────────────────────────────────────────┐
           │  Linear                                           │
-          │  Owner delegates Order (or replies) to @Hopper    │
+          │  Owner delegates, mentions or replies to @Hopper  │
           └─────────────────────────┬─────────────────────────┘
                                     │ AgentSessionEvent webhook
                                     ▼
@@ -45,7 +45,7 @@ An Order delegated to **Hopper** (the Foreman) in Linear moves across processes 
 
 ## Layers
 
-1. **Worker** (`src/worker.ts`, Cloudflare). Receives signed `AgentSessionEvent` webhooks from Linear, looks the Order up, checks conditions (`src/conditions.ts`), and sends `repository_dispatch` `factory-run` to the target repository within Linear's 5-second budget. The payload carries IDs only.
+1. **Worker** (`src/worker.ts`, Cloudflare). Receives signed `AgentSessionEvent` webhooks from Linear, looks the Order up, delegates it to the app when a new session (an @mention) finds no delegate, checks conditions (`src/conditions.ts`), and sends `repository_dispatch` `factory-run` to the target repository within Linear's 5-second budget. The payload carries IDs only.
 2. **Reusable workflow** (`.github/workflows/run.yml`). Runs in the **target** repository, called by a copy of `templates/factory.yml` at `.github/workflows/factory.yml` (this repository's own copy lives at `.github/workflows/factory.yml` calling `./.github/workflows/run.yml`). Checks out the target and this repository side by side and runs `src/main.ts`; `src/cleanup.ts` runs last on failure or cancellation.
 3. **Foreman** (`src/foreman.ts`). Owns shared runtime state (`Payload`, `RunState`, Linear bindings, stop-watch helpers, `cleanup`) and `startOrder()` / `selectLine()`, routing incoming Orders onto a Production Line:
    - **Tier 1 (Structure & continuation):** `payload.spec` or open sub-issues -> `ship-spec`; otherwise falls through (`ship-ticket` today).

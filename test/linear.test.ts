@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, clearDelegate, addEyes,
+  LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, clearDelegate, setDelegate, addEyes,
   leftStartedAfter, pickStates, postComment, removeLabel, getChildren, getComment, type Gql,
 } from "../src/linear.ts";
 import { SafeError } from "../src/safe-error.ts";
@@ -283,6 +283,14 @@ test("clearDelegate sends delegateId null", async () => {
   await clearDelegate(gql, "i1");
   assert.match(calls[0].query, /issueUpdate\(id: \$id, input: \{ delegateId: \$delegateId \}\)/);
   assert.deepEqual(calls[0].variables, { id: "i1", delegateId: null });
+});
+
+test("setDelegate sends the delegate id", async () => {
+  const { gql, calls } = fakeGql({ issueUpdate: { success: true } });
+  await setDelegate(gql, "i1", "app");
+  assert.match(calls[0].query, /issueUpdate\(id: \$id, input: \{ delegateId: \$delegateId \}\)/);
+  assert.deepEqual(calls[0].variables, { id: "i1", delegateId: "app" });
+  await assert.rejects(setDelegate(fakeGql({ issueUpdate: { success: false } }).gql, "i", "app"), (e) => e instanceof SafeError);
 });
 
 test("postComment sends commentCreate with the body verbatim", async () => {

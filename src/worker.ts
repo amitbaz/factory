@@ -2,7 +2,7 @@
 import { checkConditions } from "./conditions.ts";
 import { createGitHubApp, type DispatchPayload } from "./github-app.ts";
 import { postActivity, type Activity } from "./agent-session.ts";
-import { createLinear, getTicket, type Gql } from "./linear.ts";
+import { createLinear, getTicket, setDelegate, type Gql } from "./linear.ts";
 import { describeError } from "./safe-error.ts";
 import { DISPATCH_FAILED, NOT_A_TICKET, appNotInstalled, cantStartYet, dispatched as askedToStart } from "./voice.ts";
 import { parseEvent, verifySignature, type SessionEvent } from "./webhook.ts";
@@ -47,8 +47,17 @@ async function decide(
   event: SessionEvent, gql: Gql, env: Env, deps: Deps,
 ): Promise<{ say: Activity; dispatched: boolean }> {
   if (!event.issueId) return { say: { type: "response", body: NOT_A_TICKET }, dispatched: false };
+  let step = "lookup";
   try {
-    const ticket = await getTicket(gql, event.issueId);
+    let ticket = await getTicket(gql, event.issueId);
+    // A mention opens a session without a delegate. Only a new session takes the ticket:
+    // a stop clears the delegate, and a reply after it must not start a run.
+    if (event.action === "created" && ticket.delegateId === null) {
+      step = "setting the delegate";
+      await setDelegate(gql, ticket.id, event.appUserId);
+      ticket = { ...ticket, delegateId: event.appUserId };
+    }
+    step = "dispatch";
     const check = checkConditions({ ...ticket, stateType: ticket.state.type }, event.appUserId);
     if (!check.ok)
       return { say: { type: "elicitation", body: cantStartYet(check.missing) }, dispatched: false };
@@ -64,7 +73,7 @@ async function decide(
       return { say: { type: "elicitation", body: appNotInstalled(check.repo) }, dispatched: false };
     return { say: { type: "thought", body: askedToStart(check.repo) }, dispatched: true };
   } catch (err) {
-    logError("lookup or dispatch", err);
+    logError(step, err);
     return { say: TRY_AGAIN, dispatched: false };
   }
 }
