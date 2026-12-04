@@ -19,7 +19,7 @@ We replace the skill with the factory's own stations and prompts: an **implement
 
 ## Non-goals
 
-- One sandbox per job (BAZ-165). This design runs each station in its own sandbox, as today; BAZ-165 later moves them into one without changing anything here.
+- One sandbox per job (BAZ-165). It landed on `main` (#39) before this was built, so the stations run in the job's one sandbox: rounds cost agent time only. Nothing in this design depends on it. Two consequences for the build: the host moves a branch the sandbox holds with `git update-ref`, not `git branch -f`, and `~/.claude/skills` joins the agent config cleared between stations, since nothing is installed there any more.
 - Resuming agent sessions between rounds (BAZ-155 follow-ups).
 - Using the target repo's own `.claude/skills` or `.claude/agents` (BAZ-171, open question 1).
 - A review of the merged spec branch as a whole.
@@ -35,7 +35,7 @@ We replace the skill with the factory's own stations and prompts: an **implement
 
 How the work is ordered against BAZ-165, since what gets built was settled first:
 
-- **A. Build all three stations now, one sandbox per station as today. (Chosen.)** The loop is one function both Lines call; stations don't know how they're run, so BAZ-165 moves them into one sandbox later with no design change. Cost until then: more installs per run (an approved-first-time ticket installs 4 times: triage, implement, review, PR; the worst case 8).
+- **A. Build all three stations now, one sandbox per station as today. (Chosen.)** The loop is one function both Lines call; stations don't know how they're run, so BAZ-165 moves them into one sandbox later with no design change. Cost until then: more installs per run (an approved-first-time ticket installs 4 times: triage, implement, review, PR; the worst case 8). (Moot: BAZ-165 landed first.)
 - **B. BAZ-165 first, then this.** Rounds cost only agent time, but dropping the skills waits on BAZ-165's open questions, and leftover files in a shared sandbox home (for example `~/.claude` hooks planted by an implementer that read untrusted text) would reach the reviewer.
 - **C. Ship the new implement prompt and the PR station now, add the reviewer after BAZ-165.** Fastest way to drop the dependency, but PRs stay unreviewed until then.
 - Rejected: **a reviewer subagent the implementer starts itself**, as `/code-review` does today. The factory can't see its verdict or enforce the loop, and sandcastle's `claudeCode()` can't define agents at launch.

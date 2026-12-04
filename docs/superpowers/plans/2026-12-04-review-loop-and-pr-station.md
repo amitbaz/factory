@@ -4,7 +4,7 @@
 
 **Goal:** Replace Matt Pocock's skills with the factory's own implement, review and PR stations, run as a capped implement → review loop per ticket in both Lines.
 
-**Architecture:** Three stations (`implement`, `review`, `pr`) each run in their own sandbox as today. One Line-level function, `buildAndReview()`, runs implement, then up to 3 reviews with fix rounds between them, under a time deadline; both `ship-ticket` and the spec build job call it. The PR station writes only the judgement parts of the PR (title, why, summary, decisions, merge danger); code assembles the body around them with the checks, the review outcome and the ticket link.
+**Architecture:** Three stations (`implement`, `review`, `pr`) run one after another in the job's one sandbox (`src/sandbox.ts`, BAZ-165), so a fix or review round costs agent time only, never a reinstall. One Line-level function, `buildAndReview()`, runs implement, then up to 3 reviews with fix rounds between them, under a time deadline; both `ship-ticket` and the spec build job call it. The PR station writes only the judgement parts of the PR (title, why, summary, decisions, merge danger); code assembles the body around them with the checks, the review outcome and the ticket link.
 
 **Tech Stack:** TypeScript on Node 24 via tsx, zod, `node:test`, `@ai-hero/sandcastle`.
 
@@ -13,6 +13,8 @@
 ## Global Constraints
 
 - No skill is installed or named anywhere in `src/` or `prompts/` when the plan is done.
+- Stations share the job's one sandbox, whose worktree keeps the branch it ran on checked out until the job ends. The host never runs `git branch -f` or `git worktree add` on such a branch; it moves the ref with `git update-ref`, and the next station's switch (`git reset --hard`) brings the worktree in line.
+- Every prompt's RESULT FORMAT line says: escape newlines in strings, and write `</result>` inside a string as `<\/result>` (main #38).
 - Prompts are Markdown in `prompts/`, filled by `src/prompt.ts`, passed inline. Ticket text, findings, summaries and diffs go in verbatim through `fill()`, inside the data section, after the rules.
 - Anything an agent types into a shell carries only shell-safe tokens: review and PR ranges go into prompts as 40-hex SHAs, validated, else `SafeError`.
 - Logs carry fixed step names only. New step names: `"running the reviewer"`, `"the review"`, `"the reviewer moved the branch"`, `"running a fix round"`, `"the fix round"`, `"running the PR writer"`, `"the PR writer"`, `"finding the review base"`. Never finding, summary or PR text.
@@ -36,8 +38,10 @@
 ### Task 1: Stop installing the skills
 
 **Files:**
-- Modify: `src/prompt.ts:8-17` (`setupCommand`)
-- Modify: `src/main.ts:111` (caller)
+- Modify: `src/prompt.ts:9-18` (`setupCommand`)
+- Modify: `src/main.ts` (the `setupCommand` caller and `openSandbox`'s `onSandboxReady` hook)
+- Modify: `src/sandbox.ts` (`CLEAR_CONFIG`: clear `~/.claude/skills` too), `test/sandbox.test.ts`
+- Modify: `ARCHITECTURE.md` ("One sandbox per job": the setup hook installs packages only, and skills are cleared between stations)
 - Modify: `test/prompt.test.ts:236-263`
 - Modify: `docs/setup.md:128`
 
@@ -68,9 +72,11 @@ Expected: FAIL (the command still starts with the skills install).
 
 - [ ] **Step 3: Implement `setupCommand(rootFiles: string[]): string`**
 
-Drop the skills line, the `factoryNodeBin` parameter and the comment about the factory Node. Update the call in `src/main.ts` to `setupCommand(readdirSync(env.TARGET_DIR))`. `FACTORY_NODE_BIN` stays in `main.ts`'s env schema only if something else reads it; otherwise remove it from the schema (the workflow still sets it for running the factory itself).
+Drop the skills line, the `factoryNodeBin` parameter and the comment about the factory Node. Update the call in `src/main.ts` to `setupCommand(readdirSync(env.TARGET_DIR))`. `sh` stays exported: `src/sandbox.ts` uses it. `FACTORY_NODE_BIN` stays in `main.ts`'s env schema only if something else reads it; otherwise remove it from the schema (the workflow still sets it for running the factory itself).
 
-Check whether sandcastle accepts an empty `onSandboxReady` command. If it doesn't, pass no hook when `setup` is `""` in `runSandboxed`.
+Check whether sandcastle accepts an empty `onSandboxReady` command. If it doesn't, pass no hook when `setup` is `""` in `openSandbox`.
+
+With nothing installed into `~/.claude/skills` any more, a skill there can only have been planted by an earlier station that read untrusted text, and the reviewer runs right after the implementer. Add `"$HOME"/.claude/skills` to `CLEAR_CONFIG` and drop its "~/.claude/skills stays" comment. In `test/sandbox.test.ts`, the test `between stations: worktree reset, agent config cleared except skills, ticket branch checked out` becomes `between stations: worktree reset, agent config cleared, ticket branch checked out`, asserting `skills/tdd/SKILL.md` is gone. In `ARCHITECTURE.md`'s "One sandbox per job", the setup hook runs "the package install" and the cleared list gains `skills` (drop "`~/.claude/skills` stays").
 
 - [ ] **Step 4: Fix the docs**
 
@@ -84,7 +90,7 @@ Expected: all pass. `grep -rn "mattpocock\|skills@" src prompts` prints nothing 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/prompt.ts src/main.ts test/prompt.test.ts docs/setup.md
+git add src/prompt.ts src/main.ts src/sandbox.ts test/prompt.test.ts test/sandbox.test.ts docs/setup.md ARCHITECTURE.md
 git commit -m "Stop installing Matt Pocock's skills in the sandbox"
 ```
 
@@ -116,7 +122,7 @@ git commit -m "Stop installing Matt Pocock's skills in the sandbox"
   - `buildPrompt` accepts kind `"review"`; it throws `SafeError("Unsafe review range")` unless both SHAs match `/^[0-9a-f]{40}$/`.
 - Produces, on `GitDeps` and in `createGit`:
   - `mergeBase(branch: string, base: string | null): Promise<string>`. Runs `git merge-base refs/remotes/origin/<base ?? defaultBranch> refs/heads/<branch>` after `checkName` on both names.
-  - `resetBranch(branch: string, sha: string): Promise<void>`. Runs `git branch --no-track -f <branch> <sha>`, after `checkName` and a 40-hex check on `sha` (`SafeError("Invalid commit")`).
+  - `resetBranch(branch: string, sha: string): Promise<void>`. Runs `git update-ref refs/heads/<branch> <sha>`, after `checkName` and a 40-hex check on `sha` (`SafeError("Invalid commit")`). Not `git branch -f`: the job's sandbox worktree has the branch checked out, and git refuses to force a checked-out branch.
 
 - [ ] **Step 1: Write the failing station tests** in `test/stations/review.test.ts`
 
@@ -148,7 +154,7 @@ In `test/prompt.test.ts`:
 
 In `test/git.test.ts`, follow its existing real-repo fixtures:
 - `mergeBase` returns the fork point of a branch cut from origin's default branch.
-- `resetBranch` moves a non-checked-out branch back to an earlier SHA.
+- `resetBranch` moves a branch back to an earlier SHA while another worktree has it checked out (add one with `git worktree add` in the fixture, as the sandbox does).
 - `resetBranch("x", "HEAD")` throws `SafeError`.
 
 - [ ] **Step 3: Run and see them fail**
@@ -216,7 +222,7 @@ EARLIER FINDINGS
 {{EARLIER}}
 
 RESULT FORMAT
-When finished, end your final message with this inside <result> tags, as JSON (escape newlines in strings). `where` is `path:line`, or `path` when no line fits. `text` says what is wrong and why it matters in one or two sentences; a person reads it. `axis` is `brief` or `standards` (a bug counts as `brief`).
+When finished, end your final message with this inside <result> tags, as JSON (escape newlines in strings, and write `</result>` inside a string as `<\/result>`). `where` is `path:line`, or `path` when no line fits. `text` says what is wrong and why it matters in one or two sentences; a person reads it. `axis` is `brief` or `standards` (a bug counts as `brief`).
 
 <result>
 {"findings": [{"blocking": true, "axis": "brief", "where": "src/invite.ts:42", "text": "..."}]}
@@ -443,7 +449,7 @@ REVIEW FINDINGS
 {{FINDINGS}}
 
 RESULT FORMAT
-When finished, end your final message with exactly one of these inside <result> tags, as JSON (escape newlines in strings).
+When finished, end your final message with exactly one of these inside <result> tags, as JSON (escape newlines in strings, and write `</result>` inside a string as `<\/result>`).
 ```
 
 After that, keep the current RESULT FORMAT text with these changes:
@@ -538,7 +544,7 @@ WORK
 {{WORK}}
 
 RESULT FORMAT
-When finished, end your final message with this inside <result> tags, as JSON (escape newlines in strings).
+When finished, end your final message with this inside <result> tags, as JSON (escape newlines in strings, and write `</result>` inside a string as `<\/result>`).
 
 <result>
 {"title": "...", "why": "...", "summary": "...", "decisions": "...", "mergeDanger": "..."}
@@ -648,7 +654,7 @@ git commit -m "Add the implement → review loop"
 
 **Files:**
 - Modify: `src/lines/ship-ticket.ts`
-- Modify: `src/main.ts` (`runReview`, `runPr`)
+- Modify: `src/sandbox.ts` (`stationsIn` gains `runReview`, `runPr`), `test/sandbox.test.ts`
 - Modify: `.github/workflows/run.yml` (`start` and `build` timeouts)
 - Modify: `test/lines/ship-ticket.test.ts`
 - Modify: `ARCHITECTURE.md` (station list, the ship-ticket box, the Layers text)
@@ -668,7 +674,7 @@ Changes to `shipTicket`:
 
   If `built.base` is `null` (the review base couldn't be found) or reading the head throws, skip the writer and set `text = null`. Then `ticketPrBody({ text, ticket, summary: outcome.summary, checks: built.checks, review: built.review })` gives the title and body for `pr.create`/`pr.update`. This replaces Task 4's interim code.
 - The Linear closing for `done` uses `withReview(outcome.summary, built.review)` as its summary.
-- `main.ts` wires `runReview: (a) => runSandboxed(a, REVIEW_MODEL, reviewSchema, REVIEW_TIMEOUT_MS)` and `runPr: (a) => runSandboxed(a, PR_MODEL, prTextSchema, PR_TIMEOUT_MS)`.
+- `stationsIn()` in `src/sandbox.ts` adds `runReview: bind({ name: "review", model: REVIEW_MODEL, schema: reviewSchema, timeoutMs: REVIEW_TIMEOUT_MS })` and `runPr: bind({ name: "pr", model: PR_MODEL, schema: prTextSchema, timeoutMs: PR_TIMEOUT_MS })`; `main.ts` already spreads `stationsIn(jobSandbox)` into the deps. Extend the `stationsIn` test in `test/sandbox.test.ts` to cover both.
 - `run.yml`: both "Run the ticket through the factory" and "Build the ticket" steps go to `timeout-minutes: 340`, and their jobs to `355`.
 
 - [ ] **Step 1: Update the fixture and write the failing tests**
@@ -715,7 +721,7 @@ Expected: all pass. `actionlint` reports only the known `job.workflow_repository
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/lines/ship-ticket.ts src/main.ts .github/workflows/run.yml test/lines/ship-ticket.test.ts ARCHITECTURE.md
+git add src/lines/ship-ticket.ts src/sandbox.ts .github/workflows/run.yml test/lines/ship-ticket.test.ts test/sandbox.test.ts ARCHITECTURE.md
 git commit -m "ship-ticket: review loop before the PR, PR written by its own station"
 ```
 
@@ -812,7 +818,7 @@ Record each with its run link, PR link and result:
 2. A ticket built to draw a blocking finding (for example, a brief with an acceptance criterion the first attempt is likely to miss): a fix round runs and the re-review is scoped.
 3. A ticket that hits the cap, or forced to with a brief the reviewer will keep flagging: the PR opens with the findings open, and the ticket moves to In Review.
 4. A two-ticket spec: each ticket's built comment carries its record, and the spec PR is written by the PR station with Tickets, Evidence and Review.
-5. The install count per run and the step timings, for comparison with the table in `docs/research/2026-12-04-hopper-architecture-and-cost.md`.
+5. The `<step> took <n>s` lines for each station and switch (one install per job now), for comparison with the table in `docs/research/2026-12-04-hopper-architecture-and-cost.md`.
 
 In each case, also check that the public log holds no ticket or finding text.
 
