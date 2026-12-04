@@ -11,7 +11,6 @@ const ticket: Ticket = {
   branchName: "eng-1-add-a-thing", delegateId: "app", parent: null, blockers: [], state, teamStates: [state], labels: [],
   comments: [{ author: "Ann", authorId: "u1", authorUrl: null, body: "Use tabs.", createdAt: "2026-12-01T10:00:00.000Z" }],
 };
-const bin = "/opt/node/bin";
 
 // The result format is the last instruction; only the VOICE section follows it.
 const endsWithResultThenVoice = (p: string) => p.slice(p.lastIndexOf("</result>"), p.indexOf("\nVOICE\n")).trim() === "</result>";
@@ -235,31 +234,15 @@ test("merge prompt: an unsafe identifier, id, branch or into throws SafeError", 
   bad({}, "");
 });
 
-const skills = `unset CLAUDE_CODE_OAUTH_TOKEN; PATH='${bin}':"$PATH" npx -y skills@latest add mattpocock/skills -g -a claude-code -s '*' -y`;
-
-test("setupCommand puts the factory node first for the skills install only", () => {
-  const c = setupCommand(["README.md"], bin);
-  assert.equal(c, skills);
-  assert.ok(setupCommand(["package.json"], bin).startsWith(skills + " && "));
+test("setupCommand installs packages only, never skills", () => {
+  assert.equal(setupCommand(["package.json", "pnpm-lock.yaml", "package-lock.json"]), "pnpm install --frozen-lockfile");
+  assert.equal(setupCommand(["package.json", "package-lock.json"]), "npm ci");
+  assert.equal(setupCommand(["package.json"]), "npm install");
+  assert.doesNotMatch(setupCommand(["package.json"]), /skills/);
 });
 
-test("setupCommand prefers pnpm over npm", () => {
-  const c = setupCommand(["package.json", "pnpm-lock.yaml", "package-lock.json"], bin);
-  assert.equal(c, `${skills} && pnpm install --frozen-lockfile`);
-});
-
-test("setupCommand uses npm ci with a package-lock, else npm install", () => {
-  assert.match(setupCommand(["package.json", "package-lock.json"], bin), / && npm ci$/);
-  assert.match(setupCommand(["package.json"], bin), / && npm install$/);
-});
-
-test("setupCommand without package.json only installs skills", () => {
-  const c = setupCommand(["README.md", "pnpm-lock.yaml"], bin);
-  assert.doesNotMatch(c, /pnpm install|npm (ci|install)/);
-});
-
-test("setupCommand single-quote-safes the node bin path", () => {
-  assert.ok(setupCommand([], "/a b/it's/bin").startsWith(`unset CLAUDE_CODE_OAUTH_TOKEN; PATH='/a b/it'\\''s/bin':"$PATH" npx`));
+test("setupCommand without package.json is empty", () => {
+  assert.equal(setupCommand(["README.md", "pnpm-lock.yaml"]), "");
 });
 
 const persona = readFileSync(new URL("../prompts/persona.md", import.meta.url), "utf8");

@@ -30,11 +30,10 @@ export type JobSandbox = {
 
 const GIT = "git -c core.hooksPath=/dev/null";
 // Agent config an earlier station could have written, so it cannot reach the next one: the home's settings,
-// hooks, commands, agents, plugins and MCP servers. In the repo, the reset restores tracked config and the
+// hooks, commands, agents, plugins, skills and MCP servers. In the repo, the reset restores tracked config and the
 // last clean removes ignored files under the agent's config paths, which a fresh worktree never holds.
-// ~/.claude/skills stays: the setup hook installed the skills there, once.
 const CLEAR_CONFIG = [
-  `rm -rf "$HOME"/.claude/settings*.json "$HOME"/.claude/hooks "$HOME"/.claude/commands "$HOME"/.claude/agents "$HOME"/.claude/plugins "$HOME"/.claude.json`,
+  `rm -rf "$HOME"/.claude/settings*.json "$HOME"/.claude/hooks "$HOME"/.claude/commands "$HOME"/.claude/agents "$HOME"/.claude/plugins "$HOME"/.claude/skills "$HOME"/.claude.json`,
 ];
 // Without -x, so the installed (ignored) node_modules survives.
 const resetTo = (branch: string) =>

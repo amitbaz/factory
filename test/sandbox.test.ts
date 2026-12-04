@@ -84,7 +84,7 @@ test("one sandbox for the job: created lazily on the first station's branch, reu
   assert.ok(w.logs.every((l) => !l.includes("amy") && !l.includes("p1")));
 });
 
-test("between stations: worktree reset, agent config cleared except skills, ticket branch checked out", async () => {
+test("between stations: worktree reset, agent config cleared, ticket branch checked out", async () => {
   const { w, r, session } = world();
   w.agent = async () => {
     // What triage could leave behind.
@@ -120,7 +120,7 @@ test("between stations: worktree reset, agent config cleared except skills, tick
   for (const gone of ["settings.json", "settings.local.json", "hooks", "commands", "agents", "plugins"])
     assert.ok(!existsSync(join(r.home, ".claude", gone)), gone);
   assert.ok(!existsSync(join(r.home, ".claude.json")));
-  assert.ok(existsSync(join(r.home, ".claude", "skills", "tdd", "SKILL.md")), "skills stay");
+  assert.ok(!existsSync(join(r.home, ".claude", "skills", "tdd", "SKILL.md")), "skills cleared");
 });
 
 test("a commit made after the switch lands on the host's ticket branch, triage's on the triage branch", async () => {

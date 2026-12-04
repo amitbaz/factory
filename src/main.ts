@@ -47,7 +47,7 @@ async function main() {
     appId: z.string().trim().optional(), appKey: z.string().optional(),
   }).parse(secrets);
   const env = z.object({
-    PAYLOAD: text, TARGET_DIR: text, DEFAULT_BRANCH: text, FACTORY_NODE_BIN: text, RUNNER_TEMP: text,
+    PAYLOAD: text, TARGET_DIR: text, DEFAULT_BRANCH: text, RUNNER_TEMP: text,
     GITHUB_REPOSITORY: text, GITHUB_SERVER_URL: text, GITHUB_RUN_ID: text,
     FACTORY_ROLE: z.enum(["start", "build", "merge"]).default("start"),
   }).parse(process.env);
@@ -94,7 +94,7 @@ async function main() {
 
   // The job's one sandbox, created by the first station that runs an agent. Sandcastle's output stays muted:
   // it prints the branch name. Install commands run in the sandbox, beside the token only.
-  const setup = setupCommand(readdirSync(env.TARGET_DIR), env.FACTORY_NODE_BIN);
+  const setup = setupCommand(readdirSync(env.TARGET_DIR));
   const openSandbox = async (branch: string): Promise<Box> => {
     const unguard = quietOnShutdown();
     let sandbox: Sandbox;
@@ -103,7 +103,7 @@ async function main() {
         cwd: env.TARGET_DIR,
         branch,
         sandbox: bwrap({ env: { CLAUDE_CODE_OAUTH_TOKEN: claudeToken } }),
-        hooks: { sandbox: { onSandboxReady: [{ command: setup, timeoutMs: 900_000 }] } },
+        hooks: setup ? { sandbox: { onSandboxReady: [{ command: setup, timeoutMs: 900_000 }] } } : undefined,
       }));
     } catch (err) { unguard(); throw err; }
     return {

@@ -6,15 +6,11 @@ import { latestBrief, latestProposalOrBrief } from "./stations/triage.ts";
 // One shell word, single-quoted.
 export const sh = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
-// Skills need a newer Node than the target repo may pin, so only that step gets
-// the factory's Node first on PATH; the package install uses the job's PATH.
-export function setupCommand(rootFiles: string[], factoryNodeBin: string): string {
-  // Neither install needs the Claude token; the agent is started separately and still gets it.
-  const skills = `unset CLAUDE_CODE_OAUTH_TOKEN; PATH=${sh(factoryNodeBin)}:"$PATH" npx -y skills@latest add mattpocock/skills -g -a claude-code -s '*' -y`;
+// The package install only; "" when the target has no package.json.
+export function setupCommand(rootFiles: string[]): string {
   const has = (f: string) => rootFiles.includes(f);
-  if (!has("package.json")) return skills;
-  const install = has("pnpm-lock.yaml") ? "pnpm install --frozen-lockfile" : has("package-lock.json") ? "npm ci" : "npm install";
-  return `${skills} && ${install}`;
+  if (!has("package.json")) return "";
+  return has("pnpm-lock.yaml") ? "pnpm install --frozen-lockfile" : has("package-lock.json") ? "npm ci" : "npm install";
 }
 
 // Read here and passed inline. Never use sandcastle's promptFile: it runs !`commands` found
