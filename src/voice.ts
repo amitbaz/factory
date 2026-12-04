@@ -20,8 +20,8 @@ export const cantStartYet = (missing: string[]) =>
 export const MISSING = {
   delegate: "Delegate this ticket to me.",
   state: "Move the ticket to Todo, Backlog or Triage.",
-  started: "It's In Progress or In Review, so a run may still be going: that run won't see this message, and moving the ticket stops it. " +
-    "Move the ticket to Todo and reply to start a new run.",
+  started: "It's In Progress or a similar state, so a run may still be going, or someone moved it there by hand. " +
+    "A run that is going won't see this message, and moving the ticket stops it. Move the ticket to Todo and reply to start a new run.",
   repoLabel: "Add a repo label such as `repo:owner/name`, so I know which repository to work in.",
   oneRepoLabel: (n: number) => `Keep only one repo label. I found ${n}, and I work in one repository per ticket.`,
   specBusy: (spec: Ref) => `Wait for its spec ${ref(spec)}: I'm building it, and that run builds this ticket too.`,

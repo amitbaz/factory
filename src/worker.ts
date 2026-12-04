@@ -58,7 +58,7 @@ async function decide(
       ticket = { ...ticket, delegateId: event.appUserId };
     }
     step = "dispatch";
-    const check = checkConditions({ ...ticket, stateType: ticket.state.type }, event.appUserId);
+    const check = checkConditions(ticket, event.appUserId);
     if (!check.ok)
       return { say: { type: "elicitation", body: cantStartYet(check.missing) }, dispatched: false };
     const github = deps.github ?? createGitHubApp(

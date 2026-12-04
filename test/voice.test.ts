@@ -117,3 +117,10 @@ test("building names every ticket by its url", () => {
   const body = voice.building([a, b]);
   assert.ok(body.includes(a.url) && body.includes(b.url));
 });
+
+test("the started refusal says why without naming In Review, where a new run may start", () => {
+  const s = voice.MISSING.started;
+  assert.ok(!s.includes("In Review"));
+  assert.ok(s.includes("a run may still be going"));
+  assert.ok(s.includes("by hand"));
+});

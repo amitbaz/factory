@@ -986,3 +986,53 @@ test("failed started in Triage: restores Triage, does not graduate", async () =>
   assert.equal(t.w.ticket.state, TRIAGE);
   fixedLogs(t);
 });
+
+// --- a follow-up on a ticket In Review ---
+
+// A finished run left the ticket In Review with an open PR; a person asks for more.
+const followUp = () => {
+  const t = world();
+  t.w.ticket.state = IN_REVIEW;
+  t.w.pr = { number: 5, state: "OPEN" };
+  return t;
+};
+
+test("follow-up from In Review, done: updates the open PR and ends In Review", async () => {
+  const t = followUp();
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "update:5", "state:rev", "response", "save:true"]);
+  assert.equal(t.saved[0].todoStateId, "rev");
+  assert.equal(t.w.ticket.state, IN_REVIEW);
+});
+
+test("follow-up from In Review, failed: back to In Review", async () => {
+  const t = followUp();
+  t.w.agent = async () => { throw new Error("x"); };
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:rev", "error", "save:true"]);
+  assert.equal(t.w.ticket.state, IN_REVIEW);
+});
+
+test("follow-up from In Review, stopped: back to In Review", async () => {
+  const t = followUp();
+  t.w.agent = async () => { t.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; return t.w.untilAborted(MIN); };
+  assert.equal(await t.run(), "stopped");
+  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:rev", "clearDelegate", "response", "save:true"]);
+  assert.equal(t.w.ticket.state, IN_REVIEW);
+});
+
+test("follow-up from In Review, propose: back to In Review", async () => {
+  const t = followUp(); untriaged(t);
+  t.w.triage = async () => ({ status: "propose", brief: "## Design Proposal\nUse X.", proposal: "We should use X." });
+  assert.equal(await t.run(), "propose");
+  assert.deepEqual(t.calls, [...TRIAGE_START, "comment", "state:rev", "elicitation", "save:true"]);
+  assert.equal(t.w.ticket.state, IN_REVIEW);
+  notImplemented(t);
+});
+
+test("In Progress at start: skipped, a run may hold it", async () => {
+  const t = followUp();
+  t.w.ticket.state = IN_PROGRESS;
+  assert.equal(await t.run(), "skipped");
+  assert.deepEqual(t.calls, []);
+});
