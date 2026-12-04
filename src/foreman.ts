@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { addLink, getSession, postActivity } from "./agent-session.ts";
+import { addLink, getSession, postAction, postActivity, setPlan, setSummary } from "./agent-session.ts";
 import { codeBlock } from "./diagnostics.ts";
 import type { DispatchPayload } from "./github-app.ts";
 import {
@@ -33,10 +33,11 @@ export const payloadSchema = z.object({
   requestedAt: z.iso.datetime({ offset: true }),
   // A spec run's next wave: the spec's state before the run, and the tickets it set aside.
   // Ids only: this payload is a job output and a dispatch.
-  spec: z.object({ priorStateId: z.uuid(), setAside: z.array(z.uuid()) }).optional(),
+  // `wave` numbers the checklist's waves; a payload from before it starts at 1.
+  spec: z.object({ priorStateId: z.uuid(), setAside: z.array(z.uuid()), wave: z.number().int().positive().optional() }).optional(),
 });
 export type Payload = z.infer<typeof payloadSchema>;
-export type SpecCarry = { priorStateId: string; setAside: string[] };
+export type SpecCarry = { priorStateId: string; setAside: string[]; wave?: number };
 
 export const runStateSchema = z.object({
   issueId: z.string(),
@@ -66,6 +67,9 @@ export const bindLinear = (gql: Gql) => ({
   removeLabel: (issueId: string, labelId: string) => removeLabel(gql, issueId, labelId),
   addLink: (sessionId: string, label: string, url: string) => addLink(gql, sessionId, label, url),
   postActivity: (sessionId: string, a: Parameters<typeof postActivity>[2]) => postActivity(gql, sessionId, a),
+  postAction: (sessionId: string, a: Parameters<typeof postAction>[2]) => postAction(gql, sessionId, a),
+  setPlan: (sessionId: string, plan: Parameters<typeof setPlan>[2]) => setPlan(gql, sessionId, plan),
+  setSummary: (sessionId: string, summary: string) => setSummary(gql, sessionId, summary),
 });
 export type Linear = ReturnType<typeof bindLinear>;
 

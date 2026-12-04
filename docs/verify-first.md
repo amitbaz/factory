@@ -221,7 +221,9 @@ A job now creates one `bwrap()` sandbox with `createSandbox()` on its first stat
 
 ## Diagnostics in the session (BAZ-173)
 
-A run posts its agents' tool names to its Linear session as `Used tools` action activities, at most one a minute, and a station whose `<result>` is missing or unusable posts the text it matched (or the end of its output) as a thought, with known secrets replaced. The `<result>` parser now takes the last `</result>` and tries each `<result>` before it, nearest first: BAZ-173's own triage ([run 47383557714](https://github.com/amitbaz/hopper/actions/runs/47383557714)) failed with `contains invalid JSON`, and a `<result>` named in earlier prose, which a ticket about result tags invites, reproduces that failure in the old parser. Covered by unit tests only.
+BAZ-153 replaced the `Used tools` actions below with the live line; the evidence thought is unchanged.
+
+A run posted its agents' tool names to its Linear session as `Used tools` action activities, at most one a minute, and a station whose `<result>` is missing or unusable posts the text it matched (or the end of its output) as a thought, with known secrets replaced. The `<result>` parser now takes the last `</result>` and tries each `<result>` before it, nearest first: BAZ-173's own triage ([run 47383557714](https://github.com/amitbaz/hopper/actions/runs/47383557714)) failed with `contains invalid JSON`, and a `<result>` named in earlier prose, which a ticket about result tags invites, reproduces that failure in the old parser. Covered by unit tests only.
 
 | Check | Result |
 |---|---|
@@ -229,3 +231,20 @@ A run posts its agents' tool names to its Linear session as `Used tools` action 
 | sandcastle 0.16.1 sends every raw stream-json line, a subagent's included, to `onAgentStreamEvent` in file logging mode | **not tested**; read from its code |
 | A long run's session stays readable at one action a minute | **not tested** |
 | BAZ-173's triage failure was a `<result>` in earlier prose | **not confirmed**: the run kept no agent output. Re-running it would show the evidence in the session |
+
+## Live progress in the session (BAZ-153)
+
+A run now keeps a checklist on its Linear session (Triage, Implement, Push, Pull request for a ticket; plan, build and merge per wave, then Pull request, for a spec), posts one ephemeral `action` as a live line at most every 20 seconds while an agent works, ends each station with a `response` milestone, checks in after 20 quiet minutes, sets the session `summary` to the order's title and adds the pull request as a `Pull request` link. The `Used tools` feed from BAZ-173 is gone. Covered by unit tests only. I'm an agent and had no access to Linear or `sandcastle-dummy` while building this, so every check below is unverified.
+
+| Check | Result |
+|---|---|
+| How the checklist renders: a ticket's four steps, a canceled (skipped) Triage on a ready ticket, and a spec's growing wave steps | **not tested** |
+| Linear accepts `ephemeral: true` on an `action` activity, and the next activity replaces the live line in place | **not tested** |
+| A plan update alone keeps a session from going stale (Linear's docs don't say) | **not tested**; the code does not rely on it: check-ins count only activities |
+| An ephemeral check-in thought every 20 quiet minutes keeps a 45-minute station from going stale | **not tested** |
+| A reply typed during triage arrives before implement starts, now that triage ends with a `response` | **not tested** |
+| The session reads as complete between a station's milestone and the next live line | **expected**: a plain `response` completes the turn. The Owner accepted this |
+| `agentSessionUpdate` takes `plan`, `summary` and `addedExternalUrls` with the app's current scopes | **not tested**; the scopes were not changed |
+| The live line's file paths are the sandbox's absolute paths | **expected**, read from Claude Code's tool inputs; not shortened |
+| A spec's earlier waves always read as done in the checklist, though one could have had its plan skipped or a ticket set aside | **known**: only the wave number travels between jobs |
+| A job that crashes before reporting leaves its checklist as it was; cleanup does not cancel the steps | **known** |
