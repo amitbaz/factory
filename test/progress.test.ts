@@ -111,7 +111,7 @@ test("live line: a builder's lines name its ticket", async () => {
   p.live(assistant(use("Read", { file_path: "a" })));
   await p.milestone("Done.");
   assert.deepEqual(w.actions.map((a) => a.action), [`SPEC-2: ${LIVE.read}`]);
-  assert.deepEqual(w.activities, [{ type: "response", body: "SPEC-2: Done.", ephemeral: undefined }]);
+  assert.deepEqual(w.activities, [{ type: "response", body: "SPEC-2: Done." }]);
 });
 
 test("quiet() drops a waiting live line", async () => {
@@ -190,4 +190,26 @@ test("a rejecting Linear never throws, never waits, and logs fixed step names: a
   p.report();
   p.report();
   assert.deepEqual(w.logs.slice(6), ["posting the live line failed: Error", "posting a check-in failed: Error"]);
+});
+
+test("a live line or check-in that never answers holds up nothing the run awaits", async () => {
+  const { w, advance } = world();
+  const hang = () => new Promise<void>(() => {});
+  const q = createProgress({
+    linear: {
+      postAction: hang,
+      postActivity: async (_s, a) => { if (a.ephemeral) return hang(); w.activities.push(a); },
+      setPlan: async (_s, plan) => { w.plans.push(plan); },
+      setSummary: async () => {},
+      addLink: async () => {},
+    },
+    sessionId: "s", redact: (s) => s, now: () => w.time, after: () => () => {}, log: () => {},
+  });
+  q.live(assistant(use("Read", { file_path: "a" })));
+  await advance(CHECK_IN_AFTER_MS);
+  q.checkIn(20);
+  await q.plan([{ content: "A", status: "pending" }]);
+  await q.milestone("Done.");
+  assert.equal(w.plans.length, 1);
+  assert.deepEqual(w.activities, [{ type: "response", body: "Done." }]);
 });

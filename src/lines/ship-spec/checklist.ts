@@ -3,16 +3,16 @@
 import type { PlanStatus, PlanStep } from "../../agent-session.ts";
 import { SPEC_PLAN } from "../../voice.ts";
 
+export type WaveStatus = { plan: PlanStatus; build: PlanStatus; merge: PlanStatus };
+
 // Earlier waves read as done: a wave only follows one whose merge was pushed.
-export function specChecklist(
-  wave: number, now: { plan: PlanStatus; build: PlanStatus; merge: PlanStatus } | null, pr: PlanStatus,
-): PlanStep[] {
-  const steps = (n: number, s: { plan: PlanStatus; build: PlanStatus; merge: PlanStatus }): PlanStep[] => [
+export function specChecklist(wave: number, now: WaveStatus | null, pr: PlanStatus): PlanStep[] {
+  const steps = (n: number, s: WaveStatus): PlanStep[] => [
     { content: SPEC_PLAN.plan(n), status: s.plan },
     { content: SPEC_PLAN.build(n), status: s.build },
     { content: SPEC_PLAN.merge(n), status: s.merge },
   ];
-  const done = { plan: "completed", build: "completed", merge: "completed" } as const;
+  const done: WaveStatus = { plan: "completed", build: "completed", merge: "completed" };
   const past = Array.from({ length: wave - 1 }, (_, i) => steps(i + 1, done)).flat();
   return [...past, ...(now ? steps(wave, now) : []), { content: SPEC_PLAN.pr, status: pr }];
 }

@@ -87,24 +87,25 @@ export function createProgress(o: {
   let cancelTimer: (() => void) | null = null;
   const background = new Map<string, unknown>();
 
-  // One queue, so posts land in the order they were made and a checklist update never overtakes a later one.
+  // The lines await these, in one queue, so they land in order and a checklist update never overtakes a later one.
   let queue = Promise.resolve();
-  const send = (step: string, write: () => Promise<void>, logNow: boolean): Promise<void> => {
-    const done = queue.then(write).catch((err) => {
-      if (logNow) o.log(step, err);
-      else if (!background.has(step)) background.set(step, err);
-    });
+  const send = (step: string, write: () => Promise<void>): Promise<void> => {
+    const done = queue.then(write).catch((err) => { o.log(step, err); });
     queue = done;
     return done;
   };
-  const activity = (step: string, body: string, type: "thought" | "response", ephemeral?: true) => {
+  // The live line and check-ins are never awaited and stay out of that queue, so a slow one can't hold up the run.
+  const sendInBackground = (step: string, write: () => Promise<void>) => {
+    write().catch((err) => { if (!background.has(step)) background.set(step, err); });
+  };
+  const activity = (step: string, body: string, type: "thought" | "response") => {
     lastPost = o.now();
-    return send(step, () => o.linear.postActivity(o.sessionId, { type, body: `${prefix}${body}`, ephemeral }), !ephemeral);
+    return send(step, () => o.linear.postActivity(o.sessionId, { type, body: `${prefix}${body}` }));
   };
   const sendPlan = () => {
     if (!steps) return Promise.resolve();
     const plan = steps.map((s) => ({ ...s }));
-    return send("updating the checklist", () => o.linear.setPlan(o.sessionId, plan), true);
+    return send("updating the checklist", () => o.linear.setPlan(o.sessionId, plan));
   };
 
   const flush = () => {
@@ -112,8 +113,8 @@ export function createProgress(o: {
     const { action, parameter } = pending;
     pending = null;
     lastLive = lastPost = o.now();
-    void send("posting the live line",
-      () => o.linear.postAction(o.sessionId, { action: `${prefix}${action}`, parameter, ephemeral: true }), false);
+    sendInBackground("posting the live line",
+      () => o.linear.postAction(o.sessionId, { action: `${prefix}${action}`, parameter, ephemeral: true }));
   };
   const quiet = () => {
     cancelTimer?.();
@@ -163,16 +164,18 @@ export function createProgress(o: {
     },
     checkIn(minutes) {
       if (o.now() - lastPost < CHECK_IN_AFTER_MS) return;
-      void activity("posting a check-in", stillWorking(minutes), "thought", true);
+      lastPost = o.now();
+      sendInBackground("posting a check-in",
+        () => o.linear.postActivity(o.sessionId, { type: "thought", body: `${prefix}${stillWorking(minutes)}`, ephemeral: true }));
     },
     link(label, url) {
-      return send("adding a link", () => o.linear.addLink(o.sessionId, label, url), true);
+      return send("adding a link", () => o.linear.addLink(o.sessionId, label, url));
     },
     summary(text) {
       const t = text.replace(/\s+/g, " ").trim();
       if (!t) return Promise.resolve();
       const summary = t.length <= SUMMARY_MAX ? t : `${t.slice(0, SUMMARY_MAX - 1)}…`;
-      return send("setting the summary", () => o.linear.setSummary(o.sessionId, summary), true);
+      return send("setting the summary", () => o.linear.setSummary(o.sessionId, summary));
     },
     report() {
       for (const [step, err] of background) o.log(step, err);
