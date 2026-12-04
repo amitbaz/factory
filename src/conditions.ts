@@ -38,7 +38,7 @@ export const START_STATES = ["triage", "backlog", "unstarted"];
 
 // Only a finished run moves a ticket to In Review, so no run holds it there.
 // Runs work in the first started state; if that is In Review, it is no sign of a finished run.
-function inReview(ticket: Pick<Checkable, "state" | "teamStates">): boolean {
+function restsInReview(ticket: Pick<Checkable, "state" | "teamStates">): boolean {
   const { inProgress, inReview } = pickStates(ticket.teamStates);
   return inReview !== undefined && inReview.id !== inProgress?.id && ticket.state.id === inReview.id;
 }
@@ -48,7 +48,7 @@ export function checkConditions(ticket: Checkable, appUserId: string): Check {
   const delegated = ticket.delegateId === appUserId;
   const { type } = ticket.state;
   if (!delegated) missing.push(MISSING.delegate);
-  if (!inReview(ticket)) {
+  if (!restsInReview(ticket)) {
     if (delegated && type === "started") missing.push(MISSING.started);
     else if (!START_STATES.includes(type)) missing.push(MISSING.state);
   }
