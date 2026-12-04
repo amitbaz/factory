@@ -18,7 +18,7 @@ Why run your own Factory:
 
 It is not for you if you want a hosted service, or if open network access for the agent is a deal-breaker (see the trust note below).
 
-**Status:** early and under daily development; target repositories call the workflow at `@main` until a release tag exists. [docs/verify-first.md](docs/verify-first.md) lists what is proven on real services, what is untested, and the known issues.
+**Status:** early and under active development; target repositories call the workflow at `@main` until a release tag exists. [docs/verify-first.md](docs/verify-first.md) lists what is proven on real services, what is untested, and the known issues.
 
 ## How it works
 
@@ -41,6 +41,8 @@ The Factory starts a **Run** for an Order that:
 - is in **Todo**, **Backlog**, **Triage** or **In Review**,
 - is delegated to `Hopper`, or mentions `@Hopper` while it has no delegate.
 
+A Ticket inside a Spec also waits for its blockers. [docs/setup.md](docs/setup.md#what-happens) lists every case and what Hopper says about it.
+
 Hopper then puts the Order on a Production Line:
 
 | Line | Order | Stations | Delivers |
@@ -55,7 +57,7 @@ Hopper then puts the Order on a Production Line:
 
 ## What you need
 
-Every good robot needs a toolbox. Yours holds:
+Every Foreman needs a toolbox. Yours holds:
 
 - A **GitHub** account, with a GitHub App you create (the worker's key to start Runs)
 - A **Cloudflare** account to host the worker (the free plan is enough)
