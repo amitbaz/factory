@@ -5,7 +5,7 @@
 import type { z } from "zod";
 import type { AgentInput } from "./foreman.ts";
 import { sh } from "./prompt.ts";
-import { extractResult } from "./result.ts";
+import { extractResult, resultEvidence } from "./result.ts";
 import { resultSchema } from "./outcome.ts";
 import { SafeError } from "./safe-error.ts";
 import { IMPLEMENT_MODEL, IMPLEMENT_TIMEOUT_MS } from "./stations/implement.ts";
@@ -45,6 +45,8 @@ export function createJobSandbox(o: {
   open(branch: string): Promise<Box>;
   now(): number;
   log(step: string, err?: unknown): void;
+  // A station's unusable result, for the Linear session: never the error, which is logged. Never throws.
+  evidence?(station: string, e: ReturnType<typeof resultEvidence>): Promise<void>;
 }): JobSandbox {
   let opened: Promise<Box> | undefined;
   let closed = false;
@@ -79,7 +81,12 @@ export function createJobSandbox(o: {
       }
       const { stdout } = await timed(station.name, () =>
         box.run({ model: station.model, prompt, idleTimeoutSeconds: station.timeoutMs / 1000, signal }));
-      return extractResult(stdout, "result", station.schema);
+      try {
+        return extractResult(stdout, "result", station.schema);
+      } catch (err) {
+        await o.evidence?.(station.name, resultEvidence(stdout, "result"));
+        throw err;
+      }
     },
     async close() {
       if (closed) return;

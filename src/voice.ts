@@ -49,6 +49,16 @@ export const TRIAGED_IMPLEMENTING = "Triage is done and the brief is on the tick
 // The spec line puts `${ref(ticket)}: ` in front of this.
 export const stillWorking = (minutes: number) => `Still working, ${minutes} minutes in.`;
 
+// Diagnostics: the session, not the public run log, is where a person sees inside a run.
+
+// An action activity: Linear shows it as "Used tools  Read ×4, Bash ×2, subagent".
+export const TOOLS_USED = "Used tools";
+
+// Leads the agent's own text, which follows in a code block.
+export const resultEvidence = (station: string, matched: boolean) => matched
+  ? `The ${station} agent's \`<result>\` isn't one I can use. Here is what it held, with known secrets removed:`
+  : `The ${station} agent ended without a \`<result>\`. Here is the end of its output, with known secrets removed:`;
+
 export const SPEC_STARTED = "On it. I'll build the spec in waves and post each one as it starts.";
 
 export const building = (wave: Ref[]) => `Building this wave: ${refs(wave)}.`;

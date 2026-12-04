@@ -30,6 +30,21 @@ test("extractResult: the last complete tag wins, an unclosed one after it is ign
   assert.deepEqual(extractResult(out, "result", schema), { status: "done", n: 2 });
 });
 
+// The output is every assistant message of the run, subagents' too, run together: a tag named in earlier prose
+// must not decide where the result starts (BAZ-173's own triage failed this way).
+test("extractResult: a <result> named in earlier prose does not swallow the result", () => {
+  const out = 'I checked how the `<result>` tag is parsed.Subagent: the `<result>` claim holds.\n<result>{"status":"done","n":4}</result>';
+  assert.deepEqual(extractResult(out, "result", schema), { status: "done", n: 4 });
+});
+
+test("extractResult: tags inside the JSON's strings, even an unescaped close, do not cut it short", () => {
+  const s = z.object({ status: z.literal("done"), note: z.string() });
+  assert.deepEqual(extractResult('<result>{"status":"done","note":"a <result>x</result> b"}</result>', "result", s),
+    { status: "done", note: "a <result>x</result> b" });
+  assert.deepEqual(extractResult('<result>{"status":"done","note":"the <result> tag"}</result>', "result", s),
+    { status: "done", note: "the <result> tag" });
+});
+
 test("extractResult: fixed messages for missing tag, invalid JSON and schema mismatch, with nothing from the output", () => {
   failsWith("secret text, no tag", "not found in agent output");
   failsWith("<result>secret", "not found in agent output");

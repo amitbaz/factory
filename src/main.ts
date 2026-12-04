@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { claudeCode, createSandbox, type Sandbox } from "@ai-hero/sandcastle";
 import { bwrap } from "@ai-hero/sandcastle/sandboxes/bwrap";
 import { z } from "zod";
+import { postAction, postActivity } from "./agent-session.ts";
+import { createDiagnostics, redactor } from "./diagnostics.ts";
 import { bindLinear, payloadSchema, startOrder, type ForemanDeps } from "./foreman.ts";
 import { botIdentity, createGh, createGit, createPr } from "./git.ts";
 import { createGitHubApp } from "./github-app.ts";
@@ -50,6 +52,7 @@ async function main() {
     FACTORY_ROLE: z.enum(["start", "build", "merge"]).default("start"),
   }).parse(process.env);
   const payload = payloadSchema.parse(JSON.parse(env.PAYLOAD));
+  const builder = env.FACTORY_ROLE === "build" ? z.object({ TICKET: json(waveEntry) }).parse(process.env).TICKET : undefined;
 
   const config = {
     targetDir: env.TARGET_DIR, tempDir: env.RUNNER_TEMP, repo: env.GITHUB_REPOSITORY,
@@ -77,6 +80,18 @@ async function main() {
     }
   }
 
+  const gql = createLinear({ clientId: linearClientId, clientSecret: linearClientSecret });
+  // What the agents do, and why a result was unusable, go to the session, never to this log.
+  // A spec's builders share its session, so each names its ticket.
+  const where = builder ? `${builder.identifier}: ` : "";
+  const diagnostics = createDiagnostics({
+    postAction: (action, parameter) => postAction(gql, payload.sessionId, action, `${where}${parameter}`),
+    postThought: (body) => postActivity(gql, payload.sessionId, { type: "thought", body: `${where}${body}` }),
+    redact: redactor(Object.values(secrets)),
+    now: Date.now,
+    log,
+  });
+
   // The job's one sandbox, created by the first station that runs an agent. Sandcastle's output stays muted:
   // it prints the branch name. Install commands run in the sandbox, beside the token only.
   const setup = setupCommand(readdirSync(env.TARGET_DIR), env.FACTORY_NODE_BIN);
@@ -93,22 +108,31 @@ async function main() {
     } catch (err) { unguard(); throw err; }
     return {
       // Inline prompts only: sandcastle runs !`commands` in a promptFile, and ticket text is untrusted.
-      run: ({ model, prompt, idleTimeoutSeconds, signal }) => muted(() => sandbox.run({
-        // Capture follows symlinks out of the sandbox, so a hostile agent could read host files.
-        agent: claudeCode(model, { captureSessions: false }),
-        prompt,
-        logging: { type: "file", path: join(env.RUNNER_TEMP, "agent.log") },
-        idleTimeoutSeconds,
-        signal,
-      })),
+      run: async ({ model, prompt, idleTimeoutSeconds, signal }) => {
+        try {
+          return await muted(() => sandbox.run({
+            // Capture follows symlinks out of the sandbox, so a hostile agent could read host files.
+            agent: claudeCode(model, { captureSessions: false }),
+            prompt,
+            logging: {
+              type: "file", path: join(env.RUNNER_TEMP, "agent.log"),
+              onAgentStreamEvent: (e) => { if (e.type === "raw") diagnostics.line(e.line); },
+            },
+            idleTimeoutSeconds,
+            signal,
+          }));
+        } finally {
+          await diagnostics.settle(); // outside muted(), so a failed post is logged
+        }
+      },
       exec: (command) => muted(() => sandbox.exec(command)),
       close: async () => { try { return await muted(() => sandbox.close()); } finally { unguard(); } },
     };
   };
-  const jobSandbox = createJobSandbox({ open: openSandbox, now: Date.now, log });
+  const jobSandbox = createJobSandbox({ open: openSandbox, now: Date.now, log, evidence: diagnostics.evidence });
 
   const deps: ForemanDeps = {
-    linear: bindLinear(createLinear({ clientId: linearClientId, clientSecret: linearClientSecret })),
+    linear: bindLinear(gql),
     git: createGit(config, gh),
     pr: createPr(config, gh),
     ...stationsIn(jobSandbox),
@@ -144,9 +168,8 @@ async function main() {
         return r.mode === "wave" ? r.mode : r.result;
       }
       case "build": {
-        const { TICKET } = z.object({ TICKET: json(waveEntry) }).parse(process.env);
-        const outcomePath = join(env.RUNNER_TEMP, `outcome-${TICKET.issueId}.json`);
-        const r = await buildTicket(payload, TICKET, { ...deps, outcome: { write: (o) => writeJson(outcomePath, o) } });
+        const outcomePath = join(env.RUNNER_TEMP, `outcome-${builder!.issueId}.json`);
+        const r = await buildTicket(payload, builder!, { ...deps, outcome: { write: (o) => writeJson(outcomePath, o) } });
         // Exit 1 runs the job's cleanup step, which retries a failed restore.
         return r.restoreFailed ? "failed" : r.kind;
       }

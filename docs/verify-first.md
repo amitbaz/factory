@@ -218,3 +218,14 @@ A job now creates one `bwrap()` sandbox with `createSandbox()` on its first stat
 | A stop or timeout during a station, then `close()`: the handle closes after an aborted `sandbox.run()` | **not tested**; read from sandcastle 0.16.1's typings and code |
 | A cancelled job prints no worktree path (it holds the branch name) | **not tested**; `quietOnShutdown()` covers it in unit tests |
 | `createSandbox()` takes no abort signal, so a stop during the install takes effect only when the install ends | **known**, read from sandcastle 0.16.1 |
+
+## Diagnostics in the session (BAZ-173)
+
+A run posts its agents' tool names to its Linear session as `Used tools` action activities, at most one a minute, and a station whose `<result>` is missing or unusable posts the text it matched (or the end of its output) as a thought, with known secrets replaced. The `<result>` parser now takes the last `</result>` and tries each `<result>` before it, nearest first: BAZ-173's own triage ([run 47383557714](https://github.com/amitbaz/hopper/actions/runs/47383557714)) failed with `contains invalid JSON`, and a `<result>` named in earlier prose, which a ticket about result tags invites, reproduces that failure in the old parser. Covered by unit tests only.
+
+| Check | Result |
+|---|---|
+| Linear accepts `action` activities with `action` and `parameter`, and shows them in the session | **not tested** |
+| sandcastle 0.16.1 sends every raw stream-json line, a subagent's included, to `onAgentStreamEvent` in file logging mode | **not tested**; read from its code |
+| A long run's session stays readable at one action a minute | **not tested** |
+| BAZ-173's triage failure was a `<result>` in earlier prose | **not confirmed**: the run kept no agent output. Re-running it would show the evidence in the session |

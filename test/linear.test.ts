@@ -5,7 +5,7 @@ import {
   leftStartedAfter, pickStates, postComment, removeLabel, getChildren, getComment, type Gql,
 } from "../src/linear.ts";
 import { SafeError } from "../src/safe-error.ts";
-import { postActivity, addLink, getSession } from "../src/agent-session.ts";
+import { postAction, postActivity, addLink, getSession } from "../src/agent-session.ts";
 
 type Req = { url: string; init: RequestInit };
 type Reply = { status?: number; body?: unknown };
@@ -337,6 +337,12 @@ test("postActivity sends the content and ephemeral flag", async () => {
   await postActivity(gql, "sess", { type: "thought", body: "hi", ephemeral: true });
   assert.match(calls[0].query, /agentActivityCreate/);
   assert.deepEqual(calls[0].variables, { input: { agentSessionId: "sess", content: { type: "thought", body: "hi" }, ephemeral: true } });
+});
+
+test("postAction sends an action activity", async () => {
+  const { gql, calls } = fakeGql({ agentActivityCreate: { success: true } });
+  await postAction(gql, "sess", "Used tools", "Read ×2");
+  assert.deepEqual(calls[0].variables, { input: { agentSessionId: "sess", content: { type: "action", action: "Used tools", parameter: "Read ×2" } } });
 });
 
 test("addLink sends addedExternalUrls", async () => {
