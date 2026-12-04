@@ -184,3 +184,13 @@ On `amitbaz/sandcastle-dummy` (throwaway branch `spike-155`) and Linear BAZ-164,
 | A thread reply made through the API while the app's turn is open | **delivered at once**: `prompt` activity 0.2 s later, the worker answered 1 s later |
 | A new top-level @mention while a session's turn is open | **opens a new session**; it does not reach the open one |
 | A reply typed in Linear's UI while the turn is open | **held in the web app**, not on the server: it waits above the input with Send and ✕ until the turn ends (a `response`). Pressing Send delivered it at once, and the worker answered 0.7 s later. This explains the hold under "Known issue" |
+
+## Mention delegates the ticket (BAZ-168)
+
+A `created` session on a ticket with no delegate now sets the delegate to the app in the worker, then checks the other conditions and dispatches. Covered by unit tests only; not run against Linear.
+
+| Check | Result |
+|---|---|
+| An @mention on an undelegated ticket delegates it and starts one run | **not tested** |
+| Setting the delegate through the API opens no second session and sends no second `created` webhook (a second one would find the delegate set and could dispatch a second time) | **not tested**. BAZ-157 showed re-delegating a ticket that already has a session started no run, which suggests it does not |
+| `app:assignable` is enough for the app to delegate a ticket to itself | **not tested** |

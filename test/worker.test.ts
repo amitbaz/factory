@@ -32,11 +32,13 @@ const issue = (over: Record<string, unknown> = {}) => ({
 
 type Activity = { type: string; body: string };
 function setup(opts: {
-  issue?: Record<string, unknown>; ticketThrows?: boolean; postThrows?: boolean;
+  issue?: Record<string, unknown>; ticketThrows?: boolean; postThrows?: boolean; delegateThrows?: boolean;
   dispatch?: () => Promise<"sent" | "not-installed">;
 } = {}) {
   const activities: Activity[] = [];
   const dispatches: { repo: string; payload: DispatchPayload }[] = [];
+  const delegated: unknown[] = [];
+  const order: string[] = [];
   let gqlCalls = 0;
   const gql: Gql = async <T>(query: string, variables?: object) => {
     gqlCalls++;
@@ -47,17 +49,24 @@ function setup(opts: {
       activities.push(input.content);
       return { agentActivityCreate: { success: true } } as T;
     }
+    if (query.includes("issueUpdate")) {
+      if (opts.delegateThrows) throw new Error("delegate DELEGATE-SECRET-TEXT");
+      delegated.push(variables);
+      order.push("delegate");
+      return { issueUpdate: { success: true } } as T;
+    }
     if (opts.ticketThrows) throw new Error("ticket TOP-SECRET-TEXT");
     return { issue: issue(opts.issue) } as T;
   };
   const github = {
     async dispatch(repo: string, payload: DispatchPayload) {
       dispatches.push({ repo, payload });
+      order.push("dispatch");
       return opts.dispatch ? opts.dispatch() : "sent" as const;
     },
   };
   const deps = { gql, github, now: () => NOW };
-  return { activities, dispatches, deps, gqlCalls: () => gqlCalls };
+  return { activities, dispatches, delegated, order, deps, gqlCalls: () => gqlCalls };
 }
 
 async function post(body: unknown, deps: ReturnType<typeof setup>["deps"], signature?: string | null) {
@@ -114,7 +123,7 @@ test("a session without an issue gets a plain answer and no dispatch", async () 
 });
 
 test("unmet conditions get an elicitation listing every missing item", async () => {
-  const s = setup({ issue: { delegate: null, state: { id: "s", name: "Done", type: "completed", position: 0 }, labels: { nodes: [] } } });
+  const s = setup({ issue: { delegate: { id: "someone" }, state: { id: "s", name: "Done", type: "completed", position: 0 }, labels: { nodes: [] } } });
   const res = await post(event(), s.deps);
   assert.equal(res.status, 200);
   assert.equal(s.activities.length, 1);
@@ -189,7 +198,7 @@ test("dispatch sent, posting throws: 200", async () => {
 });
 
 test("unmet conditions and posting throws: 500 so Linear can retry", async () => {
-  const s = setup({ postThrows: true, issue: { delegate: null } });
+  const s = setup({ postThrows: true, issue: { delegate: { id: "someone" } } });
   assert.equal((await post(event(), s.deps)).status, 500);
 });
 
@@ -237,4 +246,49 @@ test("a ticket under a spec with an open blocker is refused with the blockers se
   assert.equal(s.activities[0].type, "elicitation");
   assert.equal(s.activities[0].body, cantStartYet([MISSING.blockers(
     [{ identifier: "ENG-2", url: "https://linear.app/x/issue/ENG-2" }], { identifier: "ENG-9", url: "https://linear.app/x/issue/ENG-9" })]));
+});
+
+const undelegated = { delegate: null };
+
+test("a mention on an undelegated ticket delegates it to the app, then dispatches once", async () => {
+  const s = setup({ issue: undelegated });
+  const res = await post(event(), s.deps);
+  assert.equal(res.status, 200);
+  assert.deepEqual(s.delegated, [{ id: "iss", delegateId: "app" }]);
+  assert.deepEqual(s.order, ["delegate", "dispatch"]);
+  assert.deepEqual(s.activities, [{ type: "thought", body: dispatched("acme/app") }]);
+});
+
+test("a mention on an undelegated ticket without a repo label delegates it and lists only the other conditions", async () => {
+  const s = setup({ issue: { ...undelegated, labels: { nodes: [] } } });
+  await post(event(), s.deps);
+  assert.deepEqual(s.delegated, [{ id: "iss", delegateId: "app" }]);
+  assert.equal(s.dispatches.length, 0);
+  assert.deepEqual(s.activities, [{ type: "elicitation", body: cantStartYet([MISSING.repoLabel]) }]);
+});
+
+test("a mention on a ticket delegated elsewhere keeps that delegate and asks for the delegation", async () => {
+  const s = setup({ issue: { delegate: { id: "other-agent" } } });
+  await post(event(), s.deps);
+  assert.equal(s.delegated.length, 0);
+  assert.equal(s.dispatches.length, 0);
+  assert.deepEqual(s.activities, [{ type: "elicitation", body: cantStartYet([MISSING.delegate]) }]);
+});
+
+test("a prompted reply on an undelegated ticket does not delegate it", async () => {
+  const s = setup({ issue: undelegated });
+  await post(event({ action: "prompted", agentActivity: { signal: null } }), s.deps);
+  assert.equal(s.delegated.length, 0);
+  assert.equal(s.dispatches.length, 0);
+  assert.deepEqual(s.activities, [{ type: "elicitation", body: cantStartYet([MISSING.delegate]) }]);
+});
+
+test("a failed delegation says reply to try again, dispatches nothing, and logs no message", async () => {
+  const s = setup({ issue: undelegated, delegateThrows: true });
+  const res = await post(event(), s.deps);
+  assert.equal(res.status, 200);
+  assert.equal(s.dispatches.length, 0);
+  assert.deepEqual(s.activities, [{ type: "error", body: DISPATCH_FAILED }]);
+  assert.ok(logged().includes("factory:"));
+  assert.ok(!logged().includes("DELEGATE-SECRET-TEXT"));
 });

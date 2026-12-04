@@ -189,11 +189,13 @@ export function setState(gql: Gql, issueId: string, stateId: string): Promise<vo
     { id: issueId, stateId });
 }
 
-export function clearDelegate(gql: Gql, issueId: string): Promise<void> {
+export function setDelegate(gql: Gql, issueId: string, delegateId: string | null): Promise<void> {
   return mutate(gql, "issueUpdate",
     `mutation($id: String!, $delegateId: String) { issueUpdate(id: $id, input: { delegateId: $delegateId }) { success } }`,
-    { id: issueId, delegateId: null });
+    { id: issueId, delegateId });
 }
+
+export const clearDelegate = (gql: Gql, issueId: string): Promise<void> => setDelegate(gql, issueId, null);
 
 export async function postComment(gql: Gql, issueId: string, body: string): Promise<string> {
   const res = await gql<{ commentCreate?: { success: boolean; comment?: { id: string } } }>(
