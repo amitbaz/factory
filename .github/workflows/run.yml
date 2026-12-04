@@ -166,7 +166,7 @@ jobs:
     needs: [start, build]
     if: always() && needs.start.result == 'success' && needs.start.outputs.mode == 'wave'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 130
     steps:
       # The cancel path, for a cancel while this job runs: steps without a status check are then skipped.
       # These only restore the built tickets and the spec; mergeWave merges and dispatches nothing.
@@ -253,7 +253,7 @@ jobs:
           path: ${{ runner.temp }}/outcomes
 
       - name: Merge the wave
-        timeout-minutes: 80
+        timeout-minutes: 110
         working-directory: factory
         env:
           FACTORY_ROLE: merge

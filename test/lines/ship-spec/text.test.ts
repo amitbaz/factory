@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LABELS, latestOutcome, mergeMessage, notesComment, notesText, outcomeComment } from "../../../src/lines/ship-spec/text.ts";
+import { LABELS, RECORD_MARK, latestOutcome, mergeMessage, notesComment, notesText, outcomeComment, splitRecord, withRecord } from "../../../src/lines/ship-spec/text.ts";
 
 test("mergeMessage: subject and the Factory-Ticket trailer", () =>
   assert.equal(mergeMessage({ id: "u-1", identifier: "ENG-2", title: "Add it" }), "Merge ENG-2: Add it\n\nFactory-Ticket: u-1"));
@@ -41,3 +41,14 @@ test("notes round-trip under either header, and other text is not notes", () => 
   assert.equal(notesText(outcomeComment("built", "x")), null);
   assert.equal(notesText("*Built*\n\nx"), null);
 });
+
+test("withRecord and splitRecord round-trip", () => {
+  const text = withRecord("Built it.\n\n+++ Details\nx\n+++", "**Review**\nApproved.");
+  assert.equal(text, `Built it.\n\n+++ Details\nx\n+++${RECORD_MARK}**Review**\nApproved.`);
+  assert.deepEqual(splitRecord(text), { summary: "Built it.\n\n+++ Details\nx\n+++", record: "**Review**\nApproved." });
+  // A summary that quotes the mark splits at the last one, which the code wrote.
+  assert.deepEqual(splitRecord(withRecord(`a${RECORD_MARK}b`, "r")), { summary: `a${RECORD_MARK}b`, record: "r" });
+});
+
+test("splitRecord on an old built comment: whole text is the summary, record empty", () =>
+  assert.deepEqual(splitRecord("Built it.\n\nMore."), { summary: "Built it.\n\nMore.", record: "" }));

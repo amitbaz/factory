@@ -1,32 +1,109 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { RunState } from "../../../src/foreman.ts";
-import { finishSpec, prBody } from "../../../src/lines/ship-spec/finish.ts";
+import type { Kit, RunState } from "../../../src/foreman.ts";
+import { finishSpec } from "../../../src/lines/ship-spec/finish.ts";
 import { leadSentence } from "../../../src/pr-body.ts";
 import { planWave } from "../../../src/lines/ship-spec/graph.ts";
-import { outcomeComment } from "../../../src/lines/ship-spec/text.ts";
-import { FAILED, PR_SETTING, STOPPED_SPEC, WONTFIX_TEXT, failure, specBuilt, specStuck } from "../../../src/voice.ts";
-import { IN_PROGRESS, ME, PR_URL, RUN_URL, SPEC_BRANCH, SPEC_ID, payload, specRef, specWorld, uuid } from "./fakes.ts";
+import { outcomeComment, withRecord } from "../../../src/lines/ship-spec/text.ts";
+import type { Check } from "../../../src/outcome.ts";
+import {
+  FAILED, PR_SETTING, STOPPED_SPEC, WONTFIX_TEXT, evidenceLines, failure, recordMarkdown, specBuilt, specStuck,
+} from "../../../src/voice.ts";
+import {
+  BASE_SHA, HEAD_SHA, IN_PROGRESS, ME, PR_URL, RUN_URL, SPEC_BRANCH, SPEC_ID, payload, specRef, specWorld, uuid,
+} from "./fakes.ts";
 
 const state: RunState = { issueId: SPEC_ID, sessionId: payload.sessionId, todoStateId: "todo", inProgressStateId: "prog", reported: false };
+// The merge job's watch, minus its timers: stops are the `stopped` answer.
+const watch: Kit["watch"] = (branch, prompt, _ms, agent) => agent({ branch, prompt, signal: new AbortController().signal });
 
-async function finish(t: ReturnType<typeof specWorld>, f: Parameters<typeof finishSpec>[0], openPr: number | null = null) {
+async function finish(
+  t: ReturnType<typeof specWorld>, f: Parameters<typeof finishSpec>[0], openPr: number | null = null,
+  o: { mergeChecks?: Check[]; stopped?: () => Promise<boolean> } = {},
+) {
   const spec = await t.deps.linear.getTicket(SPEC_ID);
   return finishSpec(f, {
     spec, specBranch: SPEC_BRANCH, choice: { branch: SPEC_BRANCH, continueFrom: true, openPr },
     carry: { priorStateId: "todo", setAside: [] }, me: ME, state, requestedAt: payload.requestedAt,
+    watch, mergeChecks: o.mergeChecks ?? [], stopped: o.stopped ?? (async () => false),
   }, t.deps);
 }
 // Posted during this run unless told otherwise: the run's request was at 09:59.
 const comment = (t: ReturnType<typeof specWorld>, n: number, body: string, createdAt = "2026-12-01T10:00:00.000Z") =>
   t.w.tickets[uuid(n)].comments.push({ author: "f", authorId: ME, authorUrl: null, body, createdAt });
 
-test("prBody: the spec, one section per ticket, then Closes", () => {
-  const spec = { identifier: "SPEC-1", title: "The spec" } as Parameters<typeof prBody>[0];
-  assert.equal(prBody(spec, [
-    { identifier: "SPEC-2", title: "Two", summary: "Did two." },
-    { identifier: "SPEC-3", title: "Three", summary: "Did three." },
-  ]), "Implements SPEC-1: The spec.\n\n## SPEC-2: Two\n\nDid two.\n\n## SPEC-3: Three\n\nDid three.\n\nCloses SPEC-1, SPEC-2, SPEC-3");
+const record = (n: number) => recordMarkdown({ status: "approved", rounds: n - 1, open: [], notes: [] },
+  [{ command: "npm test", result: `${n} passed` }]);
+// The last wave merged SPEC-2 and SPEC-3, each with its built comment and record.
+function twoBuilt() {
+  const t = specWorld();
+  t.w.tickets[SPEC_ID].state = IN_PROGRESS;
+  for (const n of [2, 3]) {
+    t.w.tickets[uuid(n)].state = IN_PROGRESS;
+    comment(t, n, outcomeComment("built", withRecord(`Did ${n}.\n\n+++ Details\nx\n+++`, record(n))));
+  }
+  t.w.trailers[SPEC_BRANCH] = [uuid(2), uuid(3)];
+  t.w.children = [uuid(2), uuid(3)];
+  return t;
+}
+const tickets = (n: number) => `### SPEC-${n}: Ticket ${n}\n\nDid ${n}.\n\n${record(n)}`;
+
+test("spec PR: written by the PR station, one block per ticket with its record, Closes lists all", async () => {
+  const t = twoBuilt();
+  assert.equal(await finish(t, { kind: "done" }), "done");
+  assert.deepEqual(t.w.calls.slice(0, 2), [`write-pr:${SPEC_BRANCH}`, `pr:create:${SPEC_BRANCH}`]);
+  assert.deepEqual(t.w.prArgs, [{
+    title: "Title",
+    body: `Why.\n\n## Tickets\n\n${tickets(2)}\n\n${tickets(3)}\n\n## Merge danger\n\n**Door:** two-way\n\nCloses SPEC-1, SPEC-2, SPEC-3`,
+  }]);
+  // The writer reads the whole spec branch over the default branch, the spec, and each ticket's brief and summary.
+  const { prompt } = t.w.agentInputs[0];
+  assert.ok(prompt.includes(BASE_SHA) && prompt.includes(HEAD_SHA));
+  assert.ok(prompt.includes("Build it all."));
+  assert.ok(prompt.includes("--- SPEC-2: Ticket 2\nDo 2.\nAgent brief:\n"));
+  assert.ok(prompt.includes("Implementer summary:\nDid 3.\n\n+++ Details\nx\n+++"));
+  assert.ok(!prompt.includes("**Review**"), "the record stays out of the writer's prompt");
+  assert.deepEqual(t.w.logs.filter((l) => !l.startsWith("::")), ["running the PR writer", "opening the pull request"]);
+});
+
+test("spec PR: the PR writer fails → fallback title and body, still done", async () => {
+  const fallback = `Implements SPEC-1: The spec.\n\n## Tickets\n\n${tickets(2)}\n\n${tickets(3)}\n\nCloses SPEC-1, SPEC-2, SPEC-3`;
+  const fails = twoBuilt();
+  fails.w.fail.add("write-pr");
+  // A range git cannot give as two SHAs never reaches the writer.
+  const noRange = twoBuilt();
+  noRange.deps.git.mergeBase = async () => { throw new Error("secret"); };
+  const notSha = twoBuilt();
+  notSha.w.head = "main";
+  for (const t of [fails, noRange, notSha]) {
+    assert.equal(await finish(t, { kind: "done" }), "done");
+    assert.deepEqual(t.w.prArgs, [{ title: "The spec", body: fallback }]);
+    assert.ok(t.w.logs.includes("the PR writer"));
+    assert.equal(t.last().body, specBuilt([specRef(2), specRef(3)], PR_URL, ""));
+  }
+  assert.equal(noRange.w.agentInputs.length + notSha.w.agentInputs.length, 0);
+});
+
+test("spec PR: merge checks appear under Evidence", async () => {
+  const t = twoBuilt();
+  const checks = [{ command: "npm test", result: "41 passed, 0 failed" }];
+  assert.equal(await finish(t, { kind: "done" }, null, { mergeChecks: checks }), "done");
+  assert.ok(t.w.prArgs[0].body.includes(`## Evidence\n\nAfter merging:\n${evidenceLines(checks)}\n\n## Merge danger`));
+});
+
+test("spec PR: a stop during the PR writer wins: no PR, spec restored, delegate removed", async () => {
+  const t = twoBuilt();
+  assert.equal(await finish(t, { kind: "done" }, null, { stopped: async () => true }), "stopped");
+  assert.deepEqual(t.w.calls, [`write-pr:${SPEC_BRANCH}`, "state:SPEC-1:todo", "undelegate:SPEC-1", "response", "save:SPEC-1:true"]);
+  assert.equal(t.last().body, STOPPED_SPEC);
+  // Merged tickets are on the pushed spec branch, so they stay In Progress for the next run.
+  assert.equal(t.w.tickets[uuid(2)].state.id, "prog");
+
+  const u = twoBuilt();
+  assert.equal(await finish(u, { kind: "done" }, null, { stopped: async () => { throw new Error("secret"); } }), "failed");
+  assert.deepEqual(u.w.calls, [`write-pr:${SPEC_BRANCH}`, "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
+  assert.equal(u.last().body, failure(FAILED.runError, RUN_URL));
+  assert.ok(u.w.logs.includes("checking Linear"));
 });
 
 test("leadSentence: the first non-empty line without its markdown prefix", () => {
@@ -42,22 +119,16 @@ test("leadSentence: the first non-empty line without its markdown prefix", () =>
   assert.equal(leadSentence("+++ Details\nx\n+++\n\nAfter the fold."), "After the fold.");
 });
 
-test("prBody: each ticket's section holds only its lead sentence", () => {
-  const spec = { identifier: "SPEC-1", title: "The spec" } as Parameters<typeof prBody>[0];
-  const body = prBody(spec, [{ identifier: "SPEC-2", title: "Two", summary: "Fixed it.\n\n**What changed**\n- a\n\n+++ Details\nx\n+++" }]);
-  assert.equal(body, "Implements SPEC-1: The spec.\n\n## SPEC-2: Two\n\nFixed it.\n\nCloses SPEC-1, SPEC-2");
-  assert.ok(!body.includes("+++"));
-});
-
-test("done: a ticket whose built comment has the old header still gives its lead sentence to the PR", async () => {
+test("done: a ticket whose built comment has the old header and no record still gives its lead sentence to the PR", async () => {
   const t = specWorld();
   t.w.tickets[SPEC_ID].state = IN_PROGRESS;
   t.w.tickets[uuid(2)].state = IN_PROGRESS;
   comment(t, 2, "**Factory: built**\n\nFixed it.\n\n+++ Details\nx\n+++");
   t.w.trailers[SPEC_BRANCH] = [uuid(2)];
   t.w.children = [uuid(2)];
+  t.w.fail.add("write-pr");
   assert.equal(await finish(t, { kind: "done" }), "done");
-  assert.equal(t.w.prArgs[0].body, "Implements SPEC-1: The spec.\n\n## SPEC-2: Ticket 2\n\nFixed it.\n\nCloses SPEC-1, SPEC-2");
+  assert.equal(t.w.prArgs[0].body, "Implements SPEC-1: The spec.\n\n## Tickets\n\n### SPEC-2: Ticket 2\n\nFixed it.\n\nCloses SPEC-1, SPEC-2");
 });
 
 test("done: PR, In Review for the spec and merged tickets, response with the PR URL", async () => {
@@ -71,12 +142,9 @@ test("done: PR, In Review for the spec and merged tickets, response with the PR 
   t.w.children = [uuid(2), uuid(3)];
   assert.equal(await finish(t, { kind: "done" }), "done");
   assert.deepEqual(t.w.calls, [
-    `pr:create:${SPEC_BRANCH}`, "state:SPEC-2:rev", "state:SPEC-3:rev", "state:SPEC-1:rev", "response", "save:SPEC-1:true",
+    `write-pr:${SPEC_BRANCH}`, `pr:create:${SPEC_BRANCH}`, "state:SPEC-2:rev", "state:SPEC-3:rev", "state:SPEC-1:rev", "response", "save:SPEC-1:true",
   ]);
-  assert.deepEqual(t.w.prArgs, [{
-    title: "The spec",
-    body: "Implements SPEC-1: The spec.\n\n## SPEC-2: Ticket 2\n\nDid 2.\n\n## SPEC-3: Ticket 3\n\nDid 3.\n\nCloses SPEC-1, SPEC-2, SPEC-3",
-  }]);
+  assert.equal(t.w.prArgs[0].title, "Title");
   assert.equal(t.last().body, specBuilt([specRef(2), specRef(3)], PR_URL, ""));
 
   // An open PR is updated; a ticket a person moved on keeps its state.
@@ -85,7 +153,7 @@ test("done: PR, In Review for the spec and merged tickets, response with the PR 
   u.w.trailers[SPEC_BRANCH] = [uuid(2)];
   u.w.children = [uuid(2)];
   assert.equal(await finish(u, { kind: "done" }, 7), "done");
-  assert.deepEqual(u.w.calls, ["pr:update:7", "state:SPEC-1:rev", "response", "save:SPEC-1:true"]);
+  assert.deepEqual(u.w.calls, [`write-pr:${SPEC_BRANCH}`, "pr:update:7", "state:SPEC-1:rev", "response", "save:SPEC-1:true"]);
 });
 
 test("done, the PR cannot be opened: failed, spec restored", async () => {
@@ -93,7 +161,7 @@ test("done, the PR cannot be opened: failed, spec restored", async () => {
   t.w.tickets[SPEC_ID].state = IN_PROGRESS;
   t.w.fail.add("create");
   assert.equal(await finish(t, { kind: "done" }), "failed");
-  assert.deepEqual(t.w.calls, [`pr:create:${SPEC_BRANCH}`, "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
+  assert.deepEqual(t.w.calls, [`write-pr:${SPEC_BRANCH}`, `pr:create:${SPEC_BRANCH}`, "state:SPEC-1:todo", "error", "save:SPEC-1:true"]);
   assert.equal(t.last().body, failure(`${FAILED.prFailed} ${PR_SETTING}`, RUN_URL));
 });
 

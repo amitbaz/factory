@@ -233,12 +233,12 @@ test("stationsIn: plan and merge run in the job's sandbox with their own model, 
   const seen: { model: string; idleTimeoutSeconds: number }[] = [];
   box.run = async ({ model, idleTimeoutSeconds }) => {
     seen.push({ model, idleTimeoutSeconds });
-    return { stdout: model === PLAN_MODEL ? '<result>{"notes":"N","holdBack":[]}</result>' : '<result>{"unmergedReason":""}</result>' };
+    return { stdout: model === PLAN_MODEL ? '<result>{"notes":"N","holdBack":[]}</result>' : '<result>{"unmergedReason":"","checks":[]}</result>' };
   };
   const s = createJobSandbox({ open: async () => { w.creates++; return box; }, now: () => 0, log: () => {} });
   const { runPlan, runMerge } = stationsIn(s);
   assert.deepEqual(await runPlan({ branch: "factory-plan", prompt: "p", signal: signal() }), { notes: "N", holdBack: [] });
-  assert.deepEqual(await runMerge({ branch: "factory-plan", prompt: "p", signal: signal() }), { unmergedReason: "" });
+  assert.deepEqual(await runMerge({ branch: "factory-plan", prompt: "p", signal: signal() }), { unmergedReason: "", checks: [] });
   assert.deepEqual(seen, [{ model: PLAN_MODEL, idleTimeoutSeconds: 30 * 60 }, { model: MERGE_MODEL, idleTimeoutSeconds: 60 * 60 }]);
   assert.equal(w.creates, 1);
 });
