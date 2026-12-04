@@ -40,7 +40,7 @@ BEFORE YOU START
 {{MERGE_FIRST}}
 
 RESULT FORMAT
-When finished, end your final message with exactly one of these inside <result> tags, as JSON (escape newlines in strings).
+When finished, end your final message with exactly one of these inside <result> tags, as JSON (escape newlines in strings, and write `</result>` inside a string as `<\/result>`).
 
 A person reads `summary` and `question` in Linear. Shape them in Markdown:
 - `summary`: the first line is one plain sentence on what changed, with no heading, bullet or bold, because it is also shown on its own. Then **What changed** (bullets), **How I checked** (each command you ran and its result) and **Needs your eyes** (anything unverified or risky, one per bullet; leave the section out when there is nothing). End with everything else folded away: `+++ Details` on its own line, the details, then `+++` on its own line. For example:

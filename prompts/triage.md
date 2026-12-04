@@ -98,7 +98,7 @@ WAVE NOTES
 {{WAVE_NOTES}}
 
 RESULT FORMAT
-When finished, end your final message with exactly one of these inside <result> tags, as JSON (escape newlines in strings).
+When finished, end your final message with exactly one of these inside <result> tags, as JSON (escape newlines in strings, and write `</result>` inside a string as `<\/result>`).
 
 A person reads `questions`, `proposal`, `reason` and `explanation` in Linear, as a short message next to your brief or notes. Shape them in Markdown:
 - `questions`: one line on what is blocked. Then the open questions, numbered, each listing its options, your pick and why. Don't end with a line asking for a reply or pointing to the triage notes: both are added for you.
