@@ -31,6 +31,8 @@ From a clone of this repository:
 2. `npx wrangler login` and approve in the browser.
 3. `npx wrangler deploy`. If it asks you to choose a `workers.dev` subdomain, pick one. It prints the worker's address, `https://hopper.YOURSUBDOMAIN.workers.dev`. Write down `YOURSUBDOMAIN`.
 
+To redeploy on every merge to `main` instead of by hand (optional): in your fork, create a GitHub environment named `production`, add an environment secret `CLOUDFLARE_API_TOKEN` (a Cloudflare API token made from the **Edit Cloudflare Workers** template), and a repository variable `CLOUDFLARE_ACCOUNT_ID` (shown by `npx wrangler whoami`). CI then deploys after the tests pass. Without the variable the deploy job is skipped.
+
 A subdomain you have only just created or changed can take a few minutes before its certificate works. If Linear says it cannot reach the address in the next step, wait and try again.
 
 ## 3. Create the Linear app
