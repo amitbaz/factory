@@ -140,6 +140,22 @@ test("a reply while the ticket is In Progress says the run did not get it and di
   assert.equal(s.dispatches.length, 0);
 });
 
+const PROG = { id: "s2", name: "In Progress", type: "started", position: 1 };
+const REVIEW = { id: "s3", name: "In Review", type: "started", position: 2 };
+test("a reply on a ticket In Review dispatches a run: a finished run left it there", async () => {
+  const s = setup({ issue: { state: REVIEW, team: { states: { nodes: [PROG, REVIEW] } } } });
+  await post(event({ action: "prompted", agentActivity: { signal: null } }), s.deps);
+  assert.equal(s.dispatches.length, 1);
+  assert.equal(s.activities[0].type, "thought");
+});
+
+test("a reply on a ticket In Progress is refused even when the team has In Review", async () => {
+  const s = setup({ issue: { state: PROG, team: { states: { nodes: [PROG, REVIEW] } } } });
+  await post(event({ action: "prompted", agentActivity: { signal: null } }), s.deps);
+  assert.equal(s.activities[0].body, cantStartYet([MISSING.started]));
+  assert.equal(s.dispatches.length, 0);
+});
+
 test("a prompted reply is checked like a created event", async () => {
   const s = setup();
   await post(event({ action: "prompted", agentActivity: { signal: null } }), s.deps);

@@ -194,3 +194,13 @@ A `created` session on a ticket with no delegate now sets the delegate to the ap
 | An @mention on an undelegated ticket delegates it and starts one run | **not tested** |
 | Setting the delegate through the API opens no second session and sends no second `created` webhook (a second one would find the delegate set and could dispatch a second time) | **not tested**. BAZ-157 showed re-delegating a ticket that already has a session started no run, which suggests it does not |
 | `app:assignable` is enough for the app to delegate a ticket to itself | **not tested** |
+
+## A follow-up on a ticket In Review (BAZ-169)
+
+A delegated ticket in the team's In Review state now passes the start conditions, in the worker and again in the Line. The run moves it to In Progress and returns it to In Review however it ends. Other started states are still refused. `leftStartedAfter` now also counts a move into In Review, so a request queued behind a run that delivered is skipped. Covered by unit tests only; not run against Linear.
+
+| Check | Result |
+|---|---|
+| A reply on a ticket In Review with an open PR starts one run that updates that PR, and the ticket ends In Review | **not tested** |
+| Linear's issue history returns `toState { name }`, so a run that finished In Review is seen as an end by `leftStartedAfter` | **not tested** |
+| Two replies sent quickly on a ticket In Review start one run, not two | **not tested** |

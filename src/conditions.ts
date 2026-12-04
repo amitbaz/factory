@@ -1,11 +1,8 @@
-import type { Ticket } from "./linear.ts";
+import { pickStates, type Ticket } from "./linear.ts";
 import { MISSING } from "./voice.ts";
 
 export type Label = { id?: string; name: string; parent: string | null };
-export type Checkable = {
-  delegateId: string | null; stateType: string; labels: Label[];
-  parent: Ticket["parent"]; blockers: Ticket["blockers"];
-};
+export type Checkable = Pick<Ticket, "delegateId" | "state" | "teamStates" | "labels" | "parent" | "blockers">;
 export type Check = { ok: true; repo: string } | { ok: false; missing: string[] };
 
 export const DESIGN_LABEL = "design";
@@ -39,12 +36,22 @@ export function forRepo(labels: Label[], repo: string): boolean {
 
 export const START_STATES = ["triage", "backlog", "unstarted"];
 
+// Only a finished run moves a ticket to In Review, so no run holds it there.
+// Runs work in the first started state; if that is In Review, it is no sign of a finished run.
+function restsInReview(ticket: Pick<Checkable, "state" | "teamStates">): boolean {
+  const { inProgress, inReview } = pickStates(ticket.teamStates);
+  return inReview !== undefined && inReview.id !== inProgress?.id && ticket.state.id === inReview.id;
+}
+
 export function checkConditions(ticket: Checkable, appUserId: string): Check {
   const missing: string[] = [];
   const delegated = ticket.delegateId === appUserId;
+  const { type } = ticket.state;
   if (!delegated) missing.push(MISSING.delegate);
-  if (delegated && ticket.stateType === "started") missing.push(MISSING.started);
-  else if (!START_STATES.includes(ticket.stateType)) missing.push(MISSING.state);
+  if (!restsInReview(ticket)) {
+    if (delegated && type === "started") missing.push(MISSING.started);
+    else if (!START_STATES.includes(type)) missing.push(MISSING.state);
+  }
   const repos = reposOf(ticket.labels);
   if (repos.length === 0) missing.push(MISSING.repoLabel);
   if (repos.length > 1) missing.push(MISSING.oneRepoLabel(repos.length));

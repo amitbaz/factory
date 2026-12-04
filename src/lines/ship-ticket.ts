@@ -57,7 +57,7 @@ export async function shipTicket(
   const [me, ticket, session] = await Promise.all([
     linear.appUserId(), linear.getTicket(issueId), linear.getSession(sessionId),
   ]);
-  const check = checkConditions({ ...ticket, stateType: ticket.state.type }, me);
+  const check = checkConditions(ticket, me);
   // Public log: fixed text only, nothing from the ticket.
   const skip = (why: string) => { deps.log(`skipped: ${why}`); return "skipped" as const; };
   if (!check.ok) return skip("the ticket does not meet the start conditions");

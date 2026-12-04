@@ -219,19 +219,24 @@ export function addEyes(gql: Gql, issueId: string): Promise<void> {
     { issueId, emoji: "eyes" });
 }
 
+// The one rule for the team's In Review state.
+const isInReview = (s: Pick<State, "type" | "name">) => s.type === "started" && s.name.toLowerCase() === "in review";
+
 // Whoever made the move: a person may restore a ticket whose run died.
+// A move into In Review counts too: a run that finished there can't be told from one the request asked for.
 export async function leftStartedAfter(gql: Gql, issueId: string, since: string): Promise<boolean> {
   const { issue } = await gql<{ issue: { history: { nodes: {
     createdAt: string;
-    fromState: { type: string } | null; toState: { type: string } | null;
+    fromState: { type: string } | null; toState: { type: string; name: string } | null;
   }[] } } }>(
     `query($id: String!) { issue(id: $id) { history(first: 50) { nodes {
-      createdAt fromState { type } toState { type }
+      createdAt fromState { type } toState { type name }
     } } } }`,
     { id: issueId },
   );
   return issue.history.nodes.some((h) =>
-    h.fromState?.type === "started" && START_STATES.includes(h.toState?.type ?? "") &&
+    h.fromState?.type === "started" && h.toState !== null &&
+    (START_STATES.includes(h.toState.type) || isInReview(h.toState)) &&
     Date.parse(h.createdAt) > Date.parse(since));
 }
 
@@ -240,7 +245,7 @@ export function pickStates(states: State[]): { inProgress?: State; inReview?: St
   const started = byPos("started");
   return {
     inProgress: started[0],
-    inReview: started.find((s) => s.name.toLowerCase() === "in review"),
+    inReview: started.find(isInReview),
     triaged: byPos("backlog")[0] ?? byPos("unstarted")[0],
   };
 }

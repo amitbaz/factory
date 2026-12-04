@@ -158,6 +158,19 @@ test("leftStartedAfter counts anyone's later move from started to unstarted", as
   assert.equal(await ask({ ...after, fromState: { type: "backlog" }, toState: { type: "started" } }), false);
 });
 
+test("leftStartedAfter counts a later move into In Review: a run finished after the request", async () => {
+  const since = "2026-12-01T10:00:00.000Z";
+  const toReview = (createdAt: string, name = "In Review") =>
+    ({ createdAt, fromState: { type: "started", name: "In Progress" }, toState: { type: "started", name } });
+  const ask = (...nodes: unknown[]) =>
+    leftStartedAfter(fakeGql({ issue: { history: { nodes } } }).gql, "i", since);
+  assert.equal(await ask(toReview("2026-12-01T12:00:00.000Z")), true);
+  assert.equal(await ask(toReview("2026-12-01T12:00:00.000Z", "in review")), true);
+  assert.equal(await ask(toReview("2026-12-01T09:00:00.000Z")), false);
+  // another started state is not the end of a run
+  assert.equal(await ask(toReview("2026-12-01T12:00:00.000Z", "QA")), false);
+});
+
 const issue = {
   id: "i1", identifier: "ENG-1", title: "T", description: "D", url: "u", branchName: "b",
   delegate: { id: "app" },
