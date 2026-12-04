@@ -19,6 +19,13 @@ export function postActivity(gql: Gql, sessionId: string, activity: Activity): P
     });
 }
 
+// A tool use, shown in the session as "action parameter".
+export function postAction(gql: Gql, sessionId: string, action: string, parameter: string): Promise<void> {
+  return mutate(gql, "agentActivityCreate",
+    `mutation($input: AgentActivityCreateInput!) { agentActivityCreate(input: $input) { success } }`,
+    { input: { agentSessionId: sessionId, content: { type: "action", action, parameter } } });
+}
+
 export function addLink(gql: Gql, sessionId: string, label: string, url: string): Promise<void> {
   return mutate(gql, "agentSessionUpdate",
     `mutation($id: String!, $input: AgentSessionUpdateInput!) { agentSessionUpdate(id: $id, input: $input) { success } }`,

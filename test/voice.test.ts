@@ -34,6 +34,8 @@ const samples: Record<string, () => string[]> = {
   started: () => [voice.started({ triageFirst: true }), voice.started({ triageFirst: false })],
   TRIAGED_IMPLEMENTING: () => [voice.TRIAGED_IMPLEMENTING],
   stillWorking: () => [voice.stillWorking(9)],
+  TOOLS_USED: () => [voice.TOOLS_USED],
+  resultEvidence: () => [voice.resultEvidence("triage", true), voice.resultEvidence("implement", false)],
   SPEC_STARTED: () => [voice.SPEC_STARTED],
   building: () => [voice.building([a, b])],
   mergedNext: () => [voice.mergedNext([a], [b]), voice.mergedNext([], [b])],

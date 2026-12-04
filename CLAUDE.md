@@ -22,6 +22,7 @@ There is no build step and no linter. TypeScript runs directly through tsx, so l
 The target repo can be public and ticket text is untrusted. These hold the trust model together:
 
 - **Logs** carry fixed step names and error class names. Throw `SafeError` for a message that may be logged: fixed text or an HTTP status, with nothing from a ticket, agent, token or response body. Sandcastle's output stays muted because it prints the branch name, which contains the ticket title.
+- **Diagnostics** (what an agent did, why its result was unusable) go to the run's Linear session through `src/diagnostics.ts`, redacted with the values from `src/secrets.ts` on the host, and never to the Actions log.
 - **Secrets** enter through `src/secrets.ts`, the first import of both entries. It removes them from `process.env`, because sandcastle forwards env keys that a target's `.sandcastle/.env` names.
 - **The sandbox** receives the repo and `CLAUDE_CODE_OAUTH_TOKEN`. Install commands belong in `sandbox.onSandboxReady` (a host hook would run the target's scripts beside the secrets). `captureSessions: false` and no output retries close a path that copied files out of the sandbox through symlinks.
 - **Prompts** are Markdown in `prompts/`, filled in by `src/prompt.ts` and passed inline. Sandcastle's `promptFile` executes `` !`command` `` text, which a ticket could contain.

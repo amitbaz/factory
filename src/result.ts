@@ -39,3 +39,10 @@ export function extractResult<T>(stdout: string, tag: string, schema: z.ZodType<
     ? `Structured output tag <${tag}> failed schema validation`
     : `Structured output tag <${tag}> contains invalid JSON`);
 }
+
+// What a person needs when extractResult throws: the text the nearest tag enclosed, or, with no tag, the output.
+// Agent output: it goes to the Linear session only, redacted, never into an error or the log.
+export function resultEvidence(stdout: string, tag: string): { matched: boolean; text: string } {
+  const nearest = enclosed(stdout, tag)[0];
+  return nearest === undefined ? { matched: false, text: stdout } : { matched: true, text: nearest };
+}

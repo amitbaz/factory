@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { addLink, getSession, postActivity } from "./agent-session.ts";
+import { codeBlock } from "./diagnostics.ts";
 import type { DispatchPayload } from "./github-app.ts";
 import {
   addEyes, appUserId, clearDelegate, getChildren, getComment, getTicket,
@@ -22,8 +23,7 @@ export async function workflowNote(
   try { patch = await git.workflowPatch(branch); } catch (err) { log("reading the commits", err); return ""; }
   if (patch === null) return "";
   if (patch.length > PATCH_LIMIT) return WORKFLOW_NOTE_TOO_LARGE;
-  const fence = "`".repeat(Math.max(3, ...[...patch.matchAll(/`+/g)].map((m) => m[0].length + 1)));
-  return `${WORKFLOW_NOTE}\n\n${fence}diff\n${patch}\n${fence}`;
+  return `${WORKFLOW_NOTE}\n\n${codeBlock(patch, "diff")}`;
 }
 
 export const payloadSchema = z.object({
