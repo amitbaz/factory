@@ -1,6 +1,6 @@
 // GitHub through the gh CLI: argument arrays, no shell, a minimal env, and the token in env only.
 import { execFile } from "node:child_process";
-import type { E2eGitHub, Run } from "./clients.ts";
+import type { E2eGitHub, WorkflowRun } from "./clients.ts";
 import { LOCK_BRANCH } from "./hold.ts";
 
 export class GhFailed extends Error {
@@ -11,7 +11,7 @@ export class GhFailed extends Error {
 }
 
 type RunRow = { id: number; html_url: string; event: string; status: string; conclusion: string | null };
-const toRun = (r: RunRow): Run => ({ id: r.id, url: r.html_url, event: r.event, status: r.status, conclusion: r.conclusion });
+const toRun = (r: RunRow): WorkflowRun => ({ id: r.id, url: r.html_url, event: r.event, status: r.status, conclusion: r.conclusion });
 
 export function createE2eGitHub(token: string, o: { sleep(ms: number): Promise<void> }): E2eGitHub {
   function gh(args: string[], what: string, input?: object): Promise<string> {
@@ -103,6 +103,10 @@ export function createE2eGitHub(token: string, o: { sleep(ms: number): Promise<v
       await api("PATCH", `repos/${repo}/pulls/${number}`, { state: "closed" });
     },
     deleteBranch: (repo, branch) => gone(api("DELETE", `repos/${repo}/git/refs/heads/${branch}`), [404, 422]),
+    async branches(repo, prefix) {
+      const refs = await api<{ ref: string }[]>("GET", `repos/${repo}/git/matching-refs/heads/${prefix}`);
+      return refs.map((r) => r.ref.replace(/^refs\/heads\//, ""));
+    },
     async runsForSha(repo, sha) {
       const r = await api<{ workflow_runs: RunRow[] }>("GET", `repos/${repo}/actions/runs?head_sha=${sha}&per_page=50`);
       return r.workflow_runs.map(toRun);

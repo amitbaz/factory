@@ -1,8 +1,9 @@
-// What the suite needs from Linear and GitHub. The real clients are in linear.ts and github.ts;
+// What the suite needs from Linear and GitHub. The real clients are in linear-client.ts and github-client.ts;
 // tests inject fakes, as the foreman's tests do.
 import type { Ticket } from "../linear.ts";
 
-export type Run = {
+// A GitHub Actions workflow run: the factory's own, or the target's CI.
+export type WorkflowRun = {
   id: number; url: string; event: string;
   status: string;                // queued, in_progress, completed, ...
   conclusion: string | null;     // success, failure, action_required, ...
@@ -20,14 +21,16 @@ export type E2eGitHub = {
   readLock(repo: string): Promise<Lock | null>;
   deleteLock(repo: string): Promise<void>;
   // The most recent runs started by repository_dispatch, newest first.
-  dispatchRuns(repo: string): Promise<Run[]>;
-  run(repo: string, id: number): Promise<Run>;
+  dispatchRuns(repo: string): Promise<WorkflowRun[]>;
+  run(repo: string, id: number): Promise<WorkflowRun>;
   cancelRun(repo: string, id: number): Promise<void>;
   runLog(repo: string, id: number): Promise<string>;
   openPrs(repo: string): Promise<PullRequest[]>;
   closePr(repo: string, number: number): Promise<void>;
   deleteBranch(repo: string, branch: string): Promise<void>;
-  runsForSha(repo: string, sha: string): Promise<Run[]>;
+  // Branch names that start with the prefix.
+  branches(repo: string, prefix: string): Promise<string[]>;
+  runsForSha(repo: string, sha: string): Promise<WorkflowRun[]>;
 };
 
 // Ids the suite resolves before it touches the target, so missing labels or users fail first.

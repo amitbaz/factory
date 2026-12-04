@@ -23,6 +23,7 @@ function world(o: { author?: string; ci?: string; log?: string; state?: string }
     gh.runs.push({ id: 9, url: "https://github.example/run/9", event: "repository_dispatch", status: "completed", conclusion: "success" });
     gh.prs.push({ number: 3, url: "https://github.example/pr/3", headRef: "eng-1-test", headSha: "sha3", author: o.author ?? config.appBot });
     gh.logs.set(9, o.log ?? GOOD_LOG);
+    for (const b of ["eng-1-test", "eng-1-test-2", "eng-1-testing"]) gh.branches.add(b);
   };
   lin.linear.ticket = async () => ({
     state: STATES.find((s) => s.id === (o.state ?? "review"))!, teamStates: STATES, comments: [BRIEF],
@@ -58,6 +59,8 @@ test("single-ticket: passes on a marked, delegated ticket that ends In Review wi
   assert.deepEqual(w.lin.calls, ["create issue-1 [marker,repo]", "delegate issue-1", "delete issue-1"]);
   assert.ok(w.gh.calls.includes("close #3"));
   assert.ok(w.gh.calls.includes("delete branch eng-1-test"));
+  assert.ok(w.gh.calls.includes("delete branch eng-1-test-2")); // a retry branch with no PR
+  assert.ok(!w.gh.calls.includes("delete branch eng-1-testing")); // another ticket's
   assert.equal(w.gh.caller(), MAIN_CALLER);
 });
 

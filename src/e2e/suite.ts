@@ -1,7 +1,7 @@
 // The harness: checks what it can before touching the target, holds the target, runs the chosen
 // scenarios in order, searches each run's log for the ticket's text, and always cleans up:
 // each scenario's tickets and PRs, then the caller and the lock, also on SIGINT or SIGTERM.
-import type { E2eGitHub, E2eLinear, LinearIds, Run } from "./clients.ts";
+import type { E2eGitHub, E2eLinear, LinearIds, WorkflowRun } from "./clients.ts";
 import { ConfigError, isRef, type E2eConfig } from "./config.ts";
 import { holdTarget, once } from "./hold.ts";
 import { assertNoTicketText } from "./log-checks.ts";
@@ -17,7 +17,7 @@ export type ScenarioContext = {
   trackCleanup(fn: () => Promise<void>): void;
   // What the harness searches the run's log for.
   ticketText(...texts: string[]): void;
-  recordRun(run: Run): void;
+  recordRun(run: WorkflowRun): void;
   recordPr(url: string): void;
   // The recorded run's log, downloaded once.
   runLog(): Promise<string>;
@@ -58,12 +58,6 @@ export async function runSuite(deps: SuiteDeps, opts: { ref: string; only?: stri
   // Labels and users first: a missing one fails before anything on the target changes.
   const ids = await deps.linear.resolve(config);
 
-  const hold = await holdTarget({
-    github, repo: config.targetRepo, callerPath: config.callerPath, ref: opts.ref, restoreRef: config.restoreRef,
-    staleMs: config.lockStaleMs, now: deps.now, note: `suite run at ${new Date(deps.now()).toISOString()} for ${opts.ref}`,
-    log: print,
-  });
-
   const cleanups: (() => Promise<void>)[] = [];
   const drain = async (): Promise<string[]> => {
     const failed: string[] = [];
@@ -72,13 +66,29 @@ export async function runSuite(deps: SuiteDeps, opts: { ref: string; only?: stri
     }
     return failed;
   };
+  // The handlers go up before the caller is pinned, so an interrupt while holding still lets go.
+  const holding = holdTarget({
+    github, repo: config.targetRepo, callerPath: config.callerPath, ref: opts.ref, restoreRef: config.restoreRef,
+    staleMs: config.lockStaleMs, now: deps.now, note: `suite run at ${new Date(deps.now()).toISOString()} for ${opts.ref}`,
+    log: print,
+  });
   const teardown = once(async () => {
-    try { await drain(); } finally { await hold.release(); }
+    try { await drain(); } finally {
+      const hold = await holding.catch(() => null); // a refused or failed hold changed nothing
+      await hold?.release();
+    }
   });
   const off = deps.onInterrupt((signal) => {
     print(`${signal}: cleaning up before exit`);
-    teardown().catch((err) => print(`cleanup failed: ${message(err)}`)).finally(() => deps.exit(130));
+    teardown().catch((err) => print(`cleanup failed: ${message(err)}`))
+      .finally(() => deps.exit(signal === "SIGTERM" ? 143 : 130));
   });
+  try {
+    await holding;
+  } catch (err) {
+    off();
+    throw err;
+  }
 
   const results: ScenarioResult[] = [];
   try {
@@ -103,7 +113,7 @@ export async function runSuite(deps: SuiteDeps, opts: { ref: string; only?: stri
   async function runOne(scenario: Scenario): Promise<ScenarioResult> {
     const result: ScenarioResult = { name: scenario.name, ok: true };
     const texts: string[] = [];
-    let run: Run | undefined;
+    let run: WorkflowRun | undefined;
     let log: Promise<string> | undefined;
     const ctx: ScenarioContext = {
       linear: deps.linear, github, config, ids, ref: opts.ref,

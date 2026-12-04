@@ -23,6 +23,15 @@ test("holdTarget: pins the caller, and release points it back at main and drops 
   assert.deepEqual(gh.calls, ["lock", `write ${CALLER}`, `write ${CALLER}`, "unlock"]);
 });
 
+test("holdTarget: release moves only the pin back, keeping other edits made to the caller meanwhile", async () => {
+  const gh = fakeGitHub();
+  const hold = await holdTarget({ ...opts, github: gh.github, ref: "feature", now: () => 0 });
+  const { sha } = gh.files.get(CALLER)!;
+  gh.files.set(CALLER, { content: `# edited by hand\n${gh.caller()}`, sha });
+  await hold.release();
+  assert.equal(gh.caller(), `# edited by hand\n${MAIN_CALLER}`);
+});
+
 test("holdTarget: a held lock is refused before any change to the target, with how to free it", async () => {
   const gh = fakeGitHub({ lock: { note: "other run", createdAt: 0 } });
   await assert.rejects(holdTarget({ ...opts, github: gh.github, ref: "feature", now: () => 30_000 }),

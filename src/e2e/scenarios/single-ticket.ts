@@ -2,26 +2,23 @@
 // One sandbox (one install), both stations, Result: done, one PR by the App with CI that ran unapproved.
 import { pickStates } from "../../linear.ts";
 import { latestBrief } from "../../stations/triage.ts";
-import { assertLog } from "../log-checks.ts";
+import { assertLog, escapeRegExp } from "../log-checks.ts";
 import type { Scenario, ScenarioContext } from "../suite.ts";
 
 const START_TIMEOUT_MS = 5 * 60_000;
+const CANCEL_TIMEOUT_MS = 5 * 60_000;
 const CI_PASSED = ["success", "skipped", "neutral"];
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // The run pushes to the ticket's branch, or to `<branch>-N` when an earlier PR on it was closed.
-export const onTicketBranch = (ref: string, base: string): boolean => new RegExp(`^${escape(base)}(?:-\\d+)?$`).test(ref);
+export const onTicketBranch = (ref: string, base: string): boolean => new RegExp(`^${escapeRegExp(base)}(?:-\\d+)?$`).test(ref);
 
 // The ticket's PRs are closed and its branches deleted, whether or not the scenario got that far.
 async function closeTicketPrs(ctx: ScenarioContext, base: string) {
   const repo = ctx.config.targetRepo;
-  const branches = new Set([base]);
-  for (const pr of await ctx.github.openPrs(repo)) {
-    if (!onTicketBranch(pr.headRef, base)) continue;
-    await ctx.github.closePr(repo, pr.number);
-    branches.add(pr.headRef);
-  }
-  for (const b of branches) await ctx.github.deleteBranch(repo, b);
+  for (const pr of await ctx.github.openPrs(repo))
+    if (onTicketBranch(pr.headRef, base)) await ctx.github.closePr(repo, pr.number);
+  for (const b of await ctx.github.branches(repo, base))
+    if (onTicketBranch(b, base)) await ctx.github.deleteBranch(repo, b);
 }
 
 export const singleTicket: Scenario = {
@@ -48,8 +45,12 @@ export const singleTicket: Scenario = {
     const started = await ctx.waitFor("the run to start",
       async () => (await github.dispatchRuns(repo)).find((r) => !earlier.has(r.id)), START_TIMEOUT_MS);
     ctx.recordRun(started);
+    // A cancel is asynchronous: wait for the run to end, so it cannot push or open a PR after cleanup.
     ctx.trackCleanup(async () => {
-      if ((await github.run(repo, started.id)).status !== "completed") await github.cancelRun(repo, started.id);
+      if ((await github.run(repo, started.id)).status === "completed") return;
+      await github.cancelRun(repo, started.id);
+      await ctx.waitFor("the cancelled run to end", async () =>
+        (await github.run(repo, started.id)).status === "completed" ? true : undefined, CANCEL_TIMEOUT_MS);
     });
     ctx.log(`run started: ${started.url}`);
     const run = await ctx.waitFor("the run to finish", async () => {
@@ -71,9 +72,14 @@ export const singleTicket: Scenario = {
     if (pr) {
       ctx.recordPr(pr.url);
       if (pr.author !== config.appBot) problems.push(`PR author is ${pr.author}, not ${config.appBot}`);
+      // Done when every CI run has finished and no new one showed up since the last look.
+      let seen = "";
       const ci = await ctx.waitFor("the PR's CI to finish", async () => {
         const runs = (await github.runsForSha(repo, pr.headSha)).filter((r) => r.event !== "repository_dispatch");
-        return runs.length > 0 && runs.every((r) => r.status === "completed") ? runs : undefined;
+        const ids = runs.map((r) => r.id).sort().join(",");
+        const settled = runs.length > 0 && runs.every((r) => r.status === "completed") && ids === seen;
+        seen = ids;
+        return settled ? runs : undefined;
       }, config.ciTimeoutMs);
       if (ci.some((r) => r.conclusion === "action_required")) problems.push("the PR's CI waited for approval");
       const bad = ci.filter((r) => !CI_PASSED.includes(r.conclusion ?? "")).map((r) => `${r.url} (${r.conclusion})`);

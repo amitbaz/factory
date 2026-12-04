@@ -91,6 +91,23 @@ test("runSuite: SIGINT mid-scenario cleans up, restores the caller and exits 130
   assert.ok(gh.calls.includes("close #7"));
 });
 
+test("runSuite: SIGTERM exits 143; an interrupt while the caller is being pinned still lets go of the target", async () => {
+  const t = deps([scenario({ end: "hang" })]);
+  let pinned: (() => void) | undefined;
+  const read = gh.github.readFile;
+  // Hold the pin step open, interrupt there, then let it finish.
+  gh.github.readFile = async (r, p) => { await new Promise<void>((res) => { pinned = res; }); gh.github.readFile = read; return read(r, p); };
+  void runSuite(t.d, { ref: "feature" });
+  for (let i = 0; i < 20 && !pinned; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(t.interrupts.length, 1);
+  t.interrupts[0]("SIGTERM");
+  pinned!();
+  for (let i = 0; i < 50 && t.exits.length === 0; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(t.exits, [143]);
+  assert.equal(gh.caller(), MAIN_CALLER);
+  assert.equal(gh.locked(), false);
+});
+
 test("runSuite: a run log containing the ticket's title fails the scenario", async () => {
   const t = deps([scenario({ log: `creating the sandbox took 1.0s\n${TITLE}\nResult: done` })]);
   const r = await runSuite(t.d, { ref: "feature" });

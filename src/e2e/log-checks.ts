@@ -1,12 +1,12 @@
-// Checks on a Hopper run's Actions log, as `gh run view --log` prints it: each line may carry
+// Checks on a factory run's Actions log, as `gh run view --log` prints it: each line may carry
 // a job, step and timestamp prefix, so a line is matched on its end. Pure: no services.
 
 export class LogCheckFailed extends Error {
   override name = "LogCheckFailed";
 }
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const timing = (step: string) => new RegExp(`(?:^|\\s)${escape(step)} took \\d+(?:\\.\\d+)?s\\s*$`);
+export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const timing = (step: string) => new RegExp(`(?:^|\\s)${escapeRegExp(step)} took \\d+(?:\\.\\d+)?s\\s*$`);
 const RESULT = /(?:^|\s)Result: (\S+)\s*$/;
 
 // Only "creating the sandbox" counts as an install: "switching stations" and "closing the sandbox" are timed too.

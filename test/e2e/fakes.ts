@@ -1,5 +1,5 @@
 // In-memory Linear and GitHub for the harness tests.
-import type { E2eGitHub, E2eLinear, PullRequest, Run } from "../../src/e2e/clients.ts";
+import type { E2eGitHub, E2eLinear, PullRequest, WorkflowRun } from "../../src/e2e/clients.ts";
 import { loadConfig } from "../../src/e2e/config.ts";
 import type { Ticket } from "../../src/linear.ts";
 
@@ -22,7 +22,8 @@ export function fakeGitHub(o: { lock?: { note: string; createdAt: number } } = {
   let lock = o.lock ?? null;
   let n = 0;
   const prs: PullRequest[] = [];
-  const runs: Run[] = [];
+  const runs: WorkflowRun[] = [];
+  const branches = new Set<string>();
   const logs = new Map<number, string>();
   const github: E2eGitHub = {
     async readFile(_r, path) { return files.get(path) ?? null; },
@@ -45,11 +46,12 @@ export function fakeGitHub(o: { lock?: { note: string; createdAt: number } } = {
     async runLog(_r, id) { return logs.get(id) ?? ""; },
     async openPrs() { return prs; },
     async closePr(_r, number) { calls.push(`close #${number}`); prs.splice(prs.findIndex((p) => p.number === number), 1); },
-    async deleteBranch(_r, branch) { calls.push(`delete branch ${branch}`); },
+    async deleteBranch(_r, branch) { calls.push(`delete branch ${branch}`); branches.delete(branch); },
+    async branches(_r, prefix) { return [...branches].filter((b) => b.startsWith(prefix)); },
     async runsForSha() { return []; },
   };
   return {
-    github, calls, files, prs, runs, logs,
+    github, calls, files, prs, runs, logs, branches,
     caller: () => files.get(CALLER)!.content,
     locked: () => lock !== null,
   };

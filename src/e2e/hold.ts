@@ -52,8 +52,9 @@ export async function holdTarget(o: {
   const release = once(async () => {
     try {
       if (original === null) return;
+      // Only the pin moves back: anything else changed in the caller meanwhile stays.
       const current = await github.readFile(repo, o.callerPath);
-      const restored = pinCaller(original, o.restoreRef);
+      const restored = pinCaller(current && pinOf(current.content) !== null ? current.content : original, o.restoreRef);
       if (current && current.content !== restored) {
         await github.writeFile(repo, o.callerPath, restored, current.sha, `e2e: point the caller back at ${o.restoreRef}`);
         o.log(`caller on ${repo} points at ${o.restoreRef} again`);
