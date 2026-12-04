@@ -36,15 +36,14 @@ test("resultSchema accepts both shapes", () => {
   assert.ok(resultSchema.safeParse(done).success);
   assert.ok(resultSchema.safeParse({ status: "blocked", question: "Q?" }).success);
 });
-test("resultSchema: a done result needs checks", () => {
-  assert.ok(!resultSchema.safeParse({ status: "done", summary: "S" }).success);
-  assert.ok(resultSchema.safeParse({ status: "done", summary: "S", checks: [] }).success);
+test("resultSchema: a done result without checks still parses, with none", () => {
+  assert.deepEqual(resultSchema.parse({ status: "done", summary: "S" }), { status: "done", summary: "S", checks: [] });
+  assert.ok(!resultSchema.safeParse({ status: "done", summary: "S", checks: [{ command: "" }] }).success);
 });
 test("resultSchema rejects empty strings and unknown status", () => {
   assert.ok(!resultSchema.safeParse({ ...done, summary: "" }).success);
   assert.ok(!resultSchema.safeParse({ status: "blocked", question: "" }).success);
   assert.ok(!resultSchema.safeParse({ status: "other", question: "Q?" }).success);
-  assert.ok(!resultSchema.safeParse({ status: "done", summary: "S" }).success);
 });
 
 type Seen = Record<string, { exists: boolean; pr: Pr | null }>;

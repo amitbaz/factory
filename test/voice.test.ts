@@ -56,9 +56,10 @@ const samples: Record<string, () => string[]> = {
   TRIAGE_WONTFIX_HEAD: () => Object.values(voice.TRIAGE_WONTFIX_HEAD),
   PROPOSAL_FALLBACK: () => [voice.PROPOSAL_FALLBACK],
   REVIEW_SAID: () => [voice.REVIEW_SAID.approved(1), voice.REVIEW_SAID.approved(2), voice.REVIEW_SAID.open(1), voice.REVIEW_SAID.open(3),
-    voice.REVIEW_SAID.notRun, voice.REVIEW_SAID.question],
+    voice.REVIEW_SAID.notRun, voice.REVIEW_SAID.notRunOutOfTime, voice.REVIEW_SAID.outOfTime, voice.REVIEW_SAID.unchecked,
+    voice.REVIEW_SAID.question],
   evidenceLines: () => [voice.evidenceLines(checks), voice.evidenceLines([])],
-  reviewLines: () => [approved, open, notRun].map(voice.reviewLines),
+  reviewLines: () => [approved, open, notRun, lateOpen, lateNotRun, unchecked].map(voice.reviewLines),
   reviewMarkdown: () => [voice.reviewMarkdown(open)],
   withReview: () => [voice.withReview("Did it.", approved)],
   recordMarkdown: () => [voice.recordMarkdown(open, checks)],
@@ -72,6 +73,9 @@ const finding = { blocking: true, axis: "brief" as const, where: "src/a.ts:3", t
 const approved: ReviewEnd = { status: "approved", rounds: 1, open: [], notes: [] };
 const open: ReviewEnd = { status: "open", rounds: 3, open: [finding], notes: [], question: "Which one?" };
 const notRun: ReviewEnd = { status: "not-run", rounds: 0, open: [], notes: [] };
+const lateOpen: ReviewEnd = { status: "open", rounds: 1, open: [finding], notes: [], outOfTime: true };
+const lateNotRun: ReviewEnd = { ...notRun, outOfTime: true };
+const unchecked: ReviewEnd = { status: "open", rounds: 1, open: [finding], notes: [], unchecked: true };
 const checks = [{ command: "npm test", result: "41 passed" }];
 
 const NEVER = ["great question", "i hope this helps", "sorry", "apolog", "happy to help", "as an ai"];
@@ -158,4 +162,23 @@ test("reviewLines with a question puts the question last", () => {
 
 test("recordMarkdown is the review, then the checks", () => {
   assert.equal(voice.recordMarkdown(approved, checks), `${voice.reviewMarkdown(approved)}\n\n**Checks**\n- \`npm test\`: 41 passed`);
+});
+
+test("the review's words hold in a PR and in a spec ticket's comment, where no PR exists yet", () => {
+  for (const s of samples.REVIEW_SAID!()) {
+    assert.ok(!/pull request/i.test(s), s);
+    assert.ok(!s.startsWith("Review:"), s); // a "Review" heading already precedes it
+  }
+  assert.ok(!voice.reviewMarkdown(open).includes("**Review**\nReview"));
+});
+
+test("reviewLines says when time ran out", () => {
+  assert.ok(voice.reviewLines(lateOpen).includes(`Missing 404.\n\n${voice.REVIEW_SAID.outOfTime}`));
+  assert.equal(voice.reviewLines(lateNotRun), voice.REVIEW_SAID.notRunOutOfTime);
+  assert.ok(!voice.reviewLines(open).includes(voice.REVIEW_SAID.outOfTime));
+});
+
+test("reviewLines says when the last fix round's commits went unchecked", () => {
+  assert.ok(voice.reviewLines(unchecked).endsWith(`\n\n${voice.REVIEW_SAID.unchecked}`));
+  assert.ok(!voice.reviewLines(open).includes(voice.REVIEW_SAID.unchecked));
 });

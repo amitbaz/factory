@@ -6,7 +6,7 @@ export const checkSchema = z.object({ command: z.string().min(1), result: z.stri
 export type Check = z.infer<typeof checkSchema>;
 
 export const resultSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("done"), summary: z.string().min(1), checks: z.array(checkSchema) }),
+  z.object({ status: z.literal("done"), summary: z.string().min(1), checks: z.array(checkSchema).default([]) }),
   z.object({ status: z.literal("blocked"), question: z.string().min(1) }),
 ]);
 

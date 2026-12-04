@@ -16,8 +16,10 @@ export const reviewSchema = z.object({ findings: z.array(findingSchema) });
 export type ReviewResult = z.infer<typeof reviewSchema>;
 
 // How a review loop ended. `rounds` counts the reviews that ran; `open` holds the blocking findings left.
+// `outOfTime`: the deadline skipped a review or fix round. `unchecked`: a fix round that failed or asked left commits.
 export type ReviewEnd = {
   status: "approved" | "open" | "not-run"; rounds: number; open: Finding[]; notes: Finding[]; question?: string;
+  outOfTime?: true; unchecked?: true;
 };
 
 // The review station: a read-only agent looks at the diff over `range` on the ticket's branch.

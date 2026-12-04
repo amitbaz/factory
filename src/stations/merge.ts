@@ -6,7 +6,7 @@ import { buildMergePrompt, type MergeItem } from "../prompt.ts";
 export const MERGE_MODEL = "claude-opus-5-5";
 export const MERGE_TIMEOUT_MS = 60 * 60_000;
 
-export const mergeSchema = z.object({ unmergedReason: z.string(), checks: z.array(checkSchema) });
+export const mergeSchema = z.object({ unmergedReason: z.string(), checks: z.array(checkSchema).default([]) });
 export type MergeResult = z.infer<typeof mergeSchema>;
 
 export async function merge(

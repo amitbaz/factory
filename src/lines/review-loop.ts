@@ -6,7 +6,7 @@ import type { PromptExtra } from "../prompt.ts";
 import { FIX_TIMEOUT_MS, countWork, fix, implement, type Work } from "../stations/implement.ts";
 import { MAX_REVIEWS, REVIEW_TIMEOUT_MS, review, type Finding, type ReviewEnd, type ReviewResult } from "../stations/review.ts";
 
-export const STEP_BUDGET_MS = 340 * 60_000;
+export const STEP_BUDGET_MS = 330 * 60_000; // 10 minutes inside the 340-minute step timeout: it counts from Line start
 export const PR_RESERVE_MS = 20 * 60_000; // kept back from the deadline for the PR station
 
 type Result = z.infer<typeof resultSchema>;
@@ -37,12 +37,11 @@ export async function buildAndReview(
   let rounds = 0;
   let earlier: Finding[] = [];
 
-  const finish = async (status: ReviewEnd["status"], open: Finding[], base: string | null, question?: string): Promise<Built> => {
+  type More = Pick<ReviewEnd, "question" | "outOfTime" | "unchecked">;
+  const finish = async (status: ReviewEnd["status"], open: Finding[], base: string | null, more: More = {}): Promise<Built> => {
     await countWork(git, work, o.base, kit.log);
     work.result = latest;
-    const end: ReviewEnd = { status, rounds, open, notes };
-    if (question !== undefined) end.question = question;
-    return { work, review: end, checks: latest.checks, base };
+    return { work, review: { status, rounds, open, notes, ...more }, checks: latest.checks, base };
   };
   // Without this answer a PR could be opened against the person's wish, so it counts as an error.
   const stopped = async () => {
@@ -60,8 +59,11 @@ export async function buildAndReview(
   }
   let from = base;
   for (let round = 1; ; round++) {
-    const gaveUp = () => finish(round === 1 ? "not-run" : "open", earlier, base);
-    if (o.now() + REVIEW_TIMEOUT_MS + PR_RESERVE_MS > o.deadline) return gaveUp();
+    const gaveUp = (more: More = {}) => finish(round === 1 ? "not-run" : "open", earlier, base, more);
+    if (o.now() + REVIEW_TIMEOUT_MS + PR_RESERVE_MS > o.deadline) {
+      kit.log("no time for the review");
+      return gaveUp({ outOfTime: true });
+    }
     const found = await review(ticket, kit, deps, {
       branch, range: { base: from, head }, claims: { summary: latest.summary, checks: latest.checks }, earlier,
       extra: o.extra, limitMs: REVIEW_TIMEOUT_MS,
@@ -72,18 +74,28 @@ export async function buildAndReview(
     const blocking = found.findings.filter((f) => f.blocking);
     if (blocking.length === 0) return finish("approved", [], base);
     if (round === MAX_REVIEWS) return finish("open", blocking, base);
-    if (o.now() + FIX_TIMEOUT_MS + REVIEW_TIMEOUT_MS + PR_RESERVE_MS > o.deadline) return finish("open", blocking, base);
+    if (o.now() + FIX_TIMEOUT_MS + REVIEW_TIMEOUT_MS + PR_RESERVE_MS > o.deadline) {
+      kit.log("no time for a fix round");
+      return finish("open", blocking, base, { outOfTime: true });
+    }
     let fixed: Result | undefined;
     try {
       fixed = await fix(ticket, kit, deps, { branch, findings: blocking, extra: o.extra, limitMs: FIX_TIMEOUT_MS });
     } catch (err) { kit.log("the fix round", err); }
     // A stop aborts the agent, so a failed fix round may be a stop and is checked like any other.
-    if (await stopped() || !fixed) return finish("open", blocking, base);
-    if (fixed.status === "blocked") return finish("open", blocking, base, fixed.question);
+    if (await stopped()) return finish("open", blocking, base);
+    if (!fixed || fixed.status === "blocked") {
+      // Commits it made before failing or asking are delivered, but nothing checked or reviewed them.
+      let moved = true;
+      try { moved = await git.head(branch) !== head; } catch (err) { kit.log("the fix round", err); }
+      return finish("open", blocking, base, {
+        ...(fixed && { question: fixed.question }), ...(moved && { unchecked: true as const }),
+      });
+    }
+    latest = fixed; // done: its summary covers the whole branch, including why it left a finding as it was
     let next: string;
     try { next = await git.head(branch); } catch (err) { kit.log("the fix round", err); return finish("open", blocking, base); }
     if (next === head) return finish("open", blocking, base);
-    latest = fixed;
     from = head;
     head = next;
     earlier = blocking;

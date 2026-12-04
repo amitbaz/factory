@@ -17,7 +17,7 @@ test("ticketPrBody: every section in order, code-owned parts verbatim", () => {
   const at = ["## Summary", "## Decisions", "## Evidence", "## Merge danger", "## Review"].map((h) => body.indexOf(h));
   assert.ok(at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1])));
   assert.ok(body.includes("- `npm test`: 41 passed"));
-  assert.ok(body.includes("Review: passed after 2 rounds."));
+  assert.ok(body.includes("Passed after 2 rounds."));
   assert.ok(body.includes("<details><summary>Non-blocking notes (1)</summary>"));
   assert.ok(body.includes("- `src/b.ts:9`: Rename this."));
   assert.ok(body.endsWith("Closes ABC-1"));
@@ -46,14 +46,14 @@ test("ticketPrBody: open findings are listed under Review", () => {
 });
 
 const tickets = [
-  { identifier: "ABC-2", title: "First", summary: "Did first.\n\n+++ D\nx\n+++", record: "**Review**\nReview: passed on the first round." },
+  { identifier: "ABC-2", title: "First", summary: "Did first.\n\n+++ D\nx\n+++", record: "**Review**\nPassed on the first round." },
   { identifier: "ABC-3", title: "Second", summary: "Did second.", record: "**Review**\nr2" },
 ];
 
 test("specPrBody: one block per ticket with its record, merge checks under Evidence, Closes lists all", () => {
   const { title, body } = specPrBody({ text, spec: { identifier: "ABC-1", title: "Spec" }, tickets, mergeChecks: checks });
   assert.equal(title, "Add X");
-  assert.ok(body.includes("## Tickets\n\n### ABC-2: First\n\nDid first.\n\n**Review**\nReview: passed on the first round.\n\n### ABC-3: Second"));
+  assert.ok(body.includes("## Tickets\n\n### ABC-2: First\n\nDid first.\n\n**Review**\nPassed on the first round.\n\n### ABC-3: Second"));
   assert.ok(body.includes("## Evidence\n\nAfter merging:\n- `npm test`: 41 passed"));
   assert.ok(body.endsWith("Closes ABC-1, ABC-2, ABC-3"));
 });

@@ -23,6 +23,7 @@ type Result = typeof BUILT | typeof FIXED2 | { status: "blocked"; question: stri
 const LOG_STEPS = new Set([
   "running the agent", "the run", "checking Linear", "counting commits", "finding the review base",
   "running the reviewer", "the review", "the reviewer moved the branch", "running a fix round", "the fix round",
+  "no time for the review", "no time for a fix round",
 ]);
 
 function world(o: {
@@ -56,8 +57,8 @@ function world(o: {
       prompts.push(prompt);
       clock.t += o.fixMs ?? 0;
       const next = fixes.shift();
+      if (o.fixMoves ?? !(next instanceof Error)) tip++; // a fix round that throws commits nothing unless told to
       if (next instanceof Error) throw next;
-      if (o.fixMoves ?? true) tip++;
       return next ?? FIXED;
     },
     runReview: async ({ prompt }) => {
@@ -74,7 +75,7 @@ function world(o: {
 }
 
 test("the limits", () => {
-  assert.equal(STEP_BUDGET_MS, 340 * 60_000);
+  assert.equal(STEP_BUDGET_MS, 330 * 60_000);
   assert.equal(PR_RESERVE_MS, 20 * 60_000);
 });
 
@@ -155,16 +156,17 @@ test("a re-review fails: open with the earlier findings", async () => {
   assert.equal(built.work.result, FIXED); // the fix still moved the branch
 });
 
-test("a fix round that moves nothing ends open without a re-review", async () => {
+test("a fix round that moves nothing ends open without a re-review, keeping the implementer's reasons", async () => {
   const w = world({ reviews: [{ findings: [F1] }], fixMoves: false });
   const built = await w.run();
   assert.deepEqual(built.review, { status: "open", rounds: 1, open: [F1], notes: [] });
   assert.deepEqual(w.calls, ["implement", "review", "fix"]);
-  assert.equal(built.work.result, BUILT);
+  assert.equal(built.work.result, FIXED); // its summary says why the code stayed as it was
+  assert.deepEqual(built.checks, FIXED.checks);
 });
 
 test("the implementer is blocked in a fix round: open, with the question", async () => {
-  const w = world({ reviews: [{ findings: [F1] }], fixes: [{ status: "blocked", question: "Which status?" }] });
+  const w = world({ reviews: [{ findings: [F1] }], fixes: [{ status: "blocked", question: "Which status?" }], fixMoves: false });
   const built = await w.run();
   assert.deepEqual(built.review, { status: "open", rounds: 1, open: [F1], notes: [], question: "Which status?" });
   assert.deepEqual(w.calls, ["implement", "review", "fix"]);
@@ -184,11 +186,30 @@ test("a fix round throws: open, the work is kept, logs a fixed step", async () =
   assert.equal(built.work.newCommits, 1);
 });
 
-test("not enough time for the first review: not-run", async () => {
+test("blocked in a fix round after committing: open, with the question, marked unchecked", async () => {
+  const w = world({ reviews: [{ findings: [F1] }], fixes: [{ status: "blocked", question: "Which status?" }] });
+  const built = await w.run();
+  assert.deepEqual(built.review, { status: "open", rounds: 1, open: [F1], notes: [], question: "Which status?", unchecked: true });
+  assert.deepEqual(w.calls, ["implement", "review", "fix"]);
+  assert.equal(built.work.result, BUILT);
+  assert.equal(built.work.newCommits, 2); // the fix round's commit is still delivered
+});
+
+test("a fix round that commits and then throws: open, marked unchecked", async () => {
+  const w = world({ reviews: [{ findings: [F1] }], fixes: [new Error("timeout")], fixMoves: true });
+  const built = await w.run();
+  assert.deepEqual(built.review, { status: "open", rounds: 1, open: [F1], notes: [], unchecked: true });
+  assert.deepEqual(w.logs, ["running the agent", "running the reviewer", "running a fix round", "the fix round"]);
+  assert.equal(built.work.result, BUILT);
+  assert.equal(built.work.newCommits, 2);
+});
+
+test("not enough time for the first review: not-run, out of time", async () => {
   const w = world({ deadline: REVIEW_TIMEOUT_MS + PR_RESERVE_MS - 1 });
   const built = await w.run();
-  assert.deepEqual(built.review, { status: "not-run", rounds: 0, open: [], notes: [] });
+  assert.deepEqual(built.review, { status: "not-run", rounds: 0, open: [], notes: [], outOfTime: true });
   assert.deepEqual(w.calls, ["implement"]);
+  assert.deepEqual(w.logs, ["running the agent", "no time for the review"]);
   assert.equal(built.base, BASE); // found, so the PR range still has a base
   assert.equal(built.work.result, BUILT);
 });
@@ -196,14 +217,16 @@ test("not enough time for the first review: not-run", async () => {
 test("not enough time for a fix round: open after the review", async () => {
   const w = world({ reviews: [{ findings: [F1] }], deadline: FIX_TIMEOUT_MS + REVIEW_TIMEOUT_MS + PR_RESERVE_MS - 1 });
   const built = await w.run();
-  assert.deepEqual(built.review, { status: "open", rounds: 1, open: [F1], notes: [] });
+  assert.deepEqual(built.review, { status: "open", rounds: 1, open: [F1], notes: [], outOfTime: true });
   assert.deepEqual(w.calls, ["implement", "review"]);
+  assert.deepEqual(w.logs, ["running the agent", "running the reviewer", "no time for a fix round"]);
 });
 
 test("not enough time for a re-review: open with the earlier findings", async () => {
   const w = world({ reviews: [{ findings: [F1] }], fixMs: STEP_BUDGET_MS - REVIEW_TIMEOUT_MS }); // the fix round runs long
   const built = await w.run();
-  assert.deepEqual(built.review, { status: "open", rounds: 1, open: [F1], notes: [] });
+  assert.deepEqual(built.review, { status: "open", rounds: 1, open: [F1], notes: [], outOfTime: true });
+  assert.equal(w.logs.at(-1), "no time for the review");
   assert.deepEqual(w.calls, ["implement", "review", "fix"]);
   assert.equal(built.work.result, FIXED);
 });

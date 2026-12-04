@@ -280,7 +280,7 @@ test("done: review, PR writer, push, PR, In Review, response with the PR URL", a
   const [{ title, body }] = t.w.prArgs;
   assert.equal(title, "Title");
   assert.ok(body.startsWith("Why."), body);
-  assert.ok(body.includes("Review: passed on the first round."), body);
+  assert.ok(body.includes("Passed on the first round."), body);
   assert.ok(body.includes("Closes ABC-1"), body);
   // The writer sees the reviewed range and the brief.
   assert.equal(t.w.prInput?.branch, BRANCH);
@@ -350,15 +350,15 @@ test("the PR writer fails: still done, fallback body with Evidence and Review", 
   assert.equal(title, "Add it");
   assert.ok(body.startsWith("Summary."), body);
   assert.ok(body.includes("## Evidence\n\n- `npm test`: passed"), body);
-  assert.ok(body.includes("## Review\n\nReview: passed on the first round."), body);
+  assert.ok(body.includes("## Review\n\nPassed on the first round."), body);
   assert.ok(body.endsWith("Closes ABC-1"), body);
   assert.ok(t.logs.includes("the PR writer"));
 });
 
 test("the PR writer gets only the time left before the deadline", async () => {
   const t = world();
-  // The review ends 330 minutes into the run's 340, so the writer gets 10, not its own 15.
-  t.w.review = async () => { t.w.time = T0 + 330 * MIN; return { findings: [] }; };
+  // The review ends 320 minutes into the run's 330-minute budget, so the writer gets 10, not its own 15.
+  t.w.review = async () => { t.w.time = T0 + 320 * MIN; return { findings: [] }; };
   t.deps.runPr = async ({ signal }) => {
     t.w.agentSignal = signal;
     t.w.calls.push("write-pr");
@@ -367,12 +367,24 @@ test("the PR writer gets only the time left before the deadline", async () => {
     return t.w.untilAborted(MIN);
   };
   assert.equal(await t.run(), "done");
+  assert.ok(t.calls.includes("write-pr"));
   assert.equal(t.w.prArgs[0].title, "Add it");
   // Past the deadline the writer does not run at all.
   const late = world();
-  late.w.review = async () => { late.w.time = T0 + 340 * MIN; return { findings: [] }; };
+  late.w.review = async () => { late.w.time = T0 + 330 * MIN; return { findings: [] }; };
   assert.equal(await late.run(), "done");
   assert.deepEqual(late.calls, [...START, "review", `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
+});
+
+test("no time left for the review: the PR still opens and says why, under a fixed log step", async () => {
+  const t = world();
+  t.w.agent = async () => { t.w.time = T0 + 290 * MIN; return doneResult; }; // implement leaves 40 of the 330 minutes
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.calls, [...START, "write-pr", `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
+  assert.ok(t.w.prArgs[0].body.includes(`## Review\n\n${REVIEW_SAID.notRunOutOfTime}`), t.w.prArgs[0].body);
+  assert.ok(t.last().body.includes(REVIEW_SAID.notRunOutOfTime), t.last().body);
+  assert.ok(t.logs.includes("no time for the review"));
+  fixedLogs(t);
 });
 
 test("no review base, a head that cannot be read, or one that is not a SHA: no PR writer, fallback body, still done", async () => {
@@ -827,7 +839,7 @@ const untriaged = (t: ReturnType<typeof world>) => {
 };
 const TRIAGE_START = ["save:false", "eyes", "state:prog", "link", "thought", "prepare:factory-triage", "triage"];
 const STEPS = new Set(["::group::Triage", "::group::Implement and review", "::group::Pull request", "::endgroup::", "running triage", "running the agent",
-  "running the reviewer", "running the PR writer", "the PR writer moved the branch", "the run", "pushing", "opening the pull request", "posting the triage comment", "removing the design label"]);
+  "running the reviewer", "no time for the review", "no time for a fix round", "running the PR writer", "the PR writer moved the branch", "the run", "pushing", "opening the pull request", "posting the triage comment", "removing the design label"]);
 const fixedLogs = (t: ReturnType<typeof world>) => { for (const l of t.logs) assert.ok(STEPS.has(l), `unexpected log: ${l}`); };
 const notImplemented = (t: ReturnType<typeof world>) => {
   for (const c of ["agent", `prepare:${BRANCH}`]) assert.ok(!t.calls.includes(c), c);

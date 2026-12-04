@@ -177,13 +177,16 @@ export const TRIAGE_WONTFIX_HEAD: Record<WontfixWhy, string> = {
 // The proposal of a design-labelled ticket whose brief has no **Summary:** line. closing() adds where the proposal is.
 export const PROPOSAL_FALLBACK = "The ticket has the design label, so I wrote up a design instead of building it.";
 
-// The review, as a person reads it in the PR and in a spec ticket's comment.
+// The review, as a person reads it under a "Review" heading: in the PR, and in a spec ticket's comment before any PR exists.
 
 export const REVIEW_SAID = {
-  approved: (rounds: number) => rounds === 1 ? "Review: passed on the first round." : `Review: passed after ${rounds} rounds.`,
+  approved: (rounds: number) => rounds === 1 ? "Passed on the first round." : `Passed after ${rounds} rounds.`,
   open: (rounds: number) =>
-    `Review: still had blocking findings after ${rounds} ${rounds === 1 ? "round" : "rounds"}. I opened the pull request anyway, so please check these:`,
-  notRun: "Review: the automated review didn't run, so nobody but you has reviewed this change.",
+    `Blocking findings were still open after ${rounds} ${rounds === 1 ? "round" : "rounds"}. Please check these:`,
+  notRun: "The automated review didn't run, so nobody but you has reviewed this change.",
+  notRunOutOfTime: "The automated review didn't run because the run reached its time limit, so nobody but you has reviewed this change.",
+  outOfTime: "I ran out of time for another review round.",
+  unchecked: "The last fix round didn't finish. Its commits are on the branch, unchecked and unreviewed.",
   question: "I stopped fixing the review findings because I need your call on this:",
 };
 
@@ -193,9 +196,14 @@ export const evidenceLines = (checks: Check[]): string =>
 
 export function reviewLines(r: ReviewEnd): string {
   const said = r.status === "approved" ? REVIEW_SAID.approved(r.rounds)
-    : r.status === "open" ? REVIEW_SAID.open(r.rounds) : REVIEW_SAID.notRun;
+    : r.status === "open" ? REVIEW_SAID.open(r.rounds) : r.outOfTime ? REVIEW_SAID.notRunOutOfTime : REVIEW_SAID.notRun;
   const lines = [said, ...r.open.map((f) => `- \`${f.where}\`: ${f.text}`)].join("\n");
-  return r.question ? paragraphs(lines, REVIEW_SAID.question, r.question) : lines;
+  return paragraphs(
+    lines,
+    r.status === "open" && r.outOfTime ? REVIEW_SAID.outOfTime : "",
+    r.unchecked ? REVIEW_SAID.unchecked : "",
+    ...(r.question ? [REVIEW_SAID.question, r.question] : []),
+  );
 }
 
 export const reviewMarkdown = (r: ReviewEnd): string => `**Review**\n${reviewLines(r)}`;

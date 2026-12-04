@@ -33,9 +33,10 @@ test("merge station: builds safe merge prompt, runs on target branch, and valida
   assert.ok(seenPrompt.includes("report them as `checks`"));
 });
 
-test("merge station: a result without checks is rejected", async () => {
+test("merge station: a result without checks parses with none", async () => {
   const kit = { log: () => {}, watch: async <T>(branch: string, prompt: string, _ms: number, agent: (a: { branch: string; prompt: string; signal: AbortSignal }) => Promise<T>) =>
     agent({ branch, prompt, signal: new AbortController().signal }) };
-  await assert.rejects(merge([{ branch: "amy/spec-2", identifier: "SPEC-2", id: "5f0c7a52-6f0e-4c6e-9b8b-0d7f0b8f1a02" }], "amy/spec-1", kit,
-    { runMerge: async () => ({ unmergedReason: "" }) as never }));
+  const res = await merge([{ branch: "amy/spec-2", identifier: "SPEC-2", id: "5f0c7a52-6f0e-4c6e-9b8b-0d7f0b8f1a02" }], "amy/spec-1", kit,
+    { runMerge: async () => ({ unmergedReason: "" }) as never });
+  assert.deepEqual(res, { unmergedReason: "", checks: [] });
 });
