@@ -229,3 +229,15 @@ A run posts its agents' tool names to its Linear session as `Used tools` action 
 | sandcastle 0.16.1 sends every raw stream-json line, a subagent's included, to `onAgentStreamEvent` in file logging mode | **not tested**; read from its code |
 | A long run's session stays readable at one action a minute | **not tested** |
 | BAZ-173's triage failure was a `<result>` in earlier prose | **not confirmed**: the run kept no agent output. Re-running it would show the evidence in the session |
+
+## Review loop and PR station
+
+Implement is followed by a read-only review station and up to two fix rounds (three reviews), then a PR station writes the pull request's judgement parts while code assembles the rest. Spec tickets carry their review and checks to the spec's PR in their built comment. Covered by unit tests only; not run against real services.
+
+| Check | Result |
+|---|---|
+| The review station (`claude-opus-5-5`) and the PR station (`claude-sonnet-5-5`) return a `<result>` that matches `reviewSchema` and `prTextSchema` | **untested on real services** |
+| Implement and merge agents report the `checks` field (it defaults to none when missing, so the PR then says "No checks were reported.") | **untested on real services** |
+| A spec ticket's built comment keeps its `*Review and checks*` mark after Linear normalizes the comment, so the spec's PR finds each ticket's review and checks | **untested on real services** |
+| The spec PR writer runs in the `start` job (every ticket already merged) and in the `merge` job, inside their step timeouts | **untested on real services** |
+| The raised workflow timeouts (`start` and `build` steps 340 minutes, jobs 355; `merge` step 110, job 130) are accepted by GitHub-hosted runners, and a Run near its 330-minute budget still opens its PR | **untested on real services** |
