@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { RunState } from "../../../src/foreman.ts";
-import { finishSpec, leadSentence, prBody } from "../../../src/lines/ship-spec/finish.ts";
+import { finishSpec, prBody } from "../../../src/lines/ship-spec/finish.ts";
+import { leadSentence } from "../../../src/pr-body.ts";
 import { planWave } from "../../../src/lines/ship-spec/graph.ts";
 import { outcomeComment } from "../../../src/lines/ship-spec/text.ts";
 import { FAILED, PR_SETTING, STOPPED_SPEC, WONTFIX_TEXT, failure, specBuilt, specStuck } from "../../../src/voice.ts";

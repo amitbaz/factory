@@ -3,6 +3,7 @@ import { leaveInProgress, type RunState, type SpecCarry } from "../../foreman.ts
 import { CI_NOTE, FAILED, PR_SETTING, STOPPED_SPEC, failure, specBuilt, specStuck, type Ref } from "../../voice.ts";
 import { pickStates, type Ticket } from "../../linear.ts";
 import type { chooseBranch } from "../../outcome.ts";
+import { leadSentence } from "../../pr-body.ts";
 import type { Graph } from "./graph.ts";
 import type { ShipSpecDeps } from "./start.ts";
 import { LABELS, latestOutcome } from "./text.ts";
@@ -11,19 +12,6 @@ export type Finish =
   | { kind: "done" } | { kind: "stuck"; graph: Graph } | { kind: "stopped" }
   // `note`: what is safe, only where the caller's code path knows it.
   | { kind: "failed"; reason: string; note?: string };
-
-// The first line of prose in a summary, as plain text: the PR shows one sentence per ticket, not its whole comment.
-// A collapsible section (`+++ Title` … `+++`, or `>>>` once Linear normalizes it) is detail, never the lead.
-export function leadSentence(summary: string): string {
-  let folded = false;
-  for (const line of summary.split("\n")) {
-    const t = line.trim();
-    if (/^(\+\+\+|>>>)/.test(t)) { folded = t.length > 3 || !folded; continue; }
-    const text = t.replace(/^[#\-*>\s]+/, "").replace(/\*+$/, "").trim();
-    if (!folded && text) return text;
-  }
-  return "";
-}
 
 export function prBody(spec: Ticket, built: { identifier: string; title: string; summary: string }[]): string {
   return [
