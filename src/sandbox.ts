@@ -1,5 +1,7 @@
 // The job's sandbox: created once, on the first station's branch, so the target repo is installed once.
 // Every station of the job runs in it, one after another; main.ts closes it when the job ends.
+// Its worktree keeps a branch checked out until then, and the host cannot `git branch -f` or add a worktree
+// for that branch meanwhile. Today's Lines never prepare a branch a station of the same job already ran on.
 import type { z } from "zod";
 import type { AgentInput } from "./foreman.ts";
 import { sh } from "./prompt.ts";
@@ -13,14 +15,14 @@ import { TRIAGE_MODEL, TRIAGE_TIMEOUT_MS, triageSchema } from "./stations/triage
 
 export type Station<T> = { name: string; model: string; schema: z.ZodType<T>; timeoutMs: number };
 
-// What the session needs from sandcastle's Sandbox; main.ts binds the model, logging and mute.
+// What the job's sandbox needs from sandcastle's Sandbox; main.ts binds the model, logging and mute.
 export type Box = {
   run(o: { model: string; prompt: string; idleTimeoutSeconds: number; signal: AbortSignal }): Promise<{ stdout: string }>;
   exec(command: string): Promise<{ stdout: string; stderr: string; exitCode: number }>;
   close(): Promise<{ preservedWorktreePath?: string }>;
 };
 
-export type SandboxSession = {
+export type JobSandbox = {
   run<T>(station: Station<T>, a: AgentInput): Promise<T>;
   // Never throws: a failed close is logged and leaves the job's result as it was.
   close(): Promise<void>;
@@ -28,21 +30,22 @@ export type SandboxSession = {
 
 const GIT = "git -c core.hooksPath=/dev/null";
 // Agent config an earlier station could have written, so it cannot reach the next one: the home's settings,
-// hooks, commands, agents, plugins and MCP servers, and the repo's usually-ignored local settings.
+// hooks, commands, agents, plugins and MCP servers. In the repo, the reset restores tracked config and the
+// last clean removes ignored files under the agent's config paths, which a fresh worktree never holds.
 // ~/.claude/skills stays: the setup hook installed the skills there, once.
 const CLEAR_CONFIG = [
   `rm -rf "$HOME"/.claude/settings*.json "$HOME"/.claude/hooks "$HOME"/.claude/commands "$HOME"/.claude/agents "$HOME"/.claude/plugins "$HOME"/.claude.json`,
-  "rm -rf .claude/settings.local.json CLAUDE.local.md",
 ];
 // Without -x, so the installed (ignored) node_modules survives.
 const resetTo = (branch: string) =>
-  [...CLEAR_CONFIG, `${GIT} reset -q --hard`, `${GIT} clean -fdq`, `${GIT} checkout -q ${sh(branch)} --`].join(" && ");
+  [...CLEAR_CONFIG, `${GIT} reset -q --hard`, `${GIT} clean -fdq`, `${GIT} clean -fdqX -- .claude .mcp.json CLAUDE.local.md`,
+    `${GIT} checkout -q ${sh(branch)} --`].join(" && ");
 
-export function createSandboxSession(o: {
+export function createJobSandbox(o: {
   open(branch: string): Promise<Box>;
   now(): number;
   log(step: string, err?: unknown): void;
-}): SandboxSession {
+}): JobSandbox {
   let opened: Promise<Box> | undefined;
   let closed = false;
 
@@ -96,8 +99,8 @@ export function createSandboxSession(o: {
 }
 
 // The station functions a Line takes, bound to the job's one sandbox. Each keeps its own model, schema and time limit.
-export const stationsIn = (session: Pick<SandboxSession, "run">) => {
-  const bind = <T>(station: Station<T>) => (a: AgentInput) => session.run(station, a);
+export const stationsIn = (sandbox: Pick<JobSandbox, "run">) => {
+  const bind = <T>(station: Station<T>) => (a: AgentInput) => sandbox.run(station, a);
   return {
     runTriage: bind({ name: "triage", model: TRIAGE_MODEL, schema: triageSchema, timeoutMs: TRIAGE_TIMEOUT_MS }),
     runImplement: bind({ name: "implement", model: IMPLEMENT_MODEL, schema: resultSchema, timeoutMs: IMPLEMENT_TIMEOUT_MS }),
@@ -107,6 +110,6 @@ export const stationsIn = (session: Pick<SandboxSession, "run">) => {
 };
 
 // Runs one job with its sandbox and closes it however the job ends: done, failed, stopped or timed out.
-export async function withSandbox<T>(session: Pick<SandboxSession, "close">, job: () => Promise<T>): Promise<T> {
-  try { return await job(); } finally { await session.close(); }
+export async function withSandbox<T>(sandbox: Pick<JobSandbox, "close">, job: () => Promise<T>): Promise<T> {
+  try { return await job(); } finally { await sandbox.close(); }
 }

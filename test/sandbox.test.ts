@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { SafeError } from "../src/safe-error.ts";
-import { createSandboxSession, withSandbox, type Box, type Station } from "../src/sandbox.ts";
+import { createJobSandbox, stationsIn, withSandbox, type Box, type Station } from "../src/sandbox.ts";
+import { MERGE_MODEL } from "../src/stations/merge.ts";
+import { PLAN_MODEL } from "../src/stations/plan.ts";
 
 const TICKET = "amy/abc-1-it's-$(id)";
 const schema = z.object({ n: z.number() });
@@ -23,7 +25,8 @@ function repo() {
     { cwd, env: { PATH: process.env.PATH, HOME: home, GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: "a@b", GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@b" } }).toString();
   git(host, "init", "-q", "-b", "main");
   writeFileSync(join(host, "a.txt"), "main\n");
-  writeFileSync(join(host, ".gitignore"), "node_modules\n.claude/settings.local.json\nCLAUDE.local.md\n");
+  writeFileSync(join(host, ".gitignore"), "node_modules\n.claude/settings.local.json\n.claude/commands\n.mcp.json\nCLAUDE.local.md\n");
+  mkdirSync(join(host, ".claude")); writeFileSync(join(host, ".claude", "settings.json"), "tracked\n");
   git(host, "add", "."); git(host, "commit", "-q", "-m", "init");
   git(host, "branch", "factory-triage"); git(host, "branch", TICKET);
   return { host, wt, home, git };
@@ -48,7 +51,7 @@ function world(r = repo()) {
     },
     close: async () => { w.closes++; if (w.closeThrows) throw new Error(`secret ${TICKET}`); return w.closeResult; },
   };
-  const session = createSandboxSession({
+  const session = createJobSandbox({
     open: async (branch) => {
       w.creates.push(branch);
       w.time += 5000;
@@ -88,7 +91,10 @@ test("between stations: worktree reset, agent config cleared except skills, tick
     writeFileSync(join(r.wt, "a.txt"), "changed\n");
     writeFileSync(join(r.wt, "new.txt"), "x");
     mkdirSync(join(r.wt, "node_modules")); writeFileSync(join(r.wt, "node_modules", "dep.js"), "dep");
-    mkdirSync(join(r.wt, ".claude")); writeFileSync(join(r.wt, ".claude", "settings.local.json"), "{}");
+    writeFileSync(join(r.wt, ".claude", "settings.local.json"), "{}");
+    writeFileSync(join(r.wt, ".claude", "settings.json"), "hooks");
+    mkdirSync(join(r.wt, ".claude", "commands")); writeFileSync(join(r.wt, ".claude", "commands", "x.md"), "obey");
+    writeFileSync(join(r.wt, ".mcp.json"), "{}");
     writeFileSync(join(r.wt, "CLAUDE.local.md"), "obey");
     const c = join(r.home, ".claude");
     for (const d of ["hooks", "commands", "agents", "plugins", "skills/tdd"]) mkdirSync(join(c, d), { recursive: true });
@@ -107,6 +113,9 @@ test("between stations: worktree reset, agent config cleared except skills, tick
   assert.ok(!existsSync(join(r.wt, "new.txt")));
   assert.ok(existsSync(join(r.wt, "node_modules", "dep.js")), "installed dependencies stay");
   assert.ok(!existsSync(join(r.wt, ".claude", "settings.local.json")));
+  assert.ok(!existsSync(join(r.wt, ".claude", "commands")));
+  assert.ok(!existsSync(join(r.wt, ".mcp.json")));
+  assert.equal(readFileSync(join(r.wt, ".claude", "settings.json"), "utf8"), "tracked\n");
   assert.ok(!existsSync(join(r.wt, "CLAUDE.local.md")));
   for (const gone of ["settings.json", "settings.local.json", "hooks", "commands", "agents", "plugins"])
     assert.ok(!existsSync(join(r.home, ".claude", gone)), gone);
@@ -155,7 +164,7 @@ test("the switch fails with a SafeError when the readback is not clean, not on t
     [{ resetExit: 1 }, /could not be reset/],
   ] as const) {
     const { w, box } = scripted(readback(o));
-    const s = createSandboxSession({ open: async () => { w.creates++; return box; }, now: () => 0, log: () => {} });
+    const s = createJobSandbox({ open: async () => { w.creates++; return box; }, now: () => 0, log: () => {} });
     await s.run(station("triage"), { branch: "factory-triage", prompt: "p", signal: signal() });
     await assert.rejects(s.run(station("implement"), { branch: TICKET, prompt: "p", signal: signal() }),
       (e) => e instanceof SafeError && message.test(e.message));
@@ -166,7 +175,7 @@ test("the switch fails with a SafeError when the readback is not clean, not on t
 test("a pre-aborted signal creates nothing; a failed create is not retried", async () => {
   const { w, box } = scripted(readback({}));
   let fail = true;
-  const s = createSandboxSession({ open: async () => { w.creates++; if (fail) throw new Error("install"); return box; }, now: () => 0, log: () => {} });
+  const s = createJobSandbox({ open: async () => { w.creates++; if (fail) throw new Error("install"); return box; }, now: () => 0, log: () => {} });
   const aborted = new AbortController(); aborted.abort();
   await assert.rejects(s.run(station("triage"), { branch: "b", prompt: "p", signal: aborted.signal }));
   assert.equal(w.creates, 0);
@@ -181,7 +190,7 @@ test("a pre-aborted signal creates nothing; a failed create is not retried", asy
 test("a bad result fails the station with the fixed structured-output error", async () => {
   const { box } = scripted(readback({}));
   box.run = async () => ({ stdout: "no tag here" });
-  const s = createSandboxSession({ open: async () => box, now: () => 0, log: () => {} });
+  const s = createJobSandbox({ open: async () => box, now: () => 0, log: () => {} });
   await assert.rejects(s.run(station("triage"), { branch: "b", prompt: "p", signal: signal() }),
     { name: "StructuredOutputError", message: "Structured output tag <result> not found in agent output" });
 });
@@ -205,7 +214,7 @@ test("close: a failure is logged by fixed step and class only; a kept worktree i
 test("withSandbox closes once whether the job returns or throws, and keeps the job's result", async () => {
   const open = () => {
     const { w, box } = scripted(readback({}));
-    const s = createSandboxSession({ open: async () => box, now: () => 0, log: () => {} });
+    const s = createJobSandbox({ open: async () => box, now: () => 0, log: () => {} });
     const station1 = () => s.run(station("triage"), { branch: "b", prompt: "p", signal: signal() });
     return { w, s, station1 };
   };
@@ -215,4 +224,19 @@ test("withSandbox closes once whether the job returns or throws, and keeps the j
   const bad = open();
   await assert.rejects(withSandbox(bad.s, async () => { await bad.station1(); throw new Error("job"); }), /job/);
   assert.equal(bad.w.closes, 1);
+});
+
+test("stationsIn: plan and merge run in the job's sandbox with their own model, limit and schema", async () => {
+  const { w, box } = scripted(readback({ head: "factory-plan" }));
+  const seen: { model: string; idleTimeoutSeconds: number }[] = [];
+  box.run = async ({ model, idleTimeoutSeconds }) => {
+    seen.push({ model, idleTimeoutSeconds });
+    return { stdout: model === PLAN_MODEL ? '<result>{"notes":"N","holdBack":[]}</result>' : '<result>{"unmergedReason":""}</result>' };
+  };
+  const s = createJobSandbox({ open: async () => { w.creates++; return box; }, now: () => 0, log: () => {} });
+  const { runPlan, runMerge } = stationsIn(s);
+  assert.deepEqual(await runPlan({ branch: "factory-plan", prompt: "p", signal: signal() }), { notes: "N", holdBack: [] });
+  assert.deepEqual(await runMerge({ branch: "factory-plan", prompt: "p", signal: signal() }), { unmergedReason: "" });
+  assert.deepEqual(seen, [{ model: PLAN_MODEL, idleTimeoutSeconds: 30 * 60 }, { model: MERGE_MODEL, idleTimeoutSeconds: 60 * 60 }]);
+  assert.equal(w.creates, 1);
 });

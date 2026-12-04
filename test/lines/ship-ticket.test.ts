@@ -5,7 +5,7 @@ import { payloadSchema, type RunState } from "../../src/foreman.ts";
 import type { State, Ticket } from "../../src/linear.ts";
 import { shipTicket, type ShipTicketDeps } from "../../src/lines/ship-ticket.ts";
 import { describeError } from "../../src/safe-error.ts";
-import { createSandboxSession, stationsIn, withSandbox, type Box } from "../../src/sandbox.ts";
+import { createJobSandbox, stationsIn, withSandbox, type Box } from "../../src/sandbox.ts";
 import { IMPLEMENT_MODEL } from "../../src/stations/implement.ts";
 import { TRIAGE_HEADER, TRIAGE_MODEL, type TriageResult } from "../../src/stations/triage.ts";
 import {
@@ -1059,7 +1059,7 @@ function inSandbox(t: ReturnType<typeof world>) {
     },
     close: async () => { sb.closes++; return {}; },
   };
-  const session = createSandboxSession({
+  const session = createJobSandbox({
     open: async (branch) => { sb.creates.push(branch); return box; },
     now: t.deps.now, log: t.deps.log,
   });
@@ -1114,11 +1114,13 @@ test("sandbox: closed once when a station throws, is stopped, or times out", asy
   const bad = world(); bad.w.agent = async () => ({ status: "nope" }) as never;
   const stopped = world(); stopped.w.agent = async () => { stopped.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; return stopped.w.untilAborted(MIN); };
   const timesOut = world(); timesOut.w.agent = async () => timesOut.w.untilAborted(121 * MIN);
+  const failed: string[] = [];
+  bad.deps.log = (step, err) => { if (err !== undefined) failed.push(`${step} failed: ${describeError(err)}`); };
   for (const [t, result] of [[throws, "failed"], [bad, "failed"], [stopped, "stopped"], [timesOut, "failed"]] as const) {
     const s = inSandbox(t);
     assert.equal(await s.run(), result);
     assert.equal(s.sb.closes, 1);
     assert.equal(s.sb.creates.length, 1);
   }
-  assert.ok(bad.logs.includes("the run"));
+  assert.deepEqual(failed, ["the run failed: StructuredOutputError: Structured output tag <result> failed schema validation"]);
 });

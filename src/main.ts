@@ -14,7 +14,7 @@ import { mergeWave, readOutcomes } from "./lines/ship-spec/merge.ts";
 import { muted, quietOnShutdown } from "./mute.ts";
 import { setupCommand } from "./prompt.ts";
 import { describeError, SafeError } from "./safe-error.ts";
-import { createSandboxSession, stationsIn, withSandbox, type Box } from "./sandbox.ts";
+import { createJobSandbox, stationsIn, withSandbox, type Box } from "./sandbox.ts";
 
 // Step names and error classes only: this log is public on public repositories.
 const log = (step: string, err?: unknown) =>
@@ -105,13 +105,13 @@ async function main() {
       close: async () => { try { return await muted(() => sandbox.close()); } finally { unguard(); } },
     };
   };
-  const session = createSandboxSession({ open: openSandbox, now: Date.now, log });
+  const jobSandbox = createJobSandbox({ open: openSandbox, now: Date.now, log });
 
   const deps: ForemanDeps = {
     linear: bindLinear(createLinear({ clientId: linearClientId, clientSecret: linearClientSecret })),
     git: createGit(config, gh),
     pr: createPr(config, gh),
-    ...stationsIn(session),
+    ...stationsIn(jobSandbox),
     state: { write: (s) => writeJson(statePath, s) },
     repo: env.GITHUB_REPOSITORY,
     runUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
@@ -130,7 +130,7 @@ async function main() {
   };
 
   // Every role closes its sandbox, if a station made one, however the job ends.
-  return withSandbox(session, () => runRole(env.FACTORY_ROLE));
+  return withSandbox(jobSandbox, () => runRole(env.FACTORY_ROLE));
 
   async function runRole(role: typeof env.FACTORY_ROLE) {
     switch (role) {

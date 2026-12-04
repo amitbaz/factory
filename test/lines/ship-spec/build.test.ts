@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildTicket } from "../../../src/lines/ship-spec/build.ts";
 import { notesComment, outcomeComment } from "../../../src/lines/ship-spec/text.ts";
-import { createSandboxSession, stationsIn, withSandbox, type Box } from "../../../src/sandbox.ts";
+import { createJobSandbox, stationsIn, withSandbox, type Box } from "../../../src/sandbox.ts";
 import { TRIAGE_MODEL } from "../../../src/stations/triage.ts";
 import { FAILED, WONTFIX_TEXT, WORKFLOW_NOTE, ref, stillWorking } from "../../../src/voice.ts";
 import { HOSTILE, IN_PROGRESS, ME, SPEC_BRANCH, SPEC_ID, TODO, payload, specRef, specWorld, uuid } from "./fakes.ts";
@@ -289,7 +289,7 @@ test("sandbox: triage then implement in one build job install once, on the triag
     },
     close: async () => { sb.closes++; return {}; },
   };
-  const session = createSandboxSession({
+  const session = createJobSandbox({
     open: async (branch) => { sb.creates.push(branch); sb.branch = branch; return box; }, now: t.deps.now, log: t.deps.log,
   });
   const deps = { ...t.deps, ...stationsIn(session) };
