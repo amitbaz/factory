@@ -32,7 +32,8 @@ export const MISSING = {
 export const appNotInstalled = (repo: string) =>
   `The GitHub App isn't installed on ${repo}, so I can't start a run there. Install it, then reply and I'll try again.`;
 
-export const dispatched = (repo: string) => `I've asked ${repo} to start a run.`;
+export const dispatched = (repo: string) =>
+  `Got it. I'll work on this in \`${repo}\` and check back when there's a PR or a question.`;
 
 export const DISPATCH_FAILED =
   "Something went wrong before the run could start. If no run shows up, reply and I'll try again.";
@@ -40,8 +41,8 @@ export const DISPATCH_FAILED =
 // Progress
 
 export const started = (o: { triageFirst: boolean }) => o.triageFirst
-  ? "On it. Triaging first, then I'll check back when there's something for you."
-  : "On it. The ticket is already triaged, so I'm going straight to the code. I'll check back with a PR or a question.";
+  ? "Starting with triage."
+  : "The ticket is already triaged, so I'm going straight to the code.";
 
 export const TRIAGED_IMPLEMENTING = "Triage is done and the brief is on the ticket. Moving on to the code.";
 
