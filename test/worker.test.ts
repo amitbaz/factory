@@ -289,6 +289,6 @@ test("a failed delegation says reply to try again, dispatches nothing, and logs 
   assert.equal(res.status, 200);
   assert.equal(s.dispatches.length, 0);
   assert.deepEqual(s.activities, [{ type: "error", body: DISPATCH_FAILED }]);
-  assert.ok(logged().includes("factory:"));
+  assert.ok(logged().includes("factory: setting the delegate failed"));
   assert.ok(!logged().includes("DELEGATE-SECRET-TEXT"));
 });

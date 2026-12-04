@@ -195,7 +195,9 @@ export function setDelegate(gql: Gql, issueId: string, delegateId: string | null
     { id: issueId, delegateId });
 }
 
-export const clearDelegate = (gql: Gql, issueId: string): Promise<void> => setDelegate(gql, issueId, null);
+export function clearDelegate(gql: Gql, issueId: string): Promise<void> {
+  return setDelegate(gql, issueId, null);
+}
 
 export async function postComment(gql: Gql, issueId: string, body: string): Promise<string> {
   const res = await gql<{ commentCreate?: { success: boolean; comment?: { id: string } } }>(
