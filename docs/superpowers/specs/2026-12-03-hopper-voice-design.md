@@ -140,7 +140,7 @@ src/voice.ts                         (no node: imports; the worker imports it)
 Sources it replaces: `src/worker.ts` (`decide()`, `TRY_AGAIN`), `src/conditions.ts` (missing items, `STARTED`), `src/lines/ship-ticket.ts` (`closing()`, progress thoughts), `src/lines/ship-spec/start.ts`, `merge.ts`, `finish.ts`, `build.ts`, `src/foreman.ts` (`cleanup()`, `PR_SETTING`, `CI_NOTE`, `WORKFLOW_NOTE`), `src/watch.ts`, and `src/outcome.ts` (`decideOutcome` reasons).
 
 How the fixed messages read:
-- **Missing conditions** are a checklist (`- [ ]`). Each item says how to fix it.
+- **Missing conditions** are a bullet list. Each item says how to fix it. (A `- [ ]` checklist renders as boxes in a session message, but nobody can tick them, so it promised an action it couldn't deliver.)
 - **Failures** say what happened, what is safe (for example "the branch is pushed, nothing was merged") and the next step. The run link always comes last, after "reply to try again".
 - **Closing messages** wrap the model's text without repeating it. The fixed parts are one short line before or after it, such as the propose message's "The full proposal is on the ticket. Reply to approve or ask for changes."
 - **The spec stuck message** gives each set-aside ticket its own block: a bold line `**BAZ-1 · question**` with the ticket's text under it. Today everything is on one line, `BAZ-1 (question): <text>`, which breaks once questions are numbered lists. Clickable choices across tickets belong to BAZ-154.

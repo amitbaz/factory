@@ -158,7 +158,7 @@ Verified on `amitbaz/sandcastle-dummy` on 2026-12-03, with the worker deployed f
 | Needs a person | BAZ-160, run [47174305022](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47174305022) | "This needs a person, so I stopped after triage: `<reason>`…" | "This one needs a person, so I stopped after triage.", the lead sentence, the evidence (`ci.yml` has no Node matrix), then the fixed next step |
 | Won't do (rejected) | BAZ-161, run [47174309646](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47174309646) | `<explanation>` + "I left the ticket open…" | Lead sentence, evidence bullets citing ADR 0001, where the change would belong (`src/main.ts`), then the fixed next step. The triage comment opens "I'd advise against building this, for the reasons below." |
 | Failed (run cancelled in Actions) | BAZ-162, run [47174337207](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47174337207) | "The run ended before it could report a result.\n\nRun: …\n\nReply to try again." | "The run ended before I could report a result.\n\nReply and I'll try again.\n\nRun log: …" (run link last) |
-| Can't start (no repo label) | BAZ-163, worker only | "I can't start yet:\n- Add a repo label such as repo:owner/name.\nReply when that is done." | "I can't start this yet:" + `- [ ] Add a repo label such as `repo:owner/name`, so I know which repository to work in.` + "Reply when that's done and I'll start." |
+| Can't start (no repo label) | BAZ-163, worker only | "I can't start yet:\n- Add a repo label such as repo:owner/name.\nReply when that is done." | "I can't start this yet:" + `- Add a repo label such as `repo:owner/name`, so I know which repository to work in.` + "Reply when that's done and I'll start." |
 
 | Check | Result |
 |---|---|
@@ -167,6 +167,6 @@ Verified on `amitbaz/sandcastle-dummy` on 2026-12-03, with the worker deployed f
 | The model doesn't add its own reply line after `closing()`'s | **pass** on BAZ-158 and BAZ-159 |
 | Persona or message text in the public log | **none**: the five logs hold only branch names from `git fetch` (the known BAZ-134 issue, not new) |
 | `+++` folds in an activity body | **pass**: BAZ-157's done message shows a collapsed "Details" row, checked by eye in Linear |
-| `- [ ]` renders in an activity body | **not yet checked**: needs a person to look at BAZ-163 in Linear |
+| `- [ ]` renders in an activity body | **renders, not clickable**: BAZ-163 showed boxes nobody can tick, so missing conditions are now a plain bullet list |
 | A Linear URL renders as a mention in an activity body (including inside bold) | **not exercised**: no message in these runs named another ticket; the spec stuck message was not run |
 | Re-delegating a ticket that already has a session | **observed**: removing and re-adding the delegate on BAZ-157 started no run; a reply in its session thread did |

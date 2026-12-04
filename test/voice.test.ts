@@ -80,7 +80,7 @@ test("a spec ticket's push failure claims only its own branch", () => {
   assert.ok(!voice.SAFE.specBranchUntouched.includes("anything"));
 });
 
-test("cantStartYet is a checklist", () => assert.ok(voice.cantStartYet(["a", "b"]).includes("- [ ] a\n- [ ] b")));
+test("cantStartYet is a bullet list", () => assert.ok(voice.cantStartYet(["a", "b"]).includes("\n\n- a\n- b\n\n")));
 
 test("a failure says what happened, then what is safe, and ends with the run link", () => {
   const body = voice.closing({ kind: "failed", reason: "R" }, { note: "N", prUrl: "", runUrl: "https://run" }).body;
