@@ -75,7 +75,7 @@ export function specWorld() {
     agentInputs: [] as { kind: string; branch: string; prompt: string }[],
     agentSignal: undefined as AbortSignal | undefined,
     implement: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runImplement"]>>> =>
-      ({ status: "done", prTitle: "T", prBody: "B", summary: "Built it." }),
+      ({ status: "done", summary: "Built it.", checks: [] }),
     triage: async (): Promise<TriageResult> => ({ status: "ready", brief: "## Agent Brief\nDo it." }),
     plan: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runPlan"]>>> => ({ notes: "Call it blockedOn.", holdBack: [] }),
     mergeAgent: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runMerge"]>>> => ({ unmergedReason: "" }),

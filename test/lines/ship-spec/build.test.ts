@@ -263,7 +263,7 @@ test("a wontfix comment starts with its header and the fixed reason", async () =
 
 test("progress thoughts name the ticket by its reference", async () => {
   const t = building();
-  t.w.implement = async () => { await t.w.advance(10 * MIN); return { status: "done", prTitle: "T", prBody: "B", summary: "Built it." }; };
+  t.w.implement = async () => { await t.w.advance(10 * MIN); return { status: "done", summary: "Built it.", checks: [] }; };
   await buildTicket(p, entry, t.deps);
   const thought = t.w.activities.find((a) => a.type === "thought" && a.body.includes(stillWorking(9)));
   assert.equal(thought?.body, `${ref(specRef(2))}: ${stillWorking(9)}`);

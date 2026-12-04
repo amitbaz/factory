@@ -11,7 +11,7 @@ const pr = "https://github.com/o/r/pull/1";
 const run = "https://github.com/o/r/actions/runs/1";
 
 const outcomes: Outcome[] = [
-  { kind: "done", prTitle: "T", prBody: "B", summary: "Fixed it." },
+  { kind: "done", summary: "Fixed it." },
   { kind: "blocked", question: "Which one?" },
   { kind: "stopped" },
   { kind: "failed", reason: "It broke." },

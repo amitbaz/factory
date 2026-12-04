@@ -7,6 +7,7 @@ import {
 import type { DispatchPayload } from "../github-app.ts";
 import { pickStates } from "../linear.ts";
 import { decideOutcome, type Outcome, type resultSchema } from "../outcome.ts";
+import { ticketPrBody } from "../pr-body.ts";
 import { implement, type Work } from "../stations/implement.ts";
 import { isTriagedReady, triage, type TriageResult } from "../stations/triage.ts";
 import {
@@ -157,7 +158,11 @@ export async function shipTicket(
   }
   let prUrl = "";
   if (outcome.kind === "done") {
-    const { prTitle: title, prBody: body } = outcome;
+    // Interim: the PR station replaces this text.
+    const { title, body } = ticketPrBody({
+      text: null, ticket, summary: outcome.summary, checks: work?.result?.status === "done" ? work.result.checks : [],
+      review: { status: "not-run", rounds: 0, open: [], notes: [] },
+    });
     try {
       deps.log("opening the pull request");
       prUrl = choice!.openPr === null

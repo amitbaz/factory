@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { implement } from "../../src/stations/implement.ts";
+import { countWork, fix, implement, FIX_TIMEOUT_MS, type Work } from "../../src/stations/implement.ts";
 import type { Ticket } from "../../src/linear.ts";
 import type { GitDeps, Kit } from "../../src/foreman.ts";
 
@@ -40,4 +40,39 @@ for (const merged of [true, false]) test(`implement on a spec branch: an existin
   assert.ok(prompt.includes("WAVE NOTES\nN\n"));
   assert.equal(work.newCommits, 1); // the factory's merge of the spec tip is not the agent's work
   assert.equal(work.toDeliver, 3); // counted from the spec branch
+});
+
+test("fix: runs on the branch with the findings in the prompt and the fix limit", async () => {
+  const logs: string[] = [];
+  let seen: { branch: string; prompt: string; limitMs: number } | undefined;
+  const result = { status: "done" as const, summary: "Fixed.", checks: [] };
+  const kit: Kit = {
+    me: "app", messages: [], log: (step) => { logs.push(step); },
+    watch: async (branch, prompt, limitMs) => { seen = { branch, prompt, limitMs }; return result as never; },
+  };
+  const out = await fix(ticket, kit, { runImplement: async () => result },
+    { branch: "amy/eng-1", findings: [{ blocking: true, axis: "brief", where: "src/a.ts:3", text: "Missing 404." }], limitMs: FIX_TIMEOUT_MS });
+  assert.equal(out, result);
+  assert.equal(seen?.branch, "amy/eng-1");
+  assert.equal(seen?.limitMs, FIX_TIMEOUT_MS);
+  assert.equal(FIX_TIMEOUT_MS, 45 * 60_000);
+  assert.ok(seen?.prompt.includes("REVIEW FINDINGS\n1. [brief] `src/a.ts:3`: Missing 404.\n"));
+  assert.deepEqual(logs, ["running a fix round"]);
+});
+
+test("implement: Work.start is the prepared start", async () => {
+  const git = {
+    lookBranch: () => ({ exists: false, pr: null }), prepareBranch: async () => "start-sha", countCommits: async () => 2,
+  } as unknown as GitDeps;
+  const kit: Kit = { me: "app", messages: [], log: () => {}, watch: async () => ({ status: "blocked", question: "q" }) as never };
+  const work = await implement(ticket, kit, { git, runImplement: async () => ({ status: "blocked", question: "q" }) }, async () => false);
+  assert.equal(work.start, "start-sha");
+});
+
+test("countWork: counts from start, and flags an error when counting throws", async () => {
+  const work: Work = { choice: { branch: "b", continueFrom: false, openPr: null }, start: "s", newCommits: 0, toDeliver: 0, error: false, stopped: false };
+  await countWork({ countCommits: async () => 3 }, work);
+  assert.deepEqual([work.newCommits, work.toDeliver, work.error], [3, 3, false]);
+  await countWork({ countCommits: async () => { throw new Error("x"); } }, work);
+  assert.equal(work.error, true);
 });

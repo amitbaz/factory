@@ -50,13 +50,12 @@ for (const kind of ["implement", "triage", "review"] as const) {
   });
 }
 
-test("implement prompt starts with /implement alone on line 1", () => {
-  assert.equal(buildPrompt("implement", ticket, [], "app").split("\n")[0], "/implement");
+test("implement prompt starts with its own instruction, not a slash command", () => {
+  assert.equal(buildPrompt("implement", ticket, [], "app").split("\n")[0], "Implement the ticket below and commit your work on the current branch.");
 });
 
-test("prompt names /pr, the result tag and the no-Linear rule", () => {
+test("prompt names the result tag and the no-Linear rule", () => {
   const p = buildPrompt("implement", ticket, [], "app");
-  assert.ok(p.includes("/pr"));
   assert.ok(p.includes("<result>"));
   assert.ok(p.includes("Do not use Linear"));
   assert.ok(p.includes('"status": "done"'));
@@ -82,9 +81,8 @@ test("prompt with no comments or messages says so and still ends with the result
 
 test("the prompt lives in prompts/implement.md and every placeholder in it is filled", () => {
   const template = readFileSync(new URL("../prompts/implement.md", import.meta.url), "utf8");
-  assert.equal(template.split("\n")[0], "/implement");
   assert.deepEqual([...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]),
-    ["IDENTIFIER", "URL", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES", "SPEC", "WAVE_NOTES", "MERGE_FIRST", "PERSONA"]);
+    ["IDENTIFIER", "URL", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES", "SPEC", "WAVE_NOTES", "MERGE_FIRST", "FINDINGS", "PERSONA"]);
   assert.doesNotMatch(buildPrompt("implement", ticket, [], "app"), /\{\{\w+\}\}/);
 });
 
@@ -263,11 +261,11 @@ for (const [name, build] of [
   ["plan", () => buildPlanPrompt(ticket, [{ ticket, triaged: true }], "app")],
   ["merge", () => buildMergePrompt(mergeItems, "amy/eng-0-spec")],
 ] as const) {
+  test(`${name} prompt fills every placeholder`, () => assert.doesNotMatch(build(), /\{\{|undefined/));
+
   test(`${name} prompt carries the persona under VOICE, after RESULT FORMAT`, () => {
     const p = build();
-    // Only implement returns a PR body, and the /pr skill writes it.
-    const except = name === "implement" ? ", except `prBody`, which follows the /pr skill" : "";
-    assert.ok(p.includes(`VOICE\nWrite every field a person reads in this voice${except}.\n\n${persona}`));
+    assert.ok(p.includes(`VOICE\nWrite every field a person reads in this voice.\n\n${persona}`));
     assert.ok(p.indexOf(persona) > p.lastIndexOf("RESULT FORMAT"));
   });
 }
@@ -310,4 +308,19 @@ test("review prompt: fills every placeholder", () => {
   const p = buildPrompt("review", ticket, [], "app", { review: R });
   assert.doesNotMatch(p, /\{\{|undefined/);
   assert.ok(p.includes(`git diff ${A}...${B}`));
+});
+
+test("implement prompt names no skill", () => {
+  assert.doesNotMatch(buildPrompt("implement", ticket, [], "app"), /\/implement|\/pr\b|\/tdd|skill/);
+});
+
+test("implement prompt: no findings says it is the first round", () => {
+  const p = buildPrompt("implement", ticket, [], "app");
+  assert.ok(p.includes("REVIEW FINDINGS\nNone. This is the first round.\n"));
+  assert.doesNotMatch(p, /\{\{|undefined/);
+});
+
+test("implement prompt: findings are a numbered list", () => {
+  const findings = [{ blocking: true, axis: "brief" as const, where: "src/a.ts:3", text: "Missing 404." }];
+  assert.ok(buildPrompt("implement", ticket, [], "app", { findings }).includes("REVIEW FINDINGS\n1. [brief] `src/a.ts:3`: Missing 404.\n"));
 });

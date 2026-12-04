@@ -3,13 +3,16 @@ import type { AgentInput, GitDeps, Kit } from "../foreman.ts";
 import type { Ticket } from "../linear.ts";
 import { chooseBranch, type resultSchema } from "../outcome.ts";
 import { buildPrompt, type PromptExtra } from "../prompt.ts";
+import type { Finding } from "./review.ts";
 
 export const IMPLEMENT_MODEL = "claude-opus-5-5";
 export const IMPLEMENT_TIMEOUT_MS = 120 * 60_000;
+export const FIX_TIMEOUT_MS = 45 * 60_000;
 
 export type Work = {
   choice?: ReturnType<typeof chooseBranch>;
   result?: z.infer<typeof resultSchema>;
+  start?: string; // the branch head before the agent's own work
   newCommits: number; // added by this run
   toDeliver: number; // what a PR would carry
   error: boolean;
@@ -55,12 +58,31 @@ export async function implement(
   if (start === undefined || !work.choice) return work;
   // Without this answer a PR could be opened against the person's wish, so it counts as an error.
   try { if (await isStopped()) work.stopped = true; } catch (err) { work.error = true; kit.log("checking Linear", err); }
+  work.start = start;
+  const counted = work.error;
+  await countWork(git, work, base);
+  if (work.error && !counted) kit.log("counting commits");
+  return work;
+}
+
+// What the agent added since `work.start`, and what a PR would carry; counting that throws sets `error`.
+export async function countWork(git: Pick<GitDeps, "countCommits">, work: Work, base?: string): Promise<void> {
+  if (work.start === undefined || !work.choice) return;
   try {
-    work.toDeliver = work.newCommits = await git.countCommits(start, work.choice.branch);
+    work.toDeliver = work.newCommits = await git.countCommits(work.start, work.choice.branch);
     if (base !== undefined) work.toDeliver = await git.countCommits(`refs/remotes/origin/${base}`, work.choice.branch);
     // Work an earlier run pushed without a PR is still to be delivered.
     else if (work.choice.continueFrom && work.choice.openPr === null)
       work.toDeliver = await git.countCommits(null, work.choice.branch);
-  } catch (err) { work.error = true; kit.log("counting commits", err); }
-  return work;
+  } catch (err) { work.error = true; }
+}
+
+// A fix round: the implementer on the branch again, with the findings to fix. The caller logs a failure.
+export async function fix(
+  ticket: Ticket, kit: Kit,
+  deps: { runImplement(a: AgentInput): Promise<z.infer<typeof resultSchema>> },
+  o: { branch: string; findings: Finding[]; extra?: PromptExtra; limitMs: number },
+): Promise<z.infer<typeof resultSchema>> {
+  kit.log("running a fix round");
+  return kit.watch(o.branch, buildPrompt("implement", ticket, kit.messages, kit.me, { ...o.extra, findings: o.findings }), o.limitMs, deps.runImplement);
 }

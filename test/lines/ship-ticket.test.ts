@@ -34,7 +34,7 @@ const payload = {
 };
 const RUN_URL = "https://github.com/acme/app/actions/runs/1";
 const PR_URL = "https://github.com/acme/app/pull/7";
-const doneResult = { status: "done" as const, prTitle: "Title", prBody: "Body", summary: "Summary." };
+const doneResult = { status: "done" as const, summary: "Summary.", checks: [] };
 
 // Records writes in order; reads are left out so the lists stay readable.
 function world() {
@@ -134,8 +134,8 @@ function world() {
       dispatch: async () => {},
     },
     pr: {
-      create: async (a, token) => { w.tokens.push(token); hit("create"); assert.deepEqual(a, { branch: w.ticket.branchName, title: "Title", body: "Body" }); return PR_URL; },
-      update: async (n, a, token) => { w.tokens.push(token); hit("update", `update:${n}`); assert.equal(a.title, "Title"); return PR_URL; },
+      create: async (a, token) => { w.tokens.push(token); hit("create"); assert.equal(a.branch, w.ticket.branchName); assert.equal(a.title, "Add it"); assert.match(a.body, /Closes ABC-1/); return PR_URL; },
+      update: async (n, a, token) => { w.tokens.push(token); hit("update", `update:${n}`); assert.equal(a.title, "Add it"); assert.match(a.body, /Closes ABC-1/); return PR_URL; },
     },
     runImplement: async ({ signal, ...input }) => { w.agentSignal = signal; w.agentInput = input; hit("agent"); return w.agent(); },
     runTriage: async ({ signal, ...input }) => { w.agentSignal = signal; w.triageInput = input; hit("triage"); return w.triage(); },
@@ -258,14 +258,14 @@ test("done: push, PR, In Review, response with the PR URL", async () => {
   const t = world();
   assert.equal(await t.run(), "done");
   assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
-  assert.equal(t.last().body, say({ kind: "done", prTitle: "Title", prBody: "Body", summary: "Summary." }, { prUrl: PR_URL }));
+  assert.equal(t.last().body, say({ kind: "done", summary: "Summary." }, { prUrl: PR_URL }));
   assert.deepEqual(t.saved[0], {
     issueId: payload.issueId, sessionId: payload.sessionId,
     todoStateId: "todo", inProgressStateId: "prog", reported: false,
   });
   assert.equal(t.timers.size, 0);
   assert.equal(t.w.agentInput?.branch, BRANCH);
-  assert.match(t.w.agentInput!.prompt, /^\/implement\n[^]*Please `!id` \$\(id\)/);
+  assert.match(t.w.agentInput!.prompt, /^Implement the ticket below[^]*Please `!id` \$\(id\)/);
 });
 
 test("done with no In Review state: no second state change", async () => {
@@ -604,7 +604,7 @@ test("App: done mints once after the agent and uses the token for push and PR", 
   assert.equal(await t.run(), "done");
   assert.deepEqual(t.calls, [...START, "mint", `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
   assert.deepEqual(t.w.tokens, ["ghs_app", "ghs_app"]);
-  assert.equal(t.last().body, say({ kind: "done", prTitle: "Title", prBody: "Body", summary: "Summary." }, { prUrl: PR_URL }));
+  assert.equal(t.last().body, say({ kind: "done", summary: "Summary." }, { prUrl: PR_URL }));
 });
 
 test("App: an open PR is updated with the App token", async () => {
@@ -639,7 +639,7 @@ test("App: the token cannot be made: default token, PR opened, note in the respo
   assert.equal(await t.run(), "done");
   assert.deepEqual(t.w.tokens, [undefined, undefined]);
   assert.ok(t.w.logs.includes("making the App token"));
-  assert.equal(t.last().body, say({ kind: "done", prTitle: "Title", prBody: "Body", summary: "Summary." }, { prUrl: PR_URL, ciNote: CI_NOTE }));
+  assert.equal(t.last().body, say({ kind: "done", summary: "Summary." }, { prUrl: PR_URL, ciNote: CI_NOTE }));
   assert.doesNotMatch(t.last().body, /secret detail/);
 });
 

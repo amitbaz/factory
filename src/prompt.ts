@@ -37,7 +37,11 @@ export type Range = { base: string; head: string };
 export type PromptExtra = {
   spec?: { identifier: string; title: string; description: string }; notes?: string; mergeFirst?: string;
   review?: { range: Range; claims: { summary: string; checks: Check[] }; earlier: Finding[] };
+  findings?: Finding[]; // what a reviewer found, for a fix round
 };
+
+// Findings as a numbered list; the same shape wherever a prompt shows them.
+const findingList = (fs: Finding[]) => fs.map((f, n) => `${n + 1}. [${f.axis}] \`${f.where}\`: ${f.text}`).join("\n");
 
 // The agent types the range into a shell, so it carries only 40-hex SHAs.
 const SHA = /^[0-9a-f]{40}$/;
@@ -48,8 +52,7 @@ function reviewValues(r: NonNullable<PromptExtra["review"]>): Record<string, str
     ? `Checks:\n${r.claims.checks.map((c) => `- \`${c.command}\`: ${c.result}`).join("\n")}` : "Checks:\nNo checks reported.";
   return {
     BASE: r.range.base, HEAD: r.range.head, CLAIMS: `${r.claims.summary}\n\n${checks}`,
-    EARLIER: r.earlier.length ? r.earlier.map((f, n) => `${n + 1}. [${f.axis}] \`${f.where}\`: ${f.text}`).join("\n")
-      : "None. This is the first review.",
+    EARLIER: r.earlier.length ? findingList(r.earlier) : "None. This is the first review.",
   };
 }
 
@@ -71,6 +74,7 @@ export function buildPrompt(
     SPEC: extra.spec ? describe(extra.spec) : "No spec.",
     WAVE_NOTES: extra.notes ?? "No wave notes.",
     MERGE_FIRST: extra.mergeFirst ? `Merge this branch first: ${extra.mergeFirst}` : "Nothing.", PERSONA,
+    FINDINGS: extra.findings?.length ? findingList(extra.findings) : "None. This is the first round.",
   };
   if (kind === "review") {
     if (!extra.review) throw new SafeError("Unsafe review range");
