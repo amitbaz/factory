@@ -78,6 +78,7 @@ function world() {
     agent: async (): Promise<Awaited<ReturnType<ShipTicketDeps["runImplement"]>>> => doneResult,
     triage: async (): Promise<TriageResult> => ({ status: "ready", brief: "## Agent Brief\nDo it." }),
     review: async (): Promise<ReviewResult> => ({ findings: [] }),
+    runPrHook: () => {},
     prText: { title: "Title", why: "Why.", summary: "", decisions: "", mergeDanger: "**Door:** two-way" } as PrText,
     // Runs the timers minute by minute, as the clock would.
     async advance(ms: number) {
@@ -153,7 +154,7 @@ function world() {
     runImplement: async ({ signal, ...input }) => { w.agentSignal = signal; w.agentInput = input; hit("agent"); return w.agent(); },
     runTriage: async ({ signal, ...input }) => { w.agentSignal = signal; w.triageInput = input; hit("triage"); return w.triage(); },
     runReview: async ({ signal }) => { w.agentSignal = signal; hit("review"); return w.review(); },
-    runPr: async ({ signal, ...input }) => { w.agentSignal = signal; w.prInput = input; hit("write-pr"); return w.prText; },
+    runPr: async ({ signal, ...input }) => { w.agentSignal = signal; w.prInput = input; hit("write-pr"); w.runPrHook(); return w.prText; },
     state: { write: (s) => { saved.push({ ...s }); calls.push(`save:${s.reported}`); } },
     repo: "acme/app",
     runUrl: RUN_URL,
@@ -305,6 +306,8 @@ test("done with an open PR: update, not create", async () => {
   t.w.pr = { number: 5, state: "OPEN" };
   assert.equal(await t.run(), "done");
   assert.deepEqual(t.calls, [...REVIEWED, `push:${BRANCH}`, "update:5", "state:rev", "response", "save:true"]);
+  assert.equal(t.w.prArgs[0].title, "Title");
+  assert.ok(t.w.prArgs[0].body.startsWith("Why."));
 });
 
 test("continued branch without a PR, no new commits, ahead of the default branch: PR, no push", async () => {
@@ -375,21 +378,58 @@ test("the PR writer gets only the time left before the deadline", async () => {
 test("no review base, a head that cannot be read, or one that is not a SHA: no PR writer, fallback body, still done", async () => {
   const noBase = world();
   noBase.deps.git.mergeBase = async () => { throw new Error("secret"); };
-  const noHead = world();
-  // The loop reads the head once before the review; the PR section's read is the third (after the reviewer's check).
-  let reads = 0;
-  noHead.deps.git.head = async () => { if (++reads === 3) throw new Error("secret"); return HEAD_SHA; };
-  const badHead = world();
-  let readsBad = 0;
-  badHead.deps.git.head = async () => (++readsBad === 3 ? "$(id)" : HEAD_SHA);
+  // Only the PR section's read of the head goes wrong: the loop's reads before it stay good.
+  const inPrSection = (t: ReturnType<typeof world>, head: () => Promise<string>) => {
+    let inPr = false;
+    const log = t.deps.log;
+    t.deps.log = (step, err) => { if (step === "::group::Pull request") inPr = true; log(step, err); };
+    t.deps.git.head = async () => (inPr ? head() : HEAD_SHA);
+    return t;
+  };
+  const noHead = inPrSection(world(), async () => { throw new Error("secret"); });
+  const badHead = inPrSection(world(), async () => "$(id)");
   for (const t of [noBase, noHead, badHead]) {
     assert.equal(await t.run(), "done");
     assert.ok(!t.calls.includes("write-pr"));
+    assert.equal(t.calls.includes("review"), t !== noBase);
+    assert.equal(t.logs.includes("the PR writer"), t !== noBase);
     assert.equal(t.w.prArgs[0].title, "Add it");
     assert.ok(t.w.prArgs[0].body.includes("## Evidence"));
     for (const l of t.logs) assert.ok(!l.includes("secret") && !l.includes("$(id)"), l);
   }
   assert.ok(noBase.w.prArgs[0].body.includes(REVIEW_SAID.notRun));
+});
+
+test("a stop during the PR writer: stopped, no PR, Todo, delegate removed", async () => {
+  const t = world();
+  t.deps.runPr = async ({ signal }) => {
+    t.w.agentSignal = signal;
+    t.w.calls.push("write-pr");
+    t.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z";
+    return t.w.untilAborted(MIN);
+  };
+  assert.equal(await t.run(), "stopped");
+  assert.deepEqual(t.calls, [...REVIEWED, `push:${BRANCH}`, "state:todo", "clearDelegate", "response", "save:true"]);
+  assert.equal(t.last().body, STOPPED);
+});
+
+test("a stop the check after the PR writer finds: stopped, no PR", async () => {
+  const t = world();
+  t.w.runPrHook = () => { t.w.ticket.delegateId = "someone-else"; };
+  assert.equal(await t.run(), "stopped");
+  assert.deepEqual(t.calls, [...REVIEWED, `push:${BRANCH}`, "state:todo", "response", "save:true"]);
+});
+
+test("the check after the PR writer cannot be made: failed, no PR", async () => {
+  const t = world();
+  // Only the check right after the writer fails; the closing's own reads still work.
+  t.w.runPrHook = () => {
+    const real = t.deps.linear.getTicket;
+    t.deps.linear.getTicket = async () => { t.deps.linear.getTicket = real; throw new Error("secret"); };
+  };
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.calls, [...REVIEWED, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
+  assert.ok(t.logs.includes("checking Linear"));
 });
 
 test("a stop during review: stopped, no PR writer, no PR", async () => {
@@ -787,7 +827,7 @@ const untriaged = (t: ReturnType<typeof world>) => {
 };
 const TRIAGE_START = ["save:false", "eyes", "state:prog", "link", "thought", "prepare:factory-triage", "triage"];
 const STEPS = new Set(["::group::Triage", "::group::Implement and review", "::group::Pull request", "::endgroup::", "running triage", "running the agent",
-  "running the reviewer", "running the PR writer", "the run", "pushing", "opening the pull request", "posting the triage comment", "removing the design label"]);
+  "running the reviewer", "running the PR writer", "the PR writer moved the branch", "the run", "pushing", "opening the pull request", "posting the triage comment", "removing the design label"]);
 const fixedLogs = (t: ReturnType<typeof world>) => { for (const l of t.logs) assert.ok(STEPS.has(l), `unexpected log: ${l}`); };
 const notImplemented = (t: ReturnType<typeof world>) => {
   for (const c of ["agent", `prepare:${BRANCH}`]) assert.ok(!t.calls.includes(c), c);

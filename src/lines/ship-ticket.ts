@@ -150,15 +150,20 @@ export async function shipTicket(
     // Without a review base there is no range to describe, so the body falls back to code-built text.
     text = await section("Pull request", async () => {
       if (base === null) return null;
-      let prompt: string;
+      let head: string, prompt: string;
       // buildPrPrompt refuses a range that is not two SHAs (SafeError), since the writer types it into a shell.
       try {
-        prompt = buildPrPrompt({ range: { base, head: await git.head(branch) }, work: [{
+        head = await git.head(branch);
+        prompt = buildPrPrompt({ range: { base, head }, work: [{
           ...toImplement, brief: latestBrief(toImplement.comments, me)?.body ?? null, summary,
         }] });
       } catch (err) { deps.log("the PR writer", err); return null; }
-      return writePr(kit, deps, { branch, prompt, limitMs: Math.min(PR_TIMEOUT_MS, deadline - deps.now()) });
+      return writePr(kit, deps, { branch, head, prompt, limitMs: Math.min(PR_TIMEOUT_MS, deadline - deps.now()) });
     });
+    // A stop between stations, as the loop checks after each: one during the writer ends the run before the PR opens.
+    stopped ||= watch.wasStopped();
+    if (!stopped) try { stopped = await isStopped(); } catch (err) { error = true; deps.log("checking Linear", err); }
+    if (stopped || error) outcome = decideOutcome({ stopped, error, result: work?.result, commits: work?.toDeliver ?? 0 });
   }
   if (outcome.kind === "done" && deps.appToken) {
     try { token = await deps.appToken(); } catch (err) {
