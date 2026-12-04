@@ -49,7 +49,8 @@ export const runStateSchema = z.object({
 });
 export type RunState = z.infer<typeof runStateSchema>;
 
-export type AgentInput = { branch: string; prompt: string; setup: string; signal: AbortSignal };
+// One station's agent call. The job's sandbox, and the install in it, belong to main.ts.
+export type AgentInput = { branch: string; prompt: string; signal: AbortSignal };
 
 export const bindLinear = (gql: Gql) => ({
   appUserId: () => appUserId(gql),

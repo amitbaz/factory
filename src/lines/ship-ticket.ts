@@ -25,7 +25,6 @@ export type ShipTicketDeps = {
   runImplement(a: AgentInput): Promise<Result>;
   runTriage(a: AgentInput): Promise<TriageResult>;
   state: { write(s: RunState): void };
-  setup: string;
   repo: string;
   runUrl: string;
   now(): number;
@@ -87,7 +86,7 @@ export async function shipTicket(
   };
 
   let stopped = false;
-  const watch = createWatch({ linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log, setup: deps.setup });
+  const watch = createWatch({ linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log });
   const kit: Kit = { me, messages: session.messages, log: deps.log, watch: watch.watch };
   // Each station is one collapsible section of the Actions log.
   const section = async <T>(name: string, station: () => Promise<T>): Promise<T> => {

@@ -19,7 +19,7 @@ test("merge station: builds safe merge prompt, runs on target branch, and valida
         seenBranch = branch;
         seenPrompt = prompt;
         seenTimeout = limitMs;
-        return agent({ branch, prompt, setup: "s", signal: new AbortController().signal });
+        return agent({ branch, prompt, signal: new AbortController().signal });
       },
     },
     { runMerge: async () => ({ unmergedReason: "Conflict in router.ts" }) },

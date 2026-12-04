@@ -204,3 +204,17 @@ A delegated ticket in the team's In Review state now passes the start conditions
 | A reply on a ticket In Review with an open PR starts one run that updates that PR, and the ticket ends In Review | **not tested** |
 | Linear's issue history returns `toState { name }`, so a run that finished In Review is seen as an end by `leftStartedAfter` | **not tested** |
 | Two replies sent quickly on a ticket In Review start one run, not two | **not tested** |
+
+## One sandbox per job (BAZ-165)
+
+A job now creates one `bwrap()` sandbox with `createSandbox()` on its first station's branch, installs once, and runs every station in it; implement switches to the ticket branch inside the sandbox after a reset. Covered by unit tests, which run the reset and checkout with real git in a plain worktree (`test/sandbox.test.ts`). Checked on `amitbaz/sandcastle-dummy` on 2026-12-04, with the caller at `run.yml@hopper/baz-165-one-sandbox-per-job-install-the-repo-once-not`, through BAZ-172 ("Add whisper(name)", a twin of BAZ-104): [run 47379181329](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47379181329). The run's log was searched for the ticket's text and branch name: none found.
+
+| Check | Result |
+|---|---|
+| Install count per job: a ticket run that triages then implements, and a spec builder job, run the setup hook once | **ticket run: pass**: one `creating the sandbox took 6.2s` line, before triage, none before implement. **Spec builder job: not tested**; unit tests count one create |
+| Before and after timings: the `creating the sandbox took …s` and per-station lines in the Actions log, against a run on `main` | **measured**: create 6.2 s, triage 8.9 s, switching stations 0.1 s, implement 48.1 s, close 0.3 s. On `main`, [BAZ-104's run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47173680906) took 10.6 s (triage) and 48.8 s (implement), each with its own install. The saving is one install per job, 6 s on this repo, which is within the agent's run-to-run variance. A repo with a real install is needed to show it |
+| A ticket goes from triage to a PR in one job | **pass**: triage returned `ready`, then [PR 21](https://github.com/amitbaz/sandcastle-dummy/pull/21) by `hopperai[bot]` with green CI, `Result: done` |
+| `git checkout` inside a real `bwrap()` sandbox moves `HEAD`, and implement's commits land on the host's ticket branch | **pass**: the sandbox was created on the triage branch and switched in 0.1 s. Implement's commit `055841e` is on the ticket branch, pushed from the host into PR 21 |
+| A stop or timeout during a station, then `close()`: the handle closes after an aborted `sandbox.run()` | **not tested**; read from sandcastle 0.16.1's typings and code |
+| A cancelled job prints no worktree path (it holds the branch name) | **not tested**; `quietOnShutdown()` covers it in unit tests |
+| `createSandbox()` takes no abort signal, so a stop during the install takes effect only when the install ends | **known**, read from sandcastle 0.16.1 |

@@ -44,7 +44,7 @@ export async function mergeWave(
     const [s, ss] = await Promise.all([linear.getTicket(issueId), linear.getSession(sessionId)]);
     return specStopped(s, ss);
   };
-  const watch = createWatch({ linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log, setup: deps.setup });
+  const watch = createWatch({ linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log });
   const bestEffort = async (step: string, write: Promise<unknown>) => {
     try { await write; } catch (err) { deps.log(step, err); }
   };

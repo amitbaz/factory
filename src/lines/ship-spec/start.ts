@@ -82,7 +82,7 @@ export async function startSpecWave(
     const [t, s] = await Promise.all([linear.getTicket(issueId), linear.getSession(sessionId)]);
     return t.delegateId !== me || t.state.id !== expected || sessionStopped(s, requestedAt);
   };
-  const watch = createWatch({ linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log, setup: deps.setup });
+  const watch = createWatch({ linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log });
   const bestEffort = async (step: string, write: Promise<unknown>) => {
     try { await write; } catch (err) { deps.log(step, err); }
   };

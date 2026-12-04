@@ -16,7 +16,6 @@ function world(stopped = false) {
     now: () => time,
     every: (ms, fn) => { const t = { ms, next: time + ms, fn }; timers.add(t); return () => { timers.delete(t); }; },
     log: () => {},
-    setup: "the setup",
     progressPrefix: "ABC-2: ",
   });
   const advance = async (ms: number) => {
@@ -28,8 +27,7 @@ function world(stopped = false) {
     }
   };
   // The agent runs until its signal aborts or `ms` passes, then returns "ok".
-  const run = (limitMs: number, ms: number) => w.watch("b", "p", limitMs, async ({ signal, setup }) => {
-    assert.equal(setup, "the setup");
+  const run = (limitMs: number, ms: number) => w.watch("b", "p", limitMs, async ({ signal }) => {
     await advance(ms);
     return { aborted: signal.aborted };
   });

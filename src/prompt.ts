@@ -3,7 +3,8 @@ import type { Ticket } from "./linear.ts";
 import { SafeError } from "./safe-error.ts";
 import { latestBrief, latestProposalOrBrief } from "./stations/triage.ts";
 
-const sh = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+// One shell word, single-quoted.
+export const sh = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
 // Skills need a newer Node than the target repo may pin, so only that step gets
 // the factory's Node first on PATH; the package install uses the job's PATH.

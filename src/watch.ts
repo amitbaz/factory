@@ -9,7 +9,7 @@ const PROGRESS_MS = 9 * MINUTE; // Linear needs one at least every 10.
 // and keeps the session alive with progress thoughts.
 export function createWatch(o: {
   linear: Pick<Linear, "postActivity">; sessionId: string; isStopped: () => Promise<boolean>;
-  now: () => number; every: (ms: number, fn: () => void) => () => void; log: Kit["log"]; setup: string; progressPrefix?: string;
+  now: () => number; every: (ms: number, fn: () => void) => () => void; log: Kit["log"]; progressPrefix?: string;
 }): { watch: Kit["watch"]; wasStopped(): boolean } {
   let stopped = false;
   async function watch<T>(
@@ -28,7 +28,7 @@ export function createWatch(o: {
       ).catch((err) => o.log("posting progress", err));
     });
     try {
-      const result = await agent({ branch, prompt, setup: o.setup, signal: abort.signal });
+      const result = await agent({ branch, prompt, signal: abort.signal });
       abort.signal.throwIfAborted();
       return result;
     } finally {

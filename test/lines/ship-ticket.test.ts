@@ -5,7 +5,9 @@ import { payloadSchema, type RunState } from "../../src/foreman.ts";
 import type { State, Ticket } from "../../src/linear.ts";
 import { shipTicket, type ShipTicketDeps } from "../../src/lines/ship-ticket.ts";
 import { describeError } from "../../src/safe-error.ts";
-import { TRIAGE_HEADER, type TriageResult } from "../../src/stations/triage.ts";
+import { createJobSandbox, stationsIn, withSandbox, type Box } from "../../src/sandbox.ts";
+import { IMPLEMENT_MODEL } from "../../src/stations/implement.ts";
+import { TRIAGE_HEADER, TRIAGE_MODEL, type TriageResult } from "../../src/stations/triage.ts";
 import {
   CI_NOTE, FAILED, PR_SETTING, SAFE, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE, WORKFLOW_NOTE_TOO_LARGE, closing, failure, started, stillWorking,
 } from "../../src/voice.ts";
@@ -52,8 +54,8 @@ function world() {
     left: false,
     fail: new Set<string>(),
     agentSignal: undefined as AbortSignal | undefined,
-    agentInput: undefined as { branch: string; prompt: string; setup: string } | undefined,
-    triageInput: undefined as { branch: string; prompt: string; setup: string } | undefined,
+    agentInput: undefined as { branch: string; prompt: string } | undefined,
+    triageInput: undefined as { branch: string; prompt: string } | undefined,
     comments: [] as string[],
     ticket: {
       id: payload.issueId, identifier: "ABC-1", title: "Add it", description: "Please `!id` $(id)",
@@ -136,7 +138,6 @@ function world() {
     runImplement: async ({ signal, ...input }) => { w.agentSignal = signal; w.agentInput = input; hit("agent"); return w.agent(); },
     runTriage: async ({ signal, ...input }) => { w.agentSignal = signal; w.triageInput = input; hit("triage"); return w.triage(); },
     state: { write: (s) => { saved.push({ ...s }); calls.push(`save:${s.reported}`); } },
-    setup: "the setup",
     repo: "acme/app",
     runUrl: RUN_URL,
     now: () => w.time,
@@ -262,7 +263,6 @@ test("done: push, PR, In Review, response with the PR URL", async () => {
   });
   assert.equal(t.timers.size, 0);
   assert.equal(t.w.agentInput?.branch, BRANCH);
-  assert.equal(t.w.agentInput?.setup, "the setup");
   assert.match(t.w.agentInput!.prompt, /^\/implement\n[^]*Please `!id` \$\(id\)/);
 });
 
@@ -1035,4 +1035,92 @@ test("In Progress at start: skipped, a run may hold it", async () => {
   t.w.ticket.state = IN_PROGRESS;
   assert.equal(await t.run(), "skipped");
   assert.deepEqual(t.calls, []);
+});
+
+// --- one sandbox per job ---
+
+// The stations bound to a real session over a fake sandbox, run as main.ts runs a job.
+// The sandbox plays the agent: triage and implement answer through w.triage and w.agent, as <result> tags.
+function inSandbox(t: ReturnType<typeof world>) {
+  const sb = { creates: [] as string[], runs: [] as string[], checkouts: [] as string[], closes: 0 };
+  const box: Box = {
+    run: async ({ model, signal }) => {
+      t.w.agentSignal = signal;
+      const station = model === TRIAGE_MODEL ? "triage" : model === IMPLEMENT_MODEL ? "implement" : model;
+      sb.runs.push(station);
+      t.w.calls.push(station === "triage" ? "triage" : "agent");
+      const r = station === "triage" ? await t.w.triage() : await t.w.agent();
+      return { stdout: `Working.\n<result>${JSON.stringify(r)}</result>` };
+    },
+    exec: async (c) => {
+      const to = /checkout -q '(.*)' --/.exec(c)?.[1];
+      if (to) sb.checkouts.push(to);
+      return { stdout: c.includes("rev-parse") ? `${sb.checkouts.at(-1)}\n` : "", stderr: "", exitCode: 0 };
+    },
+    close: async () => { sb.closes++; return {}; },
+  };
+  const session = createJobSandbox({
+    open: async (branch) => { sb.creates.push(branch); return box; },
+    now: t.deps.now, log: t.deps.log,
+  });
+  Object.assign(t.deps, stationsIn(session));
+  return { sb, run: () => withSandbox(session, () => t.run()) };
+}
+const timings = (t: ReturnType<typeof world>) => t.logs.filter((l) => / took \d+\.\ds$/.test(l));
+
+test("sandbox: triage then implement install once and share the sandbox, closed once", async () => {
+  const t = world(); untriaged(t);
+  const s = inSandbox(t);
+  assert.equal(await s.run(), "done");
+  assert.deepEqual(s.sb, { creates: ["factory-triage"], runs: ["triage", "implement"], checkouts: [BRANCH], closes: 1 });
+  // Same history as before: the host prepares the ticket branch between the stations, then the PR.
+  const order = ["prepare:factory-triage", "triage", "comment", `prepare:${BRANCH}`, "agent", `push:${BRANCH}`, "create"];
+  assert.deepEqual(t.calls.filter((c) => order.includes(c)), order);
+  assert.deepEqual(timings(t), ["creating the sandbox took 0.0s", "triage took 0.0s", "switching stations took 0.0s",
+    "implement took 0.0s", "closing the sandbox took 0.0s"]);
+  for (const l of t.logs) assert.ok(!l.includes("abc-1") && !l.includes("Add it") && !l.includes("Working"), l);
+});
+
+test("sandbox: an already-triaged ticket still makes one sandbox, on the ticket branch", async () => {
+  const t = world();
+  const s = inSandbox(t);
+  assert.equal(await s.run(), "done");
+  assert.deepEqual(s.sb, { creates: [BRANCH], runs: ["implement"], checkouts: [], closes: 1 });
+});
+
+test("sandbox: a run that ends at triage, or stops after it, makes exactly one", async () => {
+  const proposes = world(); untriaged(proposes);
+  proposes.w.triage = async () => ({ status: "propose", brief: "## Design Proposal\nUse X.", proposal: "Use X." });
+  const stops = world(); untriaged(stops);
+  const realComment = stops.deps.linear.postComment;
+  stops.deps.linear.postComment = async (id, body) => { stops.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; return realComment(id, body); };
+  for (const [t, result] of [[proposes, "propose"], [stops, "stopped"]] as const) {
+    const s = inSandbox(t);
+    assert.equal(await s.run(), result);
+    assert.deepEqual(s.sb, { creates: ["factory-triage"], runs: ["triage"], checkouts: [], closes: 1 });
+  }
+});
+
+test("sandbox: a job that never reaches an agent makes none", async () => {
+  const t = world();
+  t.w.ticket.state = IN_PROGRESS;
+  const s = inSandbox(t);
+  assert.equal(await s.run(), "skipped");
+  assert.deepEqual(s.sb, { creates: [], runs: [], checkouts: [], closes: 0 });
+});
+
+test("sandbox: closed once when a station throws, is stopped, or times out", async () => {
+  const throws = world(); throws.w.agent = async () => { throw new Error("secret agent text"); };
+  const bad = world(); bad.w.agent = async () => ({ status: "nope" }) as never;
+  const stopped = world(); stopped.w.agent = async () => { stopped.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; return stopped.w.untilAborted(MIN); };
+  const timesOut = world(); timesOut.w.agent = async () => timesOut.w.untilAborted(121 * MIN);
+  const failed: string[] = [];
+  bad.deps.log = (step, err) => { if (err !== undefined) failed.push(`${step} failed: ${describeError(err)}`); };
+  for (const [t, result] of [[throws, "failed"], [bad, "failed"], [stopped, "stopped"], [timesOut, "failed"]] as const) {
+    const s = inSandbox(t);
+    assert.equal(await s.run(), result);
+    assert.equal(s.sb.closes, 1);
+    assert.equal(s.sb.creates.length, 1);
+  }
+  assert.deepEqual(failed, ["the run failed: StructuredOutputError: Structured output tag <result> failed schema validation"]);
 });

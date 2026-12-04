@@ -64,7 +64,7 @@ export async function buildTicket(
     return specStopped(s, ss) || t.state.id !== (inProgress ?? ticket.state).id;
   };
   const watch = createWatch({
-    linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log, setup: deps.setup,
+    linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log,
     progressPrefix: `${ref(ticket)}: `,
   });
   const kit: Kit = { me, messages: session.messages, log: deps.log, watch: watch.watch };
