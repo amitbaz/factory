@@ -5,7 +5,7 @@ import {
   leftStartedAfter, pickStates, postComment, removeLabel, getChildren, getComment, type Gql,
 } from "../src/linear.ts";
 import { SafeError } from "../src/safe-error.ts";
-import { postAction, postActivity, addLink, getSession } from "../src/agent-session.ts";
+import { postAction, postActivity, addLink, getSession, setPlan, setSummary } from "../src/agent-session.ts";
 
 type Req = { url: string; init: RequestInit };
 type Reply = { status?: number; body?: unknown };
@@ -339,10 +339,23 @@ test("postActivity sends the content and ephemeral flag", async () => {
   assert.deepEqual(calls[0].variables, { input: { agentSessionId: "sess", content: { type: "thought", body: "hi" }, ephemeral: true } });
 });
 
-test("postAction sends an action activity", async () => {
+test("postAction sends an action activity, ephemeral when asked", async () => {
   const { gql, calls } = fakeGql({ agentActivityCreate: { success: true } });
-  await postAction(gql, "sess", "Used tools", "Read ×2");
-  assert.deepEqual(calls[0].variables, { input: { agentSessionId: "sess", content: { type: "action", action: "Used tools", parameter: "Read ×2" } } });
+  await postAction(gql, "sess", { action: "Reading", parameter: "src/a.ts", ephemeral: true });
+  assert.deepEqual(calls[0].variables, {
+    input: { agentSessionId: "sess", content: { type: "action", action: "Reading", parameter: "src/a.ts" }, ephemeral: true },
+  });
+});
+
+test("setPlan sends the whole checklist and setSummary the title", async () => {
+  const { gql, calls } = fakeGql({ agentSessionUpdate: { success: true } });
+  const plan = [{ content: "Triage", status: "completed" as const }, { content: "Implement", status: "inProgress" as const }];
+  await setPlan(gql, "sess", plan);
+  await setSummary(gql, "sess", "Add it");
+  assert.match(calls[0].query, /agentSessionUpdate/);
+  assert.deepEqual(calls[0].variables, { id: "sess", input: { plan } });
+  assert.deepEqual(calls[1].variables, { id: "sess", input: { summary: "Add it" } });
+  await assert.rejects(setPlan(fakeGql({ agentSessionUpdate: { success: false } }).gql, "s", plan));
 });
 
 test("addLink sends addedExternalUrls", async () => {

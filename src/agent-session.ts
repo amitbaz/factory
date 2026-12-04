@@ -19,17 +19,41 @@ export function postActivity(gql: Gql, sessionId: string, activity: Activity): P
     });
 }
 
-// A tool use, shown in the session as "action parameter".
-export function postAction(gql: Gql, sessionId: string, action: string, parameter: string): Promise<void> {
+// A tool use, shown in the session as "action parameter". An ephemeral one is replaced by the next activity.
+export function postAction(
+  gql: Gql, sessionId: string, a: { action: string; parameter: string; ephemeral?: boolean },
+): Promise<void> {
   return mutate(gql, "agentActivityCreate",
     `mutation($input: AgentActivityCreateInput!) { agentActivityCreate(input: $input) { success } }`,
-    { input: { agentSessionId: sessionId, content: { type: "action", action, parameter } } });
+    {
+      input: {
+        agentSessionId: sessionId,
+        content: { type: "action", action: a.action, parameter: a.parameter },
+        ephemeral: a.ephemeral,
+      },
+    });
 }
 
-export function addLink(gql: Gql, sessionId: string, label: string, url: string): Promise<void> {
-  return mutate(gql, "agentSessionUpdate",
+const updateSession = (gql: Gql, sessionId: string, input: object) =>
+  mutate(gql, "agentSessionUpdate",
     `mutation($id: String!, $input: AgentSessionUpdateInput!) { agentSessionUpdate(id: $id, input: $input) { success } }`,
-    { id: sessionId, input: { addedExternalUrls: [{ label, url }] } });
+    { id: sessionId, input });
+
+export function addLink(gql: Gql, sessionId: string, label: string, url: string): Promise<void> {
+  return updateSession(gql, sessionId, { addedExternalUrls: [{ label, url }] });
+}
+
+export type PlanStatus = "pending" | "inProgress" | "completed" | "canceled";
+export type PlanStep = { content: string; status: PlanStatus };
+
+// The session's checklist (developer preview). Linear replaces the whole array on every update.
+export function setPlan(gql: Gql, sessionId: string, plan: PlanStep[]): Promise<void> {
+  return updateSession(gql, sessionId, { plan });
+}
+
+// The session's title in Linear, 1 to 255 characters.
+export function setSummary(gql: Gql, sessionId: string, summary: string): Promise<void> {
+  return updateSession(gql, sessionId, { summary });
 }
 
 type ActivityNode = {

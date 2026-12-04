@@ -1,15 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Activity } from "../../src/agent-session.ts";
+import type { Activity, PlanStep } from "../../src/agent-session.ts";
 import { payloadSchema, type RunState } from "../../src/foreman.ts";
 import type { State, Ticket } from "../../src/linear.ts";
 import { shipTicket, type ShipTicketDeps } from "../../src/lines/ship-ticket.ts";
+import { createProgress } from "../../src/progress.ts";
 import { describeError } from "../../src/safe-error.ts";
 import { createJobSandbox, stationsIn, withSandbox, type Box } from "../../src/sandbox.ts";
 import { IMPLEMENT_MODEL } from "../../src/stations/implement.ts";
 import { TRIAGE_HEADER, TRIAGE_MODEL, type TriageResult } from "../../src/stations/triage.ts";
 import {
-  CI_NOTE, FAILED, PR_SETTING, SAFE, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE, WORKFLOW_NOTE_TOO_LARGE, closing, failure, started, stillWorking,
+  CI_NOTE, FAILED, IMPLEMENTED, LINK, LIVE, PR_SETTING, SAFE, TICKET_PLAN, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE, WORKFLOW_NOTE_TOO_LARGE, closing, failure, started, stillWorking,
 } from "../../src/voice.ts";
 
 const ME = "app-user";
@@ -35,15 +36,22 @@ const payload = {
 const RUN_URL = "https://github.com/acme/app/actions/runs/1";
 const PR_URL = "https://github.com/acme/app/pull/7";
 const doneResult = { status: "done" as const, prTitle: "Title", prBody: "Body", summary: "Summary." };
+// One raw stream-json line of the agent's output.
+const assistant = (...content: object[]) => JSON.stringify({ type: "assistant", message: { content } });
+const use = (name: string, input: object) => ({ type: "tool_use", name, input });
 
 // Records writes in order; reads are left out so the lists stay readable.
 function world() {
   const calls: string[] = [];
   const activities: (Activity & { at: number })[] = [];
   const saved: RunState[] = [];
-  const timers = new Set<{ ms: number; next: number; fn: () => void }>();
+  const timers = new Set<{ ms: number; next: number; fn: () => void; once?: true }>();
   const w = {
     calls, activities, saved, timers,
+    plans: [] as PlanStep[][],
+    summaries: [] as string[],
+    actions: [] as { action: string; parameter: string; ephemeral?: boolean; at: number }[],
+    links: [] as string[],
     time: T0,
     newCommits: 1,
     ahead: 1, // of the default branch
@@ -73,7 +81,7 @@ function world() {
       const end = w.time + ms;
       while (w.time < end) {
         w.time += MIN;
-        for (const t of [...timers]) if (t.next <= w.time) { t.next += t.ms; t.fn(); }
+        for (const t of [...timers]) if (t.next <= w.time) { if (t.once) timers.delete(t); t.next += t.ms; t.fn(); }
         await new Promise((r) => setImmediate(r));
       }
     },
@@ -113,9 +121,13 @@ function world() {
         hit("removeLabel", `removeLabel:${labelId}`);
         w.ticket.labels = w.ticket.labels.filter((l) => l.id !== labelId);
       },
-      addLink: async (_s, _label, url) => { assert.equal(url, RUN_URL); hit("link"); },
+      addLink: async (_s, label, url) => { assert.ok(url === RUN_URL || url === PR_URL); hit("link"); w.links.push(`${label} ${url}`); },
       postActivity: async (_s, a) => { hit(a.type); activities.push({ ...a, at: w.time }); },
+      postAction: async (_s, a) => { if (w.fail.has("action")) throw new Error("secret"); w.actions.push({ ...a, at: w.time }); },
+      setPlan: async (_s, plan) => { if (w.fail.has("plan")) throw new Error("secret"); w.plans.push(plan); },
+      setSummary: async (_s, summary) => { if (w.fail.has("summary")) throw new Error("secret"); w.summaries.push(summary); },
     },
+    progress: undefined as never,
     git: {
       lookBranch: (branch) => ({ exists: (w.exists || w.pr !== null) && branch === w.ticket.branchName, pr: branch === w.ticket.branchName ? w.pr : null }),
       exists: () => w.exists,
@@ -144,11 +156,18 @@ function world() {
     every: (ms, fn) => { const t = { ms, next: w.time + ms, fn }; timers.add(t); return () => { timers.delete(t); }; },
     log: (step) => { w.logs.push(step); },
   };
+  deps.progress = createProgress({
+    linear: deps.linear, sessionId: payload.sessionId, redact: (s) => s.replaceAll("sk-ant-SECRET", "[redacted]"),
+    now: () => w.time, log: deps.log,
+    after: (ms, fn) => { const t = { ms, next: w.time + ms, fn, once: true as const }; timers.add(t); return () => { timers.delete(t); }; },
+  });
   return { ...w, w, deps, run: () => shipTicket(payload, deps), last: () => activities.at(-1)! };
 }
 
 const BRANCH = "amy/abc-1-add-it";
 const START = ["save:false", "eyes", "state:prog", "link", "thought", `prepare:${BRANCH}`, "agent"];
+// A done result: the implement milestone ends the agent's turn before the push.
+const DELIVER = [...START, "response"];
 // What the closing activity says, from voice.ts.
 const say = (outcome: Parameters<typeof closing>[0], o: { note?: string; prUrl?: string; ciNote?: string } = {}) =>
   closing(outcome, { note: o.note ?? "", prUrl: o.prUrl ?? "", runUrl: RUN_URL, ciNote: o.ciNote }).body;
@@ -255,7 +274,7 @@ test("a team with no started state: no state changes, run continues", async () =
 test("done: push, PR, In Review, response with the PR URL", async () => {
   const t = world();
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...DELIVER, `push:${BRANCH}`, "create", "link", "state:rev", "response", "save:true"]);
   assert.equal(t.last().body, say({ kind: "done", prTitle: "Title", prBody: "Body", summary: "Summary." }, { prUrl: PR_URL }));
   assert.deepEqual(t.saved[0], {
     issueId: payload.issueId, sessionId: payload.sessionId,
@@ -270,21 +289,21 @@ test("done with no In Review state: no second state change", async () => {
   const t = world();
   t.w.ticket.teamStates = [TODO, IN_PROGRESS, DONE];
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "create", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...DELIVER, `push:${BRANCH}`, "create", "link", "response", "save:true"]);
 });
 
 test("done with an open PR: update, not create", async () => {
   const t = world();
   t.w.pr = { number: 5, state: "OPEN" };
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "update:5", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...DELIVER, `push:${BRANCH}`, "update:5", "link", "state:rev", "response", "save:true"]);
 });
 
 test("continued branch without a PR, no new commits, ahead of the default branch: PR, no push", async () => {
   const t = world();
   Object.assign(t.w, { exists: true, newCommits: 0, ahead: 2 });
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, "create", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...DELIVER, "create", "link", "state:rev", "response", "save:true"]);
 });
 
 // --- not done ---
@@ -370,7 +389,7 @@ test("push throws on done: Todo, error, failed", async () => {
   const t = world();
   t.w.fail.add("push");
   assert.equal(await t.run(), "failed");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
+  assert.deepEqual(t.calls, [...DELIVER, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
   assert.equal(t.last().body, failure(FAILED.pushFailed, RUN_URL));
   assert.doesNotMatch(t.last().body, /secret/);
 });
@@ -398,7 +417,7 @@ test("opening the PR throws: Todo, error, failed", async () => {
   const t = world();
   t.w.fail.add("create");
   assert.equal(await t.run(), "failed");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "create", "state:todo", "error", "save:true"]);
+  assert.deepEqual(t.calls, [...DELIVER, `push:${BRANCH}`, "create", "state:todo", "error", "save:true"]);
   assert.doesNotMatch(t.last().body, /secret/);
   assert.ok(t.last().body.includes(PR_SETTING));
 });
@@ -408,7 +427,7 @@ test("updating the PR throws: the error does not mention the setting for creatin
   t.w.pr = { number: 5, state: "OPEN" };
   t.w.fail.add("update");
   assert.equal(await t.run(), "failed");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "update:5", "state:todo", "error", "save:true"]);
+  assert.deepEqual(t.calls, [...DELIVER, `push:${BRANCH}`, "update:5", "state:todo", "error", "save:true"]);
   assert.ok(!t.last().body.includes(PR_SETTING));
 });
 
@@ -539,17 +558,30 @@ test("a result that arrives after the timeout still fails", async () => {
   assert.equal(t.calls.includes("create"), false);
 });
 
-test("a thought at least every 10 minutes, ephemeral, with minutes only", async () => {
+test("a silent 60-minute station gets an ephemeral check-in every 20 minutes, so the session never goes stale", async () => {
   const t = world();
   t.w.agent = async () => { await t.advance(60 * MIN); return doneResult; };
   assert.equal(await t.run(), "done");
-  const thoughts = t.activities.filter((a) => a.type === "thought");
-  const times = [...thoughts.map((a) => a.at), T0 + 60 * MIN];
-  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] <= 10 * MIN);
-  for (const a of thoughts.slice(1)) {
-    assert.equal(a.ephemeral, true);
-    assert.ok(Array.from({ length: 61 }, (_, m) => stillWorking(m)).includes(a.body), a.body);
-  }
+  const checkIns = t.activities.filter((a) => a.type === "thought").slice(1);
+  assert.deepEqual(checkIns.map((a) => [a.at - T0, a.body, a.ephemeral]),
+    [[20 * MIN, stillWorking(20), true], [40 * MIN, stillWorking(40), true], [60 * MIN, stillWorking(60), true]]);
+  const times = [...t.activities.map((a) => a.at), T0 + 60 * MIN];
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] <= 20 * MIN);
+});
+
+test("a live line counts as a post: an agent at work gets no check-in", async () => {
+  const t = world();
+  t.w.agent = async () => {
+    for (let m = 0; m < 45; m++) {
+      t.deps.progress.live(assistant(use("Read", { file_path: `src/${m}.ts` })));
+      await t.advance(MIN);
+    }
+    return doneResult;
+  };
+  assert.equal(await t.run(), "done");
+  assert.equal(t.activities.filter((a) => a.ephemeral).length, 0);
+  assert.ok(t.w.actions.length >= 40);
+  assert.ok(t.w.actions.every((a) => a.ephemeral === true && a.action === LIVE.read));
 });
 
 test("a failing progress thought does not stop the run", async () => {
@@ -600,7 +632,7 @@ test("payload: UUIDs and an ISO date", () => {
 test("App: done mints once after the agent and uses the token for push and PR", async () => {
   const t = world(); withApp(t);
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, "mint", `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...DELIVER, "mint", `push:${BRANCH}`, "create", "link", "state:rev", "response", "save:true"]);
   assert.deepEqual(t.w.tokens, ["ghs_app", "ghs_app"]);
   assert.equal(t.last().body, say({ kind: "done", prTitle: "Title", prBody: "Body", summary: "Summary." }, { prUrl: PR_URL }));
 });
@@ -614,7 +646,7 @@ test("App: an open PR is updated with the App token", async () => {
 test("App: no new commits on a continued branch: no push, PR with the App token", async () => {
   const t = world(); withApp(t); Object.assign(t.w, { exists: true, newCommits: 0, ahead: 2 });
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, "mint", "create", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...DELIVER, "mint", "create", "link", "state:rev", "response", "save:true"]);
   assert.deepEqual(t.w.tokens, ["ghs_app"]);
 });
 
@@ -687,7 +719,8 @@ test("triage ready: comment, re-read, implement, PR", async () => {
   assert.ok(t.w.comments[0].startsWith(TRIAGE_HEADER));
   const thoughts = t.activities.filter((a) => a.type === "thought").map((a) => a.body);
   assert.equal(thoughts[0], started({ triageFirst: true }));
-  assert.ok(thoughts.includes(TRIAGED_IMPLEMENTING));
+  // Each station ends its turn with a response.
+  assert.deepEqual(t.activities.filter((a) => a.type === "response").map((a) => a.body).slice(0, 2), [TRIAGED_IMPLEMENTING, IMPLEMENTED]);
   assert.equal(t.w.triageInput?.branch, "factory-triage");
   assert.match(t.w.triageInput!.prompt, /Please `!id` \$\(id\)/);
   assert.equal(t.w.agentInput?.branch, BRANCH);
@@ -1000,7 +1033,7 @@ const followUp = () => {
 test("follow-up from In Review, done: updates the open PR and ends In Review", async () => {
   const t = followUp();
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "update:5", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...DELIVER, `push:${BRANCH}`, "update:5", "link", "state:rev", "response", "save:true"]);
   assert.equal(t.saved[0].todoStateId, "rev");
   assert.equal(t.w.ticket.state, IN_REVIEW);
 });
@@ -1123,4 +1156,116 @@ test("sandbox: closed once when a station throws, is stopped, or times out", asy
     assert.equal(s.sb.creates.length, 1);
   }
   assert.deepEqual(failed, ["the run failed: StructuredOutputError: Structured output tag <result> failed schema validation"]);
+});
+
+// --- progress in the session ---
+
+type Status = "pending" | "inProgress" | "completed" | "canceled";
+const P = TICKET_PLAN;
+const checklist = (triage: Status, implement: Status, push: Status, pr: Status) => [
+  { content: P.triage, status: triage }, { content: P.implement, status: implement },
+  { content: P.push, status: push }, { content: P.pr, status: pr },
+];
+
+test("progress: a triaged ticket's checklist skips triage, completes each step, and the PR is a link", async () => {
+  const t = world();
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.w.plans, [
+    checklist("canceled", "inProgress", "pending", "pending"),
+    checklist("canceled", "completed", "pending", "pending"),
+    checklist("canceled", "completed", "inProgress", "pending"),
+    checklist("canceled", "completed", "completed", "pending"),
+    checklist("canceled", "completed", "completed", "inProgress"),
+    checklist("canceled", "completed", "completed", "completed"),
+  ]);
+  assert.deepEqual(t.w.links, [`${LINK.run} ${RUN_URL}`, `${LINK.pr} ${PR_URL}`]);
+  assert.deepEqual(t.w.summaries, ["Add it"]);
+});
+
+test("progress: a ticket that needs triage runs every step", async () => {
+  const t = world(); untriaged(t);
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.w.plans[0], checklist("inProgress", "pending", "pending", "pending"));
+  assert.deepEqual(t.w.plans[2], checklist("completed", "inProgress", "pending", "pending"));
+  assert.deepEqual(t.w.plans.at(-1), checklist("completed", "completed", "completed", "completed"));
+});
+
+test("progress: no new commits to push: Push is canceled, the PR still completes", async () => {
+  const t = world();
+  Object.assign(t.w, { exists: true, newCommits: 0, ahead: 2 });
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.w.plans.at(-1), checklist("canceled", "completed", "canceled", "completed"));
+});
+
+for (const [name, setup, outcome, last] of [
+  ["stop", (t: ReturnType<typeof world>) => {
+    t.w.agent = async () => { t.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; return t.w.untilAborted(MIN); };
+  }, "stopped", checklist("canceled", "canceled", "canceled", "canceled")],
+  ["failure", (t: ReturnType<typeof world>) => { t.w.agent = async () => { throw new Error("boom"); }; },
+    "failed", checklist("canceled", "canceled", "canceled", "canceled")],
+  ["push failure", (t: ReturnType<typeof world>) => { t.w.fail.add("push"); },
+    "failed", checklist("canceled", "completed", "canceled", "canceled")],
+  ["PR failure", (t: ReturnType<typeof world>) => { t.w.fail.add("create"); },
+    "failed", checklist("canceled", "completed", "completed", "canceled")],
+  ["wontfix", (t: ReturnType<typeof world>) => {
+    untriaged(t);
+    t.w.triage = async () => ({ status: "wontfix", why: "rejected", explanation: "No." });
+  }, "wontfix", checklist("completed", "canceled", "canceled", "canceled")],
+] as const) {
+  test(`progress: after a ${name}, every step left is canceled before the closing message`, async () => {
+    const t = world(); setup(t);
+    assert.equal(await t.run(), outcome);
+    assert.deepEqual(t.w.plans.at(-1), last);
+    assert.ok(!t.w.links.some((l) => l.startsWith(LINK.pr)));
+  });
+}
+
+test("progress: the live line posts at most once per 20-second window, the latest event, ephemeral and redacted", async () => {
+  const t = world();
+  t.w.agent = async () => {
+    t.deps.progress.live(assistant(use("Read", { file_path: "src/a.ts" })));
+    t.deps.progress.live(assistant(use("Edit", { file_path: "src/b.ts" })));
+    t.deps.progress.live(assistant(use("Bash", { command: "echo sk-ant-SECRET && npm test" })));
+    await new Promise((r) => setImmediate(r));
+    await t.advance(MIN);
+    return doneResult;
+  };
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.w.actions.map(({ at, ...a }) => [at - T0, a]), [
+    [0, { action: LIVE.read, parameter: "src/a.ts", ephemeral: true }],
+    [MIN, { action: LIVE.run, parameter: "echo [redacted] && npm test", ephemeral: true }],
+  ]);
+});
+
+test("progress: a live line still waiting when the agent ends is dropped, so the milestone ends the turn", async () => {
+  const t = world();
+  t.w.agent = async () => {
+    t.deps.progress.live(assistant(use("Read", { file_path: "src/a.ts" })));
+    t.deps.progress.live(assistant(use("Read", { file_path: "src/b.ts" })));
+    return doneResult;
+  };
+  assert.equal(await t.run(), "done");
+  await t.advance(MIN);
+  assert.deepEqual(t.w.actions.map((a) => a.parameter), ["src/a.ts"]);
+  assert.equal(t.timers.size, 0);
+});
+
+test("progress: every progress call failing never changes the run, and logs fixed step names only", async () => {
+  const t = world(); untriaged(t);
+  for (const f of ["plan", "summary", "action", "thought", "link"]) t.w.fail.add(f);
+  const real = t.deps.linear.postActivity;
+  t.deps.linear.postActivity = async (s, a) => {
+    if (a.body === TRIAGED_IMPLEMENTING || a.body === IMPLEMENTED) throw new Error("secret");
+    return real(s, a);
+  };
+  t.w.agent = async () => {
+    t.deps.progress.live(assistant(use("Read", { file_path: "src/a.ts" })));
+    await t.advance(25 * MIN);
+    return doneResult;
+  };
+  assert.equal(await t.run(), "done");
+  assert.equal(t.last().body, say({ kind: "done", prTitle: "Title", prBody: "Body", summary: "Summary." }, { prUrl: PR_URL }));
+  for (const l of t.logs) assert.doesNotMatch(l, /secret/);
+  for (const step of ["setting the summary", "updating the checklist", "posting progress", "posting a milestone", "posting the live line", "posting a check-in"])
+    assert.ok(t.logs.includes(step), step);
 });

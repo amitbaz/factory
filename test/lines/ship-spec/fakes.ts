@@ -1,11 +1,12 @@
 // A spec world for the start, build and merge roles: records writes in order, as test/lines/ship-ticket.test.ts does.
 import assert from "node:assert/strict";
-import type { Activity } from "../../../src/agent-session.ts";
+import type { Activity, PlanStep } from "../../../src/agent-session.ts";
 import type { Payload, RunState } from "../../../src/foreman.ts";
 import type { State, Ticket } from "../../../src/linear.ts";
 import type { BuildOutcome } from "../../../src/lines/ship-spec/build.ts";
 import type { ShipSpecDeps } from "../../../src/lines/ship-spec/start.ts";
 import type { Pr } from "../../../src/outcome.ts";
+import { createProgress } from "../../../src/progress.ts";
 import { TRIAGE_HEADER, type TriageResult } from "../../../src/stations/triage.ts";
 
 export const ME = "app-user";
@@ -39,7 +40,7 @@ export function specWorld() {
   const calls: string[] = [];
   const activities: (Activity & { at: number })[] = [];
   const saved: RunState[] = [];
-  const timers = new Set<{ ms: number; next: number; fn: () => void }>();
+  const timers = new Set<{ ms: number; next: number; fn: () => void; once?: true }>();
   const ticket = (n: number, o: Partial<Ticket> = {}): Ticket => ({
     id: uuid(n), identifier: `SPEC-${n}`, title: `Ticket ${n}`, description: `Do ${n}.`, url: specRef(n).url,
     branchName: `amy/spec-${n}`, delegateId: null, parent: { id: SPEC_ID, identifier: "SPEC-1", url: "", delegateId: ME, stateType: "unstarted" },
@@ -48,6 +49,9 @@ export function specWorld() {
   });
   const w = {
     calls, activities, saved, timers,
+    plans: [] as PlanStep[][],
+    summaries: [] as string[],
+    links: [] as string[],
     time: T0,
     logs: [] as string[],
     fail: new Set<string>(),
@@ -87,7 +91,7 @@ export function specWorld() {
       const end = w.time + ms;
       while (w.time < end) {
         w.time += MIN;
-        for (const t of [...timers]) if (t.next <= w.time) { t.next += t.ms; t.fn(); }
+        for (const t of [...timers]) if (t.next <= w.time) { if (t.once) timers.delete(t); t.next += t.ms; t.fn(); }
         await new Promise((r) => setImmediate(r));
       }
     },
@@ -148,9 +152,13 @@ export function specWorld() {
         hit("removeLabel", `removeLabel:${labelId}`);
         w.tickets[id].labels = w.tickets[id].labels.filter((l) => l.id !== labelId);
       },
-      addLink: async (_s, _label, url) => { assert.equal(url, RUN_URL); hit("link"); },
+      addLink: async (_s, label, url) => { assert.ok(url === RUN_URL || url === PR_URL); hit("link"); w.links.push(`${label} ${url}`); },
       postActivity: async (_s, a) => { hit(a.type); activities.push({ ...a, at: w.time }); },
+      postAction: async () => { if (w.fail.has("action")) throw new Error("secret"); },
+      setPlan: async (_s, plan) => { if (w.fail.has("plan")) throw new Error("secret"); w.plans.push(plan); },
+      setSummary: async (_s, summary) => { if (w.fail.has("summary")) throw new Error("secret"); w.summaries.push(summary); },
     },
+    progress: undefined as never,
     git: {
       lookBranch: (b) => ({ exists: w.remote.has(b) || b in w.prs, pr: w.prs[b] ?? null }),
       exists: (b) => w.remote.has(b),
@@ -190,5 +198,9 @@ export function specWorld() {
     every: (ms, fn) => { const t = { ms, next: w.time + ms, fn }; timers.add(t); return () => { timers.delete(t); }; },
     log: (step) => { w.logs.push(step); },
   };
+  deps.progress = createProgress({
+    linear: deps.linear, sessionId: SESSION_ID, redact: (s) => s, now: () => w.time, log: deps.log,
+    after: (ms, fn) => { const t = { ms, next: w.time + ms, fn, once: true as const }; timers.add(t); return () => { timers.delete(t); }; },
+  });
   return { w, deps, last: () => activities.at(-1)! };
 }

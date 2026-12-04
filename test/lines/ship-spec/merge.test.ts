@@ -28,7 +28,7 @@ function merging(built: number[]) {
   }
   return t;
 }
-const next = (setAside: string[] = []) => ({ ...payload, spec: { priorStateId: "todo", setAside } });
+const next = (setAside: string[] = []) => ({ ...payload, spec: { priorStateId: "todo", setAside, wave: 2 } });
 
 test("one built ticket: plain merge, pushed, branch deleted, next wave dispatched with the original requestedAt", async () => {
   const t = merging([2]);
@@ -36,7 +36,7 @@ test("one built ticket: plain merge, pushed, branch deleted, next wave dispatche
   assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], t.deps), "wave");
   assert.deepEqual(t.w.calls, [
     "save:SPEC-1:false", `track:${SPEC_BRANCH}`, `track:${br(2)}`, `merge:${SPEC_BRANCH}<${br(2)}`,
-    `push:${SPEC_BRANCH}`, `delete:${br(2)}`, "thought", "dispatch", "save:SPEC-1:true",
+    `push:${SPEC_BRANCH}`, `delete:${br(2)}`, "response", "dispatch", "save:SPEC-1:true",
   ]);
   assert.deepEqual(t.w.saved[0], { issueId: SPEC_ID, sessionId: payload.sessionId, todoStateId: "todo", inProgressStateId: "prog", reported: false });
   assert.deepEqual(t.w.trailers[SPEC_BRANCH], [uuid(2)]);
@@ -51,7 +51,7 @@ test("two built tickets: merger agent with items in sortOrder and exact messages
   assert.equal(await mergeWave(p, [entry(4), entry(2)], carry, [out(4), out(2)], t.deps), "wave");
   assert.deepEqual(t.w.calls, [
     "save:SPEC-1:false", `track:${SPEC_BRANCH}`, `track:${br(2)}`, `track:${br(4)}`, `merge-agent:${SPEC_BRANCH}`,
-    `push:${SPEC_BRANCH}`, `delete:${br(2)}`, `delete:${br(4)}`, "thought", "dispatch", "save:SPEC-1:true",
+    `push:${SPEC_BRANCH}`, `delete:${br(2)}`, `delete:${br(4)}`, "response", "dispatch", "save:SPEC-1:true",
   ]);
   const prompt = t.w.agentInputs[0].prompt;
   assert.ok(prompt.includes(`INTO\n${SPEC_BRANCH}\n`));
@@ -131,7 +131,7 @@ test("last wave: done finishes with the PR, no dispatch", async () => {
   assert.equal(await mergeWave(p, [entry(3)], carry, [out(3)], t.deps), "done");
   assert.deepEqual(t.w.calls, [
     "save:SPEC-1:false", `track:${SPEC_BRANCH}`, `track:${br(3)}`, `merge:${SPEC_BRANCH}<${br(3)}`, `push:${SPEC_BRANCH}`, `delete:${br(3)}`,
-    `pr:create:${SPEC_BRANCH}`, "state:SPEC-2:rev", "state:SPEC-3:rev", "state:SPEC-4:rev", "state:SPEC-1:rev", "response", "save:SPEC-1:true",
+    `pr:create:${SPEC_BRANCH}`, "link", "state:SPEC-2:rev", "state:SPEC-3:rev", "state:SPEC-4:rev", "state:SPEC-1:rev", "response", "save:SPEC-1:true",
   ]);
   assert.equal(t.last().body, specBuilt([specRef(2), specRef(3), specRef(4)], PR_URL, ""));
   assert.deepEqual(t.w.dispatched, []);
@@ -202,7 +202,7 @@ test("an error after the push: tickets merged on the spec branch stay In Progres
   t.w.fail.add("dispatch");
   assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], t.deps), "failed");
   assert.deepEqual(t.w.calls.slice(-7), [
-    `push:${SPEC_BRANCH}`, `delete:${br(2)}`, "thought", "dispatch", "state:SPEC-1:todo", "error", "save:SPEC-1:true",
+    `push:${SPEC_BRANCH}`, `delete:${br(2)}`, "response", "dispatch", "state:SPEC-1:todo", "error", "save:SPEC-1:true",
   ]);
   assert.equal(t.w.tickets[uuid(2)].state.id, "prog");
   assert.equal(t.last().body, failure(FAILED.runError, RUN_URL, SAFE.waveOnSpec([specRef(2)])));
@@ -228,4 +228,57 @@ test("readOutcomes: every valid outcome file; unreadable ones and a missing dire
   writeFileSync(join(dir, "other.txt"), JSON.stringify(a));
   assert.deepEqual(readOutcomes(dir).sort((x, y) => x.issueId.localeCompare(y.issueId)), [a, b]);
   assert.deepEqual(readOutcomes(join(dir, "missing")), []);
+});
+
+// --- the checklist ---
+
+const steps = (...s: [string, string][]) => s.map(([content, status]) => ({ content, status }));
+
+test("checklist: the build step comes from the outcome files, the merge completes, and a wave's merge ends its turn", async () => {
+  const t = merging([2]);
+  t.w.children = [uuid(2), uuid(3)];
+  assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], t.deps), "wave");
+  assert.deepEqual(t.w.plans, [
+    steps(["Plan wave 1", "canceled"], ["Build wave 1", "completed"], ["Merge wave 1", "inProgress"], ["Pull request", "pending"]),
+    steps(["Plan wave 1", "canceled"], ["Build wave 1", "completed"], ["Merge wave 1", "completed"], ["Pull request", "pending"]),
+  ]);
+  assert.equal(t.last().type, "response");
+});
+
+test("checklist: nothing built cancels the build step; the last wave completes the PR and links it", async () => {
+  const none = merging([]);
+  await mergeWave({ ...p, spec: { ...carry, wave: 3 } }, [entry(2)], { ...carry, wave: 3 }, [out(2, "set-aside")], none.deps);
+  assert.deepEqual(none.w.plans[0].slice(6), steps(["Plan wave 3", "canceled"], ["Build wave 3", "canceled"], ["Merge wave 3", "inProgress"], ["Pull request", "pending"]));
+
+  const t = merging([3]);
+  for (const n of [2, 4]) t.w.tickets[uuid(n)].state = IN_PROGRESS;
+  t.w.trailers[SPEC_BRANCH] = [uuid(2), uuid(4)];
+  assert.equal(await mergeWave(p, [entry(3)], carry, [out(3)], t.deps), "done");
+  assert.deepEqual(t.w.plans.at(-1),
+    steps(["Plan wave 1", "canceled"], ["Build wave 1", "completed"], ["Merge wave 1", "completed"], ["Pull request", "completed"]));
+  assert.deepEqual(t.w.links, [`Pull request ${PR_URL}`]);
+});
+
+test("checklist: a stop or a failure cancels every step left", async () => {
+  const s = merging([2, 4]);
+  s.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z";
+  assert.equal(await mergeWave(p, [entry(2), entry(4)], carry, [out(2), out(4)], s.deps), "stopped");
+  assert.deepEqual(s.w.plans.at(-1),
+    steps(["Plan wave 1", "canceled"], ["Build wave 1", "completed"], ["Merge wave 1", "canceled"], ["Pull request", "canceled"]));
+
+  const f = merging([2]);
+  f.w.fail.add("push");
+  assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], f.deps), "failed");
+  assert.deepEqual(f.w.plans.at(-1)!.map((x) => x.status), ["canceled", "completed", "canceled", "canceled"]);
+});
+
+test("checklist: a failing checklist or milestone never changes the merge", async () => {
+  const t = merging([2]);
+  t.w.children = [uuid(2), uuid(3)];
+  t.w.fail.add("plan");
+  t.w.fail.add("response");
+  assert.equal(await mergeWave(p, [entry(2)], carry, [out(2)], t.deps), "wave");
+  assert.deepEqual(t.w.dispatched, [next()]);
+  assert.ok(t.w.logs.includes("updating the checklist"));
+  assert.ok(t.w.logs.includes("posting a milestone"));
 });

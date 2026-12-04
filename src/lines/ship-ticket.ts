@@ -9,8 +9,9 @@ import { pickStates } from "../linear.ts";
 import { decideOutcome, type Outcome, type resultSchema } from "../outcome.ts";
 import { implement, type Work } from "../stations/implement.ts";
 import { isTriagedReady, triage, type TriageResult } from "../stations/triage.ts";
+import type { Progress } from "../progress.ts";
 import {
-  CI_NOTE, FAILED, PR_SETTING, SAFE, TRIAGED_IMPLEMENTING, closing, started,
+  CI_NOTE, FAILED, IMPLEMENTED, LINK, PR_SETTING, SAFE, TICKET_PLAN, TRIAGED_IMPLEMENTING, closing, started,
 } from "../voice.ts";
 import { createWatch } from "../watch.ts";
 
@@ -24,6 +25,8 @@ export type ShipTicketDeps = {
   appToken?: () => Promise<string>;
   runImplement(a: AgentInput): Promise<Result>;
   runTriage(a: AgentInput): Promise<TriageResult>;
+  // The session's checklist, live line and milestones; never throws.
+  progress: Progress;
   state: { write(s: RunState): void };
   repo: string;
   runUrl: string;
@@ -39,7 +42,7 @@ export type ShipTicketResult =
 export async function shipTicket(
   payload: DispatchPayload, deps: ShipTicketDeps,
 ): Promise<ShipTicketResult> {
-  const { linear, git, pr } = deps;
+  const { linear, git, pr, progress } = deps;
   const { issueId, sessionId, requestedAt } = payload;
 
   const bestEffort = async (step: string, write: Promise<void>) => {
@@ -86,7 +89,7 @@ export async function shipTicket(
   };
 
   let stopped = false;
-  const watch = createWatch({ linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log });
+  const watch = createWatch({ progress, isStopped, now: deps.now, every: deps.every, log: deps.log });
   const kit: Kit = { me, messages: session.messages, log: deps.log, watch: watch.watch };
   // Each station is one collapsible section of the Actions log.
   const section = async <T>(name: string, station: () => Promise<T>): Promise<T> => {
@@ -100,16 +103,26 @@ export async function shipTicket(
   try {
     await bestEffort("adding the reaction", linear.addEyes(issueId));
     if (inProgress) await linear.setState(issueId, inProgress.id);
-    await bestEffort("adding the run link", linear.addLink(sessionId, "Run", deps.runUrl));
-    await bestEffort("posting the start", linear.postActivity(sessionId,
-      { type: "thought", body: started({ triageFirst: !ready }) }));
+    await bestEffort("adding the run link", linear.addLink(sessionId, LINK.run, deps.runUrl));
+    await progress.summary(ticket.title);
+    // A ready ticket skips triage.
+    await progress.plan([
+      { content: TICKET_PLAN.triage, status: ready ? "canceled" : "inProgress" },
+      { content: TICKET_PLAN.implement, status: ready ? "inProgress" : "pending" },
+      { content: TICKET_PLAN.push, status: "pending" },
+      { content: TICKET_PLAN.pr, status: "pending" },
+    ]);
+    await progress.thought(started({ triageFirst: !ready }));
     let toImplement = ticket;
     if (!ready) {
       const t = await section("Triage", () => triage(ticket, kit, deps));
+      await progress.step(TICKET_PLAN.triage, "completed");
       if ("kind" in t) triageEnd = t;
       else {
         toImplement = t;
-        await bestEffort("posting the hand-off", linear.postActivity(sessionId, { type: "thought", body: TRIAGED_IMPLEMENTING }));
+        await progress.step(TICKET_PLAN.implement, "inProgress");
+        // A response ends the turn, so a reply typed during triage reaches implement.
+        await progress.milestone(TRIAGED_IMPLEMENTING);
         // A stop that arrived while the brief was written must skip the implement sandbox.
         try { if (await isStopped()) stopped = true; } catch (err) { error = true; deps.log("checking Linear", err); }
       }
@@ -131,6 +144,11 @@ export async function shipTicket(
 
   // A stop the watch saw while triage finished still wins.
   let outcome: Outcome = triageEnd && !stopped ? triageEnd : decideOutcome({ stopped, error, result: work?.result, commits: work?.toDeliver ?? 0 });
+  if (outcome.kind === "done") {
+    await progress.step(TICKET_PLAN.implement, "completed");
+    await progress.milestone(IMPLEMENTED);
+    await progress.step(TICKET_PLAN.push, newCommits > 0 ? "inProgress" : "canceled");
+  }
   let note = "";
   let ciNote = "";
   let token: string | undefined;
@@ -144,6 +162,7 @@ export async function shipTicket(
     try {
       deps.log("pushing");
       await git.push(choice!.branch, token);
+      if (outcome.kind === "done") await progress.step(TICKET_PLAN.push, "completed");
       if (outcome.kind === "failed") note = SAFE.partialPushed(choice!.branch);
     } catch (err) {
       deps.log("pushing", err);
@@ -158,11 +177,14 @@ export async function shipTicket(
   let prUrl = "";
   if (outcome.kind === "done") {
     const { prTitle: title, prBody: body } = outcome;
+    await progress.step(TICKET_PLAN.pr, "inProgress");
     try {
       deps.log("opening the pull request");
       prUrl = choice!.openPr === null
         ? await pr.create({ branch: choice!.branch, title, body }, token)
         : await pr.update(choice!.openPr, { title, body }, token);
+      await progress.link(LINK.pr, prUrl);
+      await progress.step(TICKET_PLAN.pr, "completed");
     } catch (err) {
       deps.log("opening the pull request", err);
       outcome = { kind: "failed", reason: FAILED.prFailed };
@@ -170,6 +192,8 @@ export async function shipTicket(
     }
   }
 
+  // A skipped step, and every step left after an early end, reads as canceled.
+  await progress.end();
   try {
     const graduate = ticket.state.type === "triage" ? (triaged?.id ?? state.todoStateId) : state.todoStateId;
     const to = outcome.kind === "done" ? inReview?.id

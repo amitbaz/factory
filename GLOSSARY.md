@@ -34,6 +34,20 @@ _Avoid_: Session
 The conversation thread attached to an Order in the issue tracker where the Owner and Foreman exchange progress, questions, and decisions across Runs.
 _Avoid_: Thread, chat, run
 
+**Checklist**:
+The list of a Run's Stations on its Session (Linear's agent `plan`), each pending, in progress, completed or canceled. Not the plan Station, which plans a spec's wave.
+_Avoid_: Plan, todo list
+
+**Live line**:
+One replaceable line on the Session saying what a Station's agent is doing now.
+_Avoid_: Feed, log
+
+**Milestone**:
+A permanent line on the Session that ends a Station and the agent's turn.
+
+**Check-in**:
+A short line the Foreman posts when a Session has been quiet for 20 minutes, so it never goes stale.
+
 **Decision Gate**:
 A point where the Foreman pauses the Run and asks the Owner in the Session (missing information, design proposal, blocked question, or pull request review).
 

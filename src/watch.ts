@@ -1,15 +1,14 @@
-import type { AgentInput, Kit, Linear } from "./foreman.ts";
-import { stillWorking } from "./voice.ts";
+import type { AgentInput, Kit } from "./foreman.ts";
+import type { Progress } from "./progress.ts";
 
 const MINUTE = 60_000;
 const WATCH_MS = MINUTE;
-const PROGRESS_MS = 9 * MINUTE; // Linear needs one at least every 10.
 
 // An agent watch: enforces the time limit, stops the agent when the person stops the run,
-// and keeps the session alive with progress thoughts.
+// and has the session checked in on once it has been quiet for a while.
 export function createWatch(o: {
-  linear: Pick<Linear, "postActivity">; sessionId: string; isStopped: () => Promise<boolean>;
-  now: () => number; every: (ms: number, fn: () => void) => () => void; log: Kit["log"]; progressPrefix?: string;
+  progress: Pick<Progress, "checkIn" | "quiet" | "report">; isStopped: () => Promise<boolean>;
+  now: () => number; every: (ms: number, fn: () => void) => () => void; log: Kit["log"];
 }): { watch: Kit["watch"]; wasStopped(): boolean } {
   let stopped = false;
   async function watch<T>(
@@ -20,12 +19,7 @@ export function createWatch(o: {
     const stopWatch = o.every(WATCH_MS, () => {
       if (o.now() - startedAt >= limitMs) abort.abort();
       o.isStopped().then((stop) => { if (stop) { stopped = true; abort.abort(); } }, (err) => o.log("checking Linear", err));
-    });
-    const stopProgress = o.every(PROGRESS_MS, () => {
-      const minutes = Math.floor((o.now() - startedAt) / MINUTE);
-      o.linear.postActivity(o.sessionId,
-        { type: "thought", body: `${o.progressPrefix ?? ""}${stillWorking(minutes)}`, ephemeral: true },
-      ).catch((err) => o.log("posting progress", err));
+      o.progress.checkIn(Math.floor((o.now() - startedAt) / MINUTE));
     });
     try {
       const result = await agent({ branch, prompt, signal: abort.signal });
@@ -33,7 +27,8 @@ export function createWatch(o: {
       return result;
     } finally {
       stopWatch();
-      stopProgress();
+      o.progress.quiet();
+      o.progress.report();
     }
   }
   return { watch, wasStopped: () => stopped };
