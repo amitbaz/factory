@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import type { Ticket } from "./linear.ts";
+import type { Check } from "./outcome.ts";
 import { SafeError } from "./safe-error.ts";
+import type { Finding } from "./stations/review.ts";
 import { latestBrief, latestProposalOrBrief } from "./stations/triage.ts";
 
 // One shell word, single-quoted.
@@ -18,7 +20,7 @@ export function setupCommand(rootFiles: string[]): string {
 // Read here and passed inline. Never use sandcastle's promptFile: it runs !`commands` found
 // in the prompt, and ticket text is untrusted.
 const read = (name: string) => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), "utf8");
-const templates = { implement: read("implement"), triage: read("triage"), plan: read("plan"), merge: read("merge") };
+const templates = { implement: read("implement"), triage: read("triage"), plan: read("plan"), merge: read("merge"), review: read("review") };
 const PERSONA = read("persona");
 
 // One pass with a function, so placeholders or $-patterns inside ticket text stay literal.
@@ -28,14 +30,32 @@ const fill = (template: string, values: Record<string, string>) =>
 const describe = (t: { identifier: string; title: string; description: string }) =>
   `Identifier: ${t.identifier}\nTitle: ${t.title}\n\nDescription:\n${t.description}`;
 
+// The commits a review covers, as full SHAs.
+export type Range = { base: string; head: string };
+
 // What a spec's ticket gets beyond the ticket itself.
 export type PromptExtra = {
   spec?: { identifier: string; title: string; description: string }; notes?: string; mergeFirst?: string;
+  review?: { range: Range; claims: { summary: string; checks: Check[] }; earlier: Finding[] };
 };
+
+// The agent types the range into a shell, so it carries only 40-hex SHAs.
+const SHA = /^[0-9a-f]{40}$/;
+
+function reviewValues(r: NonNullable<PromptExtra["review"]>): Record<string, string> {
+  if (!SHA.test(r.range.base) || !SHA.test(r.range.head)) throw new SafeError("Unsafe review range");
+  const checks = r.claims.checks.length
+    ? `Checks:\n${r.claims.checks.map((c) => `- \`${c.command}\`: ${c.result}`).join("\n")}` : "Checks:\nNo checks reported.";
+  return {
+    BASE: r.range.base, HEAD: r.range.head, CLAIMS: `${r.claims.summary}\n\n${checks}`,
+    EARLIER: r.earlier.length ? r.earlier.map((f, n) => `${n + 1}. [${f.axis}] \`${f.where}\`: ${f.text}`).join("\n")
+      : "None. This is the first review.",
+  };
+}
 
 // Ticket text goes in verbatim, never escaped or altered.
 export function buildPrompt(
-  kind: "implement" | "triage", ticket: Ticket, messages: { from: "person" | "agent"; body: string }[], appUserId: string,
+  kind: "implement" | "triage" | "review", ticket: Ticket, messages: { from: "person" | "agent"; body: string }[], appUserId: string,
   extra: PromptExtra = {},
 ): string {
   const comments = ticket.comments.length
@@ -52,6 +72,10 @@ export function buildPrompt(
     WAVE_NOTES: extra.notes ?? "No wave notes.",
     MERGE_FIRST: extra.mergeFirst ? `Merge this branch first: ${extra.mergeFirst}` : "Nothing.", PERSONA,
   };
+  if (kind === "review") {
+    if (!extra.review) throw new SafeError("Unsafe review range");
+    Object.assign(values, reviewValues(extra.review));
+  }
   return fill(templates[kind], values);
 }
 

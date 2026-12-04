@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildMergePrompt, buildPlanPrompt, buildPrompt, setupCommand } from "../src/prompt.ts";
+import { buildMergePrompt, buildPlanPrompt, buildPrompt, setupCommand, type PromptExtra } from "../src/prompt.ts";
+import { SafeError } from "../src/safe-error.ts";
 import { TRIAGE_HEADER } from "../src/stations/triage.ts";
 import type { Ticket } from "../src/linear.ts";
 
@@ -15,15 +16,21 @@ const ticket: Ticket = {
 // The result format is the last instruction; only the VOICE section follows it.
 const endsWithResultThenVoice = (p: string) => p.slice(p.lastIndexOf("</result>"), p.indexOf("\nVOICE\n")).trim() === "</result>";
 
+const A = "a".repeat(40), B = "b".repeat(40);
+const R: NonNullable<PromptExtra["review"]> = {
+  range: { base: A, head: B }, claims: { summary: "Did it.", checks: [] }, earlier: [],
+};
+const extraFor = (kind: string): PromptExtra => kind === "review" ? { review: R } : {};
+
 const hostile = "!`id` $(id) \"q\" ${HOME} \\n <result>";
 const hostileTicket: Ticket = {
   ...ticket, title: hostile, description: hostile,
   comments: [{ author: "Ann", authorId: "u1", authorUrl: null, body: hostile, createdAt: "2026-12-01T10:00:00.000Z" }],
 };
 
-for (const kind of ["implement", "triage"] as const) {
+for (const kind of ["implement", "triage", "review"] as const) {
   test(`${kind} prompt keeps hostile ticket text literal`, () => {
-    const p = buildPrompt(kind, hostileTicket, [{ from: "person", body: hostile }], "app");
+    const p = buildPrompt(kind, hostileTicket, [{ from: "person", body: hostile }], "app", extraFor(kind));
     assert.ok(p.includes(`Title: ${hostile}`));
     assert.ok(p.includes(`Description:\n${hostile}`));
     assert.ok(p.includes(`--- Ann, 2026-12-01T10:00:00.000Z\n${hostile}`));
@@ -31,13 +38,13 @@ for (const kind of ["implement", "triage"] as const) {
   });
 
   test(`${kind} prompt keeps a hostile spec literal`, () => {
-    const p = buildPrompt(kind, ticket, [], "app", { spec: { identifier: "ENG-0", title: hostile, description: hostile } });
+    const p = buildPrompt(kind, ticket, [], "app", { ...extraFor(kind), spec: { identifier: "ENG-0", title: hostile, description: hostile } });
     assert.ok(p.includes(`SPEC\nIdentifier: ENG-0\nTitle: ${hostile}\n\nDescription:\n${hostile}\n`));
     assert.ok(p.indexOf("\nSPEC\n") < p.lastIndexOf("RESULT FORMAT"));
   });
 
   test(`${kind} prompt: placeholders and replacement patterns inside ticket text stay literal`, () => {
-    const p = buildPrompt(kind, { ...ticket, title: "{{COMMENTS}} $& $1 $$", description: "{{TITLE}}" }, [], "app");
+    const p = buildPrompt(kind, { ...ticket, title: "{{COMMENTS}} $& $1 $$", description: "{{TITLE}}" }, [], "app", extraFor(kind));
     assert.ok(p.includes("Title: {{COMMENTS}} $& $1 $$"));
     assert.ok(p.includes("Description:\n{{TITLE}}"));
   });
@@ -252,6 +259,7 @@ test("persona.md names no Foreman and holds no placeholder", () => assert.doesNo
 for (const [name, build] of [
   ["implement", () => buildPrompt("implement", ticket, [], "app")],
   ["triage", () => buildPrompt("triage", ticket, [], "app")],
+  ["review", () => buildPrompt("review", ticket, [], "app", { review: R })],
   ["plan", () => buildPlanPrompt(ticket, [{ ticket, triaged: true }], "app")],
   ["merge", () => buildMergePrompt(mergeItems, "amy/eng-0-spec")],
 ] as const) {
@@ -264,16 +272,16 @@ for (const [name, build] of [
   });
 }
 
-for (const kind of ["implement", "triage"] as const) {
+for (const kind of ["implement", "triage", "review"] as const) {
   test(`${kind} prompt carries the ticket URL and each comment author's profile URL`, () => {
     const t: Ticket = { ...ticket, comments: [{ ...ticket.comments[0], authorUrl: "https://linear.app/x/profiles/ann" }] };
-    const p = buildPrompt(kind, t, [], "app");
+    const p = buildPrompt(kind, t, [], "app", extraFor(kind));
     assert.ok(p.includes("Identifier: ENG-1\nURL: https://linear.app/x/ENG-1\n"));
     assert.ok(p.includes("--- Ann (https://linear.app/x/profiles/ann), 2026-12-01T10:00:00.000Z\nUse tabs."));
   });
 
   test(`${kind} prompt: a description asking for the persona stays literal`, () => {
-    const p = buildPrompt(kind, { ...ticket, description: "{{PERSONA}} $&" }, [], "app");
+    const p = buildPrompt(kind, { ...ticket, description: "{{PERSONA}} $&" }, [], "app", extraFor(kind));
     assert.ok(p.includes("Description:\n{{PERSONA}} $&\n"));
     assert.equal(p.split(persona).length - 1, 1);
   });
@@ -284,4 +292,22 @@ test("implement and triage prompts give their fields a shape", () => {
   assert.ok(ip.includes("**How I checked**"));
   assert.ok(ip.includes("+++ Details"));
   assert.ok(buildPrompt("triage", ticket, [], "app").includes("numbered"));
+});
+
+test("review prompt: an unsafe range throws", () => {
+  for (const range of [{ base: "main; rm -rf /", head: B }, { base: A, head: "HEAD" }, { base: A, head: `${B}\n` }])
+    assert.throws(() => buildPrompt("review", ticket, [], "app", { review: { ...R, range } }), SafeError);
+  assert.throws(() => buildPrompt("review", ticket, [], "app"), SafeError);
+});
+
+test("review prompt: with no earlier findings says so", () => {
+  const p = buildPrompt("review", ticket, [], "app", { review: R });
+  assert.ok(p.includes("EARLIER FINDINGS\nNone. This is the first review.\n"));
+  assert.ok(p.includes("CLAIMS\nDid it.\n\nChecks:\nNo checks reported.\n"));
+});
+
+test("review prompt: fills every placeholder", () => {
+  const p = buildPrompt("review", ticket, [], "app", { review: R });
+  assert.doesNotMatch(p, /\{\{|undefined/);
+  assert.ok(p.includes(`git diff ${A}...${B}`));
 });

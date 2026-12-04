@@ -120,6 +120,8 @@ function world() {
       lookBranch: (branch) => ({ exists: (w.exists || w.pr !== null) && branch === w.ticket.branchName, pr: branch === w.ticket.branchName ? w.pr : null }),
       exists: () => w.exists,
       head: async () => "head-sha",
+      mergeBase: async () => "base-sha",
+      resetBranch: async () => {},
       prepareBranch: async (c) => { hit("prepare", `prepare:${c.branch}`); return "start-sha"; },
       countCommits: async (start) => { if (start === null) return w.ahead; assert.equal(start, "start-sha"); return w.newCommits; },
       push: async (branch, token) => { w.tokens.push(token); hit("push", `push:${branch}`); },

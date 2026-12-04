@@ -156,6 +156,8 @@ export function specWorld() {
       exists: (b) => w.remote.has(b),
       prepareBranch: async (c, base) => { hit("prepare", `prepare:${c.branch}${base ? `:${base}` : ""}`); return `start:${c.branch}`; },
       head: async (b) => `head:${b}`,
+      mergeBase: async () => "base-sha",
+      resetBranch: async () => {},
       countCommits: async (start, b) => start === `refs/remotes/origin/${b}` ? w.ahead
         : start?.startsWith("refs/remotes/origin/") || start === null ? w.toDeliver : w.newCommits,
       push: async (b, token) => { w.tokens.push(token); hit("push", `push:${b}`); },

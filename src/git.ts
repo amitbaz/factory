@@ -95,6 +95,18 @@ export function createGit(c: GitConfig, gh: Gh): GitDeps {
       checkName(branch);
       return git(["rev-parse", "--verify", `refs/heads/${branch}`]);
     },
+    // The fork point from `base` (default: origin's default branch): what a review of the branch starts from.
+    async mergeBase(branch, base) {
+      checkName(branch);
+      if (base !== null) checkName(base);
+      return git(["merge-base", `refs/remotes/origin/${base ?? c.defaultBranch}`, `refs/heads/${branch}`]);
+    },
+    // update-ref, not `branch -f`: the job's sandbox worktree has the branch checked out and git refuses to force that.
+    async resetBranch(branch, sha) {
+      checkName(branch);
+      if (!/^[0-9a-f]{40}$/.test(sha)) throw new SafeError("Invalid commit");
+      git(["update-ref", `refs/heads/${branch}`, sha]);
+    },
     async prepareBranch({ branch, continueFrom }, base) {
       checkName(branch);
       if (base !== undefined) checkName(base);

@@ -6,6 +6,10 @@ export const resultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("blocked"), question: z.string().min(1) }),
 ]);
 
+// A check the implementer ran, as it reports it.
+export const checkSchema = z.object({ command: z.string().min(1), result: z.string().min(1) });
+export type Check = z.infer<typeof checkSchema>;
+
 // Why triage says the work should not be done; each reads differently on the ticket.
 export const WONTFIX_WHY = ["already-implemented", "rejected", "cannot-reproduce"] as const;
 export type WontfixWhy = (typeof WONTFIX_WHY)[number];
