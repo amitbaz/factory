@@ -1,29 +1,28 @@
-<h1 align="center">Hopper</h1>
+# Hopper
 
-<p align="center"><strong>Delegate a Linear issue, get a GitHub pull request.</strong></p>
+**The code for a software Factory you run yourself, on your own accounts. Its Foreman, Hopper, turns a Linear ticket into a GitHub pull request.**
 
-<p align="center">
-  <a href="https://nodejs.org"><img alt="Node.js 24" src="https://img.shields.io/badge/Node.js-24-5FA04E?logo=nodedotjs&logoColor=white"></a>
-  <a href="https://www.typescriptlang.org"><img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white"></a>
-  <a href="https://workers.cloudflare.com"><img alt="Cloudflare Workers" src="https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white"></a>
-  <a href="https://docs.github.com/actions"><img alt="GitHub Actions" src="https://img.shields.io/badge/GitHub-Actions-2088FF?logo=githubactions&logoColor=white"></a>
-  <a href="https://linear.app"><img alt="Linear" src="https://img.shields.io/badge/Linear-agent-5E6AD2?logo=linear&logoColor=white"></a>
-  <a href="https://claude.com/claude-code"><img alt="Claude Code" src="https://img.shields.io/badge/Claude-Code-D97757?logo=claude&logoColor=white"></a>
-</p>
+Meet Hopper, the Foreman of your very own software Factory. Hand Hopper a Linear ticket, put on your hard hat, and come back to a pull request. The Stations hum, the Line moves, and nobody leaves a mess on the floor.
 
-<p align="center">
-  <a href="#how-it-works">How it works</a> •
-  <a href="#what-you-need">What you need</a> •
-  <a href="#get-started">Get started</a> •
-  <a href="#documentation">Documentation</a>
-</p>
+Hopper runs the Factory, and you own it. A quick tour of the org chart:
 
-Hopper is a software **Factory** you run yourself. Delegate a Linear Ticket or Spec to its **Foreman** (named **Hopper** by default) and it comes back as a pull request. Claude Code **Stations** do the work in a sandbox on a GitHub Actions runner, while the Foreman coordinates the **Line** and reports progress, questions and the result in the Linear **Session**.
+- **The Factory** is the whole plant: a Cloudflare worker, a GitHub Actions workflow and Claude Code agents, all on your own GitHub, Cloudflare, Linear and Claude accounts. It belongs to you, the **Owner**. Nothing is shared or hosted for you.
+- **Hopper** is the **Foreman**, a persona that runs the Factory for you. Hopper takes your **Order** in Linear, puts it on the right **Line**, sets the **Stations** to work, and talks with you in the Order's Linear **Session**. In Linear, Hopper is the app you delegate to: `Hopper` is its default name, and you can call yours something else.
+- **The Stations** are the specialists on the floor. Each one runs Claude Code in a sandbox on a GitHub Actions runner, does one job and hands back a typed result. Only the Foreman writes to Linear.
 
-> [!NOTE]
-> Each person runs their own Factory, with their own GitHub, Cloudflare, Linear and Claude accounts. Nothing is shared or hosted for you.
+Why run your own Factory:
+
+- **Your floor, your rules.** The work runs on your runner, your worker and your Claude plan, in the repository you label.
+- **Hopper asks before building something big.** Triage stops at a **Decision Gate** with a question or a design proposal, and you reply in the Session.
+- **A whole Spec ships as one pull request.** Give Hopper a parent issue with sub-issues and they are built in Waves, merged together, and delivered in one pull request.
+
+It is not for you if you want a hosted service, or if open network access for the agent is a deal-breaker (see the trust note below).
+
+**Status:** early and under daily development; target repositories call the workflow at `@main` until a release tag exists. [docs/verify-first.md](docs/verify-first.md) lists what is proven on real services, what is untested, and the known issues.
 
 ## How it works
+
+Beep boop, here is the floor plan. An Order travels from Linear to your repository and comes back as a pull request:
 
 ```mermaid
 flowchart LR
@@ -36,46 +35,48 @@ flowchart LR
     F --> G
 ```
 
-The Factory takes an **Order** that is:
+The Factory starts a **Run** for an Order that:
 
-- labelled `repo:owner/name`,
-- in **Todo**, **Backlog** or **Triage**,
-- delegated to `Hopper`.
+- has exactly one `repo:owner/name` label, naming the target repository,
+- is in **Todo**, **Backlog**, **Triage** or **In Review**,
+- is delegated to `Hopper`, or mentions `@Hopper` while it has no delegate.
 
-The Foreman then routes it onto a Production Line:
+Hopper then puts the Order on a Production Line:
 
 | Line | Order | Stations | Delivers |
 | --- | --- | --- | --- |
-| `ship-ticket` | A single Ticket | `triage` → `implement` | One pull request, Ticket moves to In Review |
-| `ship-spec` | A Spec (parent issue with open sub-issues) | Waves of `plan` → parallel `triage` + `implement` → `merge` | One pull request for the whole Spec |
+| `ship-ticket` | A single Ticket | `triage` → `implement` | One pull request, and the Ticket moves to In Review |
+| `ship-spec` | A Spec (a parent issue with open sub-issues) | Waves of `plan` (for two or more Tickets) → parallel `triage` + `implement` → `merge` | One pull request for the whole Spec |
 
-`triage` pauses at a **Decision Gate** with a design proposal when the change is non-trivial or the Ticket is labelled `design`, and is skipped when the latest triage comment is an Agent Brief and the Ticket has no `design` label. Reply in the Session to approve or ask for changes, and the next **Run** picks up from there.
-
-Each Station runs Claude Code in a sandbox with one prompt and a typed result. Only the Foreman writes to Linear.
+`triage` pauses at a Decision Gate when it needs information, when the change needs a design proposal, or when the Ticket is labelled `design`. It is skipped when the latest triage comment is an Agent Brief and the Ticket has no `design` label. Reply in the Session to answer or approve, and the next Run picks up from there.
 
 > [!IMPORTANT]
-> Ticket text is treated as untrusted. The sandbox receives the repository and the Claude token only, prompts are passed inline, and logs carry fixed step names rather than anything from a Ticket. See the invariants in [CLAUDE.md](CLAUDE.md).
+> Ticket text is treated as untrusted. The sandbox receives the repository and the Claude token only, prompts are passed inline, and logs carry fixed step names rather than anything from a Ticket. The agent's network is open, so an agent following instructions planted in a Ticket could send the repository's code or the Claude token to the internet. Delegate only Tickets you trust. See the invariants in [CLAUDE.md](CLAUDE.md) and the risks in [docs/setup.md](docs/setup.md#before-you-rely-on-it).
 
 ## What you need
 
+Every good robot needs a toolbox. Yours holds:
+
 - A **GitHub** account, with a GitHub App you create (the worker's key to start Runs)
 - A **Cloudflare** account to host the worker (the free plan is enough)
-- A **Linear** workspace, with an app you create (named `Hopper` by default)
+- A **Linear** workspace where you can create apps, with an app you create (named `Hopper` by default)
 - **Claude Code** on a Pro or Max plan, for the agent's token
-- **Node** and the **GitHub CLI** on your computer, once, for setup
+- **Node 24 or newer**, `npm`, `openssl` and the **GitHub CLI** (`gh`, signed in) on your computer, for setup
 
 ## Get started
 
-Follow [docs/setup.md](docs/setup.md). It takes about half an hour and links straight to the pages that create the apps.
+Clock in here. You set up the Factory once, then add each repository you want Hopper to work in:
 
-> [!TIP]
-> Once set up, create a Ticket labelled `repo:owner/name`, delegate it to Hopper, and follow the Run from the Session or your repository's Actions tab.
+1. Follow [docs/setup.md](docs/setup.md). It links straight to the pages that create the apps.
+2. Create a Ticket with the label `repo:owner/name` and a description of what you want.
+3. Set its **Delegate** to `Hopper`, or mention `@Hopper` in a comment on it.
+4. Follow the Run from the Session or from your repository's Actions tab.
 
 ## Documentation
 
 | Document | What's in it |
 | --- | --- |
-| [GLOSSARY.md](GLOSSARY.md) | Domain vocabulary: Factory, Foreman, Order, Line, Station, Run, Session, Gate |
+| [GLOSSARY.md](GLOSSARY.md) | Domain vocabulary: Factory, Owner, Foreman, Order, Line, Station, Run, Session, Decision Gate |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Execution flow, module boundaries, locks and `run-state.json` |
 | [docs/setup.md](docs/setup.md) | GitHub App, worker, Linear app and target repository setup |
 | [docs/verify-first.md](docs/verify-first.md) | What is proven on real services, what is untested, and known issues |
