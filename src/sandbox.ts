@@ -11,6 +11,8 @@ import { SafeError } from "./safe-error.ts";
 import { IMPLEMENT_MODEL, IMPLEMENT_TIMEOUT_MS } from "./stations/implement.ts";
 import { MERGE_MODEL, MERGE_TIMEOUT_MS, mergeSchema } from "./stations/merge.ts";
 import { PLAN_MODEL, PLAN_TIMEOUT_MS, planSchema } from "./stations/plan.ts";
+import { PR_MODEL, PR_TIMEOUT_MS, prTextSchema } from "./stations/pr.ts";
+import { REVIEW_MODEL, REVIEW_TIMEOUT_MS, reviewSchema } from "./stations/review.ts";
 import { TRIAGE_MODEL, TRIAGE_TIMEOUT_MS, triageSchema } from "./stations/triage.ts";
 
 export type Station<T> = { name: string; model: string; schema: z.ZodType<T>; timeoutMs: number };
@@ -112,6 +114,8 @@ export const stationsIn = (sandbox: Pick<JobSandbox, "run">) => {
     runImplement: bind({ name: "implement", model: IMPLEMENT_MODEL, schema: resultSchema, timeoutMs: IMPLEMENT_TIMEOUT_MS }),
     runPlan: bind({ name: "plan", model: PLAN_MODEL, schema: planSchema, timeoutMs: PLAN_TIMEOUT_MS }),
     runMerge: bind({ name: "merge", model: MERGE_MODEL, schema: mergeSchema, timeoutMs: MERGE_TIMEOUT_MS }),
+    runReview: bind({ name: "review", model: REVIEW_MODEL, schema: reviewSchema, timeoutMs: REVIEW_TIMEOUT_MS }),
+    runPr: bind({ name: "pr", model: PR_MODEL, schema: prTextSchema, timeoutMs: PR_TIMEOUT_MS }),
   };
 };
 

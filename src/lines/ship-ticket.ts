@@ -7,13 +7,16 @@ import {
 import type { DispatchPayload } from "../github-app.ts";
 import { pickStates } from "../linear.ts";
 import { decideOutcome, type Outcome, type resultSchema } from "../outcome.ts";
-import { ticketPrBody } from "../pr-body.ts";
-import { implement, type Work } from "../stations/implement.ts";
-import { isTriagedReady, triage, type TriageResult } from "../stations/triage.ts";
+import { ticketPrBody, type PrText } from "../pr-body.ts";
+import { buildPrPrompt } from "../prompt.ts";
+import { PR_TIMEOUT_MS, writePr } from "../stations/pr.ts";
+import type { ReviewResult } from "../stations/review.ts";
+import { isTriagedReady, latestBrief, triage, type TriageResult } from "../stations/triage.ts";
 import {
-  CI_NOTE, FAILED, PR_SETTING, SAFE, TRIAGED_IMPLEMENTING, closing, started,
+  CI_NOTE, FAILED, PR_SETTING, SAFE, TRIAGED_IMPLEMENTING, closing, started, withReview,
 } from "../voice.ts";
 import { createWatch } from "../watch.ts";
+import { STEP_BUDGET_MS, buildAndReview, type Built } from "./review-loop.ts";
 
 type Result = z.infer<typeof resultSchema>;
 
@@ -25,6 +28,8 @@ export type ShipTicketDeps = {
   appToken?: () => Promise<string>;
   runImplement(a: AgentInput): Promise<Result>;
   runTriage(a: AgentInput): Promise<TriageResult>;
+  runReview(a: AgentInput): Promise<ReviewResult>;
+  runPr(a: AgentInput): Promise<PrText>;
   state: { write(s: RunState): void };
   repo: string;
   runUrl: string;
@@ -74,6 +79,7 @@ export async function shipTicket(
     return "stopped";
   }
 
+  const deadline = deps.now() + STEP_BUDGET_MS;
   const { inProgress, inReview, triaged } = pickStates(ticket.teamStates);
   const ready = isTriagedReady(ticket.comments, me) && !hasDesignLabel(ticket.labels);
   const state: RunState = {
@@ -96,15 +102,15 @@ export async function shipTicket(
   };
 
   let triageEnd: Outcome | undefined;
-  let work: Work | undefined;
+  let built: Built | undefined;
   let error = false;
+  let toImplement = ticket;
   try {
     await bestEffort("adding the reaction", linear.addEyes(issueId));
     if (inProgress) await linear.setState(issueId, inProgress.id);
     await bestEffort("adding the run link", linear.addLink(sessionId, "Run", deps.runUrl));
     await bestEffort("posting the start", linear.postActivity(sessionId,
       { type: "thought", body: started({ triageFirst: !ready }) }));
-    let toImplement = ticket;
     if (!ready) {
       const t = await section("Triage", () => triage(ticket, kit, deps));
       if ("kind" in t) triageEnd = t;
@@ -117,12 +123,13 @@ export async function shipTicket(
     }
     stopped ||= watch.wasStopped();
     if (!triageEnd && !stopped && !error)
-      work = await section("Implement", () => implement(toImplement, kit, deps, isStopped));
+      built = await section("Implement and review", () => buildAndReview(toImplement, kit, deps, isStopped, { deadline, now: deps.now }));
   } catch (err) {
     error = true;
     deps.log("the run", err);
   }
   stopped ||= watch.wasStopped();
+  const work = built?.work;
   if (work) {
     error ||= work.error;
     stopped ||= work.stopped;
@@ -135,6 +142,24 @@ export async function shipTicket(
   let note = "";
   let ciNote = "";
   let token: string | undefined;
+  let text: PrText | null = null;
+  if (outcome.kind === "done") {
+    const { summary } = outcome;
+    const branch = choice!.branch;
+    const base = built!.base;
+    // Without a review base there is no range to describe, so the body falls back to code-built text.
+    text = await section("Pull request", async () => {
+      if (base === null) return null;
+      let prompt: string;
+      // buildPrPrompt refuses a range that is not two SHAs (SafeError), since the writer types it into a shell.
+      try {
+        prompt = buildPrPrompt({ range: { base, head: await git.head(branch) }, work: [{
+          ...toImplement, brief: latestBrief(toImplement.comments, me)?.body ?? null, summary,
+        }] });
+      } catch (err) { deps.log("the PR writer", err); return null; }
+      return writePr(kit, deps, { branch, prompt, limitMs: Math.min(PR_TIMEOUT_MS, deadline - deps.now()) });
+    });
+  }
   if (outcome.kind === "done" && deps.appToken) {
     try { token = await deps.appToken(); } catch (err) {
       deps.log("making the App token", err);
@@ -158,11 +183,7 @@ export async function shipTicket(
   }
   let prUrl = "";
   if (outcome.kind === "done") {
-    // Interim: the PR station replaces this text.
-    const { title, body } = ticketPrBody({
-      text: null, ticket, summary: outcome.summary, checks: work?.result?.status === "done" ? work.result.checks : [],
-      review: { status: "not-run", rounds: 0, open: [], notes: [] },
-    });
+    const { title, body } = ticketPrBody({ text, ticket, summary: outcome.summary, checks: built!.checks, review: built!.review });
     try {
       deps.log("opening the pull request");
       prUrl = choice!.openPr === null
@@ -173,6 +194,7 @@ export async function shipTicket(
       outcome = { kind: "failed", reason: FAILED.prFailed };
       if (choice!.openPr === null && !token) outcome.reason += ` ${PR_SETTING}`;
     }
+    if (outcome.kind === "done") outcome = { ...outcome, summary: withReview(outcome.summary, built!.review) };
   }
 
   try {

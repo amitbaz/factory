@@ -6,10 +6,13 @@ import type { State, Ticket } from "../../src/linear.ts";
 import { shipTicket, type ShipTicketDeps } from "../../src/lines/ship-ticket.ts";
 import { describeError } from "../../src/safe-error.ts";
 import { createJobSandbox, stationsIn, withSandbox, type Box } from "../../src/sandbox.ts";
+import type { PrText } from "../../src/pr-body.ts";
 import { IMPLEMENT_MODEL } from "../../src/stations/implement.ts";
+import type { Finding, ReviewEnd, ReviewResult } from "../../src/stations/review.ts";
 import { TRIAGE_HEADER, TRIAGE_MODEL, type TriageResult } from "../../src/stations/triage.ts";
 import {
-  CI_NOTE, FAILED, PR_SETTING, SAFE, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE, WORKFLOW_NOTE_TOO_LARGE, closing, failure, started, stillWorking,
+  CI_NOTE, FAILED, PR_SETTING, REVIEW_SAID, SAFE, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE, WORKFLOW_NOTE_TOO_LARGE, closing, failure, started,
+  stillWorking, withReview,
 } from "../../src/voice.ts";
 
 const ME = "app-user";
@@ -35,6 +38,9 @@ const payload = {
 const RUN_URL = "https://github.com/acme/app/actions/runs/1";
 const PR_URL = "https://github.com/acme/app/pull/7";
 const doneResult = { status: "done" as const, summary: "Summary.", checks: [] };
+const BASE_SHA = "a".repeat(40);
+const HEAD_SHA = "b".repeat(40);
+const APPROVED: ReviewEnd = { status: "approved", rounds: 1, open: [], notes: [] };
 
 // Records writes in order; reads are left out so the lists stay readable.
 function world() {
@@ -56,6 +62,9 @@ function world() {
     agentSignal: undefined as AbortSignal | undefined,
     agentInput: undefined as { branch: string; prompt: string } | undefined,
     triageInput: undefined as { branch: string; prompt: string } | undefined,
+    prInput: undefined as { branch: string; prompt: string } | undefined,
+    prArgs: [] as { title: string; body: string }[],
+    head: HEAD_SHA,
     comments: [] as string[],
     ticket: {
       id: payload.issueId, identifier: "ABC-1", title: "Add it", description: "Please `!id` $(id)",
@@ -68,6 +77,8 @@ function world() {
     pr: null as { number: number; state: "OPEN" | "CLOSED" | "MERGED" } | null,
     agent: async (): Promise<Awaited<ReturnType<ShipTicketDeps["runImplement"]>>> => doneResult,
     triage: async (): Promise<TriageResult> => ({ status: "ready", brief: "## Agent Brief\nDo it." }),
+    review: async (): Promise<ReviewResult> => ({ findings: [] }),
+    prText: { title: "Title", why: "Why.", summary: "", decisions: "", mergeDanger: "**Door:** two-way" } as PrText,
     // Runs the timers minute by minute, as the clock would.
     async advance(ms: number) {
       const end = w.time + ms;
@@ -119,8 +130,8 @@ function world() {
     git: {
       lookBranch: (branch) => ({ exists: (w.exists || w.pr !== null) && branch === w.ticket.branchName, pr: branch === w.ticket.branchName ? w.pr : null }),
       exists: () => w.exists,
-      head: async () => "head-sha",
-      mergeBase: async () => "base-sha",
+      head: async () => w.head,
+      mergeBase: async () => BASE_SHA,
       resetBranch: async () => {},
       prepareBranch: async (c) => { hit("prepare", `prepare:${c.branch}`); return "start-sha"; },
       countCommits: async (start) => { if (start === null) return w.ahead; assert.equal(start, "start-sha"); return w.newCommits; },
@@ -134,11 +145,15 @@ function world() {
       dispatch: async () => {},
     },
     pr: {
-      create: async (a, token) => { w.tokens.push(token); hit("create"); assert.equal(a.branch, w.ticket.branchName); assert.equal(a.title, "Add it"); assert.match(a.body, /Closes ABC-1/); return PR_URL; },
-      update: async (n, a, token) => { w.tokens.push(token); hit("update", `update:${n}`); assert.equal(a.title, "Add it"); assert.match(a.body, /Closes ABC-1/); return PR_URL; },
+      create: async ({ branch, ...a }, token) => {
+        w.tokens.push(token); w.prArgs.push(a); hit("create"); assert.equal(branch, w.ticket.branchName); assert.match(a.body, /Closes ABC-1$/); return PR_URL;
+      },
+      update: async (n, a, token) => { w.tokens.push(token); w.prArgs.push(a); hit("update", `update:${n}`); assert.match(a.body, /Closes ABC-1$/); return PR_URL; },
     },
     runImplement: async ({ signal, ...input }) => { w.agentSignal = signal; w.agentInput = input; hit("agent"); return w.agent(); },
     runTriage: async ({ signal, ...input }) => { w.agentSignal = signal; w.triageInput = input; hit("triage"); return w.triage(); },
+    runReview: async ({ signal }) => { w.agentSignal = signal; hit("review"); return w.review(); },
+    runPr: async ({ signal, ...input }) => { w.agentSignal = signal; w.prInput = input; hit("write-pr"); return w.prText; },
     state: { write: (s) => { saved.push({ ...s }); calls.push(`save:${s.reported}`); } },
     repo: "acme/app",
     runUrl: RUN_URL,
@@ -151,6 +166,8 @@ function world() {
 
 const BRANCH = "amy/abc-1-add-it";
 const START = ["save:false", "eyes", "state:prog", "link", "thought", `prepare:${BRANCH}`, "agent"];
+// Where a done run goes after implement: one review that passes, then the PR writer.
+const REVIEWED = [...START, "review", "write-pr"];
 // What the closing activity says, from voice.ts.
 const say = (outcome: Parameters<typeof closing>[0], o: { note?: string; prUrl?: string; ciNote?: string } = {}) =>
   closing(outcome, { note: o.note ?? "", prUrl: o.prUrl ?? "", runUrl: RUN_URL, ciNote: o.ciNote }).body;
@@ -254,11 +271,19 @@ test("a team with no started state: no state changes, run continues", async () =
 
 // --- done ---
 
-test("done: push, PR, In Review, response with the PR URL", async () => {
+test("done: review, PR writer, push, PR, In Review, response with the PR URL", async () => {
   const t = world();
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
-  assert.equal(t.last().body, say({ kind: "done", summary: "Summary." }, { prUrl: PR_URL }));
+  assert.deepEqual(t.calls, [...REVIEWED, `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
+  assert.equal(t.last().body, say({ kind: "done", summary: withReview("Summary.", APPROVED) }, { prUrl: PR_URL }));
+  const [{ title, body }] = t.w.prArgs;
+  assert.equal(title, "Title");
+  assert.ok(body.startsWith("Why."), body);
+  assert.ok(body.includes("Review: passed on the first round."), body);
+  assert.ok(body.includes("Closes ABC-1"), body);
+  // The writer sees the reviewed range and the brief.
+  assert.equal(t.w.prInput?.branch, BRANCH);
+  for (const part of [BASE_SHA, HEAD_SHA, "Do it.", "Summary."]) assert.ok(t.w.prInput!.prompt.includes(part), part);
   assert.deepEqual(t.saved[0], {
     issueId: payload.issueId, sessionId: payload.sessionId,
     todoStateId: "todo", inProgressStateId: "prog", reported: false,
@@ -272,21 +297,114 @@ test("done with no In Review state: no second state change", async () => {
   const t = world();
   t.w.ticket.teamStates = [TODO, IN_PROGRESS, DONE];
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "create", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...REVIEWED, `push:${BRANCH}`, "create", "response", "save:true"]);
 });
 
 test("done with an open PR: update, not create", async () => {
   const t = world();
   t.w.pr = { number: 5, state: "OPEN" };
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "update:5", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...REVIEWED, `push:${BRANCH}`, "update:5", "state:rev", "response", "save:true"]);
 });
 
 test("continued branch without a PR, no new commits, ahead of the default branch: PR, no push", async () => {
   const t = world();
   Object.assign(t.w, { exists: true, newCommits: 0, ahead: 2 });
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, "create", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...REVIEWED, "create", "state:rev", "response", "save:true"]);
+});
+
+test("done: the closing summary carries the review outcome", async () => {
+  const t = world();
+  assert.equal(await t.run(), "done");
+  assert.ok(t.last().body.includes(REVIEW_SAID.approved(1)), t.last().body);
+});
+
+test("review still blocking at the cap: PR opens, In Review, open findings in the closing and the PR", async () => {
+  const t = world();
+  const finding: Finding = { blocking: true, axis: "brief", where: "src/a.ts", text: "SECRET finding text" };
+  t.w.review = async () => ({ findings: [finding] });
+  let round = 0;
+  // Each fix round moves the branch, so the loop reviews again until the cap.
+  t.w.agent = async () => { t.w.head = String(round++).repeat(40); return doneResult; };
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.calls, [...START, "review", "agent", "review", "agent", "review", "write-pr",
+    `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
+  for (const text of [t.last().body, t.w.prArgs[0].body]) {
+    assert.ok(text.includes(REVIEW_SAID.open(3)), text);
+    assert.ok(text.includes("`src/a.ts`: SECRET finding text"), text);
+  }
+  for (const l of t.logs) assert.ok(!l.includes("SECRET"), l);
+});
+
+test("the PR writer fails: still done, fallback body with Evidence and Review", async () => {
+  const t = world();
+  t.w.agent = async () => ({ ...doneResult, checks: [{ command: "npm test", result: "passed" }] });
+  t.w.fail.add("write-pr");
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.calls, [...REVIEWED, `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
+  const [{ title, body }] = t.w.prArgs;
+  assert.equal(title, "Add it");
+  assert.ok(body.startsWith("Summary."), body);
+  assert.ok(body.includes("## Evidence\n\n- `npm test`: passed"), body);
+  assert.ok(body.includes("## Review\n\nReview: passed on the first round."), body);
+  assert.ok(body.endsWith("Closes ABC-1"), body);
+  assert.ok(t.logs.includes("the PR writer"));
+});
+
+test("the PR writer gets only the time left before the deadline", async () => {
+  const t = world();
+  // The review ends 330 minutes into the run's 340, so the writer gets 10, not its own 15.
+  t.w.review = async () => { t.w.time = T0 + 330 * MIN; return { findings: [] }; };
+  t.deps.runPr = async ({ signal }) => {
+    t.w.agentSignal = signal;
+    t.w.calls.push("write-pr");
+    await t.advance(9 * MIN);
+    assert.equal(signal.aborted, false);
+    return t.w.untilAborted(MIN);
+  };
+  assert.equal(await t.run(), "done");
+  assert.equal(t.w.prArgs[0].title, "Add it");
+  // Past the deadline the writer does not run at all.
+  const late = world();
+  late.w.review = async () => { late.w.time = T0 + 340 * MIN; return { findings: [] }; };
+  assert.equal(await late.run(), "done");
+  assert.deepEqual(late.calls, [...START, "review", `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
+});
+
+test("no review base, a head that cannot be read, or one that is not a SHA: no PR writer, fallback body, still done", async () => {
+  const noBase = world();
+  noBase.deps.git.mergeBase = async () => { throw new Error("secret"); };
+  const noHead = world();
+  // The loop reads the head once before the review; the PR section's read is the third (after the reviewer's check).
+  let reads = 0;
+  noHead.deps.git.head = async () => { if (++reads === 3) throw new Error("secret"); return HEAD_SHA; };
+  const badHead = world();
+  let readsBad = 0;
+  badHead.deps.git.head = async () => (++readsBad === 3 ? "$(id)" : HEAD_SHA);
+  for (const t of [noBase, noHead, badHead]) {
+    assert.equal(await t.run(), "done");
+    assert.ok(!t.calls.includes("write-pr"));
+    assert.equal(t.w.prArgs[0].title, "Add it");
+    assert.ok(t.w.prArgs[0].body.includes("## Evidence"));
+    for (const l of t.logs) assert.ok(!l.includes("secret") && !l.includes("$(id)"), l);
+  }
+  assert.ok(noBase.w.prArgs[0].body.includes(REVIEW_SAID.notRun));
+});
+
+test("a stop during review: stopped, no PR writer, no PR", async () => {
+  const t = world();
+  t.w.review = async () => { t.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; return t.w.untilAborted(MIN); };
+  assert.equal(await t.run(), "stopped");
+  assert.deepEqual(t.calls, [...START, "review", `push:${BRANCH}`, "state:todo", "clearDelegate", "response", "save:true"]);
+  assert.equal(t.last().body, STOPPED);
+});
+
+test("blocked from the first implement: no review, no PR writer (unchanged)", async () => {
+  const t = world();
+  t.w.agent = async () => ({ status: "blocked", question: "Which one?" });
+  assert.equal(await t.run(), "blocked");
+  assert.ok(!t.calls.includes("review") && !t.calls.includes("write-pr"));
 });
 
 // --- not done ---
@@ -372,7 +490,7 @@ test("push throws on done: Todo, error, failed", async () => {
   const t = world();
   t.w.fail.add("push");
   assert.equal(await t.run(), "failed");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
+  assert.deepEqual(t.calls, [...REVIEWED, `push:${BRANCH}`, "state:todo", "error", "save:true"]);
   assert.equal(t.last().body, failure(FAILED.pushFailed, RUN_URL));
   assert.doesNotMatch(t.last().body, /secret/);
 });
@@ -400,7 +518,7 @@ test("opening the PR throws: Todo, error, failed", async () => {
   const t = world();
   t.w.fail.add("create");
   assert.equal(await t.run(), "failed");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "create", "state:todo", "error", "save:true"]);
+  assert.deepEqual(t.calls, [...REVIEWED, `push:${BRANCH}`, "create", "state:todo", "error", "save:true"]);
   assert.doesNotMatch(t.last().body, /secret/);
   assert.ok(t.last().body.includes(PR_SETTING));
 });
@@ -410,7 +528,7 @@ test("updating the PR throws: the error does not mention the setting for creatin
   t.w.pr = { number: 5, state: "OPEN" };
   t.w.fail.add("update");
   assert.equal(await t.run(), "failed");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "update:5", "state:todo", "error", "save:true"]);
+  assert.deepEqual(t.calls, [...REVIEWED, `push:${BRANCH}`, "update:5", "state:todo", "error", "save:true"]);
   assert.ok(!t.last().body.includes(PR_SETTING));
 });
 
@@ -503,7 +621,8 @@ test("a stop from a poll still in flight at the end counts, even if the final ch
     return doneResult;
   };
   assert.equal(await t.run(), "stopped");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "state:todo", "clearDelegate", "response", "save:true"]);
+  // The loop's own check after implement still sees the ticket delegated, so one review runs before the stop lands.
+  assert.deepEqual(t.calls, [...START, "review", `push:${BRANCH}`, "state:todo", "clearDelegate", "response", "save:true"]);
 });
 
 test("a person moved the ticket while the PR was opening: not moved to In Review", async () => {
@@ -602,9 +721,9 @@ test("payload: UUIDs and an ISO date", () => {
 test("App: done mints once after the agent and uses the token for push and PR", async () => {
   const t = world(); withApp(t);
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, "mint", `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...REVIEWED, "mint", `push:${BRANCH}`, "create", "state:rev", "response", "save:true"]);
   assert.deepEqual(t.w.tokens, ["ghs_app", "ghs_app"]);
-  assert.equal(t.last().body, say({ kind: "done", summary: "Summary." }, { prUrl: PR_URL }));
+  assert.equal(t.last().body, say({ kind: "done", summary: withReview("Summary.", APPROVED) }, { prUrl: PR_URL }));
 });
 
 test("App: an open PR is updated with the App token", async () => {
@@ -616,7 +735,7 @@ test("App: an open PR is updated with the App token", async () => {
 test("App: no new commits on a continued branch: no push, PR with the App token", async () => {
   const t = world(); withApp(t); Object.assign(t.w, { exists: true, newCommits: 0, ahead: 2 });
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, "mint", "create", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...REVIEWED, "mint", "create", "state:rev", "response", "save:true"]);
   assert.deepEqual(t.w.tokens, ["ghs_app"]);
 });
 
@@ -639,7 +758,7 @@ test("App: the token cannot be made: default token, PR opened, note in the respo
   assert.equal(await t.run(), "done");
   assert.deepEqual(t.w.tokens, [undefined, undefined]);
   assert.ok(t.w.logs.includes("making the App token"));
-  assert.equal(t.last().body, say({ kind: "done", summary: "Summary." }, { prUrl: PR_URL, ciNote: CI_NOTE }));
+  assert.equal(t.last().body, say({ kind: "done", summary: withReview("Summary.", APPROVED) }, { prUrl: PR_URL, ciNote: CI_NOTE }));
   assert.doesNotMatch(t.last().body, /secret detail/);
 });
 
@@ -667,7 +786,8 @@ const untriaged = (t: ReturnType<typeof world>) => {
   t.w.ticket.comments = [];
 };
 const TRIAGE_START = ["save:false", "eyes", "state:prog", "link", "thought", "prepare:factory-triage", "triage"];
-const STEPS = new Set(["::group::Triage", "::group::Implement", "::endgroup::", "running triage", "running the agent", "the run", "pushing", "opening the pull request", "posting the triage comment", "removing the design label"]);
+const STEPS = new Set(["::group::Triage", "::group::Implement and review", "::group::Pull request", "::endgroup::", "running triage", "running the agent",
+  "running the reviewer", "running the PR writer", "the run", "pushing", "opening the pull request", "posting the triage comment", "removing the design label"]);
 const fixedLogs = (t: ReturnType<typeof world>) => { for (const l of t.logs) assert.ok(STEPS.has(l), `unexpected log: ${l}`); };
 const notImplemented = (t: ReturnType<typeof world>) => {
   for (const c of ["agent", `prepare:${BRANCH}`]) assert.ok(!t.calls.includes(c), c);
@@ -695,7 +815,8 @@ test("triage ready: comment, re-read, implement, PR", async () => {
   assert.equal(t.w.agentInput?.branch, BRANCH);
   assert.ok(t.w.agentInput!.prompt.includes("Do it."));
   assert.deepEqual(t.logs, ["::group::Triage", "running triage", "::endgroup::",
-    "::group::Implement", "running the agent", "::endgroup::", "pushing", "opening the pull request"]);
+    "::group::Implement and review", "running the agent", "running the reviewer", "::endgroup::",
+    "::group::Pull request", "running the PR writer", "::endgroup::", "pushing", "opening the pull request"]);
   fixedLogs(t);
 });
 
@@ -1002,7 +1123,7 @@ const followUp = () => {
 test("follow-up from In Review, done: updates the open PR and ends In Review", async () => {
   const t = followUp();
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, `push:${BRANCH}`, "update:5", "state:rev", "response", "save:true"]);
+  assert.deepEqual(t.calls, [...REVIEWED, `push:${BRANCH}`, "update:5", "state:rev", "response", "save:true"]);
   assert.equal(t.saved[0].todoStateId, "rev");
   assert.equal(t.w.ticket.state, IN_REVIEW);
 });
@@ -1042,16 +1163,19 @@ test("In Progress at start: skipped, a run may hold it", async () => {
 // --- one sandbox per job ---
 
 // The stations bound to a real session over a fake sandbox, run as main.ts runs a job.
-// The sandbox plays the agent: triage and implement answer through w.triage and w.agent, as <result> tags.
+// The sandbox plays the agent: each station answers through the world's own fake, as <result> tags.
+// Stations share models (review with implement, the PR writer with triage), so those two are told apart by their prompts.
 function inSandbox(t: ReturnType<typeof world>) {
   const sb = { creates: [] as string[], runs: [] as string[], checkouts: [] as string[], closes: 0 };
   const box: Box = {
-    run: async ({ model, signal }) => {
+    run: async ({ model, prompt, signal }) => {
       t.w.agentSignal = signal;
-      const station = model === TRIAGE_MODEL ? "triage" : model === IMPLEMENT_MODEL ? "implement" : model;
+      const station = prompt.startsWith("Review the change") ? "review" : prompt.startsWith("Write the pull request") ? "pr"
+        : model === TRIAGE_MODEL ? "triage" : model === IMPLEMENT_MODEL ? "implement" : model;
       sb.runs.push(station);
-      t.w.calls.push(station === "triage" ? "triage" : "agent");
-      const r = station === "triage" ? await t.w.triage() : await t.w.agent();
+      t.w.calls.push({ triage: "triage", implement: "agent", review: "review", pr: "write-pr" }[station] ?? station);
+      const r = station === "triage" ? await t.w.triage() : station === "review" ? await t.w.review()
+        : station === "pr" ? t.w.prText : await t.w.agent();
       return { stdout: `Working.\n<result>${JSON.stringify(r)}</result>` };
     },
     exec: async (c) => {
@@ -1070,16 +1194,18 @@ function inSandbox(t: ReturnType<typeof world>) {
 }
 const timings = (t: ReturnType<typeof world>) => t.logs.filter((l) => / took \d+\.\ds$/.test(l));
 
-test("sandbox: triage then implement install once and share the sandbox, closed once", async () => {
+test("sandbox: triage, implement, review and the PR writer install once and share the sandbox, closed once", async () => {
   const t = world(); untriaged(t);
   const s = inSandbox(t);
   assert.equal(await s.run(), "done");
-  assert.deepEqual(s.sb, { creates: ["factory-triage"], runs: ["triage", "implement"], checkouts: [BRANCH], closes: 1 });
-  // Same history as before: the host prepares the ticket branch between the stations, then the PR.
-  const order = ["prepare:factory-triage", "triage", "comment", `prepare:${BRANCH}`, "agent", `push:${BRANCH}`, "create"];
+  assert.deepEqual(s.sb, { creates: ["factory-triage"], runs: ["triage", "implement", "review", "pr"], checkouts: [BRANCH, BRANCH, BRANCH], closes: 1 });
+  // The host prepares the ticket branch between triage and implement; review and the PR writer stay on it, then the PR.
+  const order = ["prepare:factory-triage", "triage", "comment", `prepare:${BRANCH}`, "agent", "review", "write-pr", `push:${BRANCH}`, "create"];
   assert.deepEqual(t.calls.filter((c) => order.includes(c)), order);
+  assert.equal(t.w.prArgs[0].title, "Title");
   assert.deepEqual(timings(t), ["creating the sandbox took 0.0s", "triage took 0.0s", "switching stations took 0.0s",
-    "implement took 0.0s", "closing the sandbox took 0.0s"]);
+    "implement took 0.0s", "switching stations took 0.0s", "review took 0.0s", "switching stations took 0.0s", "pr took 0.0s",
+    "closing the sandbox took 0.0s"]);
   for (const l of t.logs) assert.ok(!l.includes("abc-1") && !l.includes("Add it") && !l.includes("Working"), l);
 });
 
@@ -1087,7 +1213,7 @@ test("sandbox: an already-triaged ticket still makes one sandbox, on the ticket 
   const t = world();
   const s = inSandbox(t);
   assert.equal(await s.run(), "done");
-  assert.deepEqual(s.sb, { creates: [BRANCH], runs: ["implement"], checkouts: [], closes: 1 });
+  assert.deepEqual(s.sb, { creates: [BRANCH], runs: ["implement", "review", "pr"], checkouts: [BRANCH, BRANCH], closes: 1 });
 });
 
 test("sandbox: a run that ends at triage, or stops after it, makes exactly one", async () => {

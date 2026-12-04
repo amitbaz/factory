@@ -9,6 +9,8 @@ import { SafeError } from "../src/safe-error.ts";
 import { createJobSandbox, stationsIn, withSandbox, type Box, type Station } from "../src/sandbox.ts";
 import { MERGE_MODEL } from "../src/stations/merge.ts";
 import { PLAN_MODEL } from "../src/stations/plan.ts";
+import { PR_MODEL } from "../src/stations/pr.ts";
+import { REVIEW_MODEL } from "../src/stations/review.ts";
 
 const TICKET = "amy/abc-1-it's-$(id)";
 const schema = z.object({ n: z.number() });
@@ -238,5 +240,24 @@ test("stationsIn: plan and merge run in the job's sandbox with their own model, 
   assert.deepEqual(await runPlan({ branch: "factory-plan", prompt: "p", signal: signal() }), { notes: "N", holdBack: [] });
   assert.deepEqual(await runMerge({ branch: "factory-plan", prompt: "p", signal: signal() }), { unmergedReason: "" });
   assert.deepEqual(seen, [{ model: PLAN_MODEL, idleTimeoutSeconds: 30 * 60 }, { model: MERGE_MODEL, idleTimeoutSeconds: 60 * 60 }]);
+  assert.equal(w.creates, 1);
+});
+
+test("stationsIn: review and pr run in the job's sandbox with their own model, limit and schema", async () => {
+  const { w, box } = scripted(readback({ head: "b" }));
+  const seen: { model: string; idleTimeoutSeconds: number }[] = [];
+  const PR = { title: "T", why: "W", summary: "", decisions: "", mergeDanger: "D" };
+  box.run = async ({ model, idleTimeoutSeconds }) => {
+    seen.push({ model, idleTimeoutSeconds });
+    return { stdout: `<result>${JSON.stringify(model === PR_MODEL ? PR : { findings: [] })}</result>` };
+  };
+  const s = createJobSandbox({ open: async () => { w.creates++; return box; }, now: () => 0, log: () => {} });
+  const { runReview, runPr } = stationsIn(s);
+  assert.deepEqual(await runReview({ branch: "b", prompt: "p", signal: signal() }), { findings: [] });
+  assert.deepEqual(await runPr({ branch: "b", prompt: "p", signal: signal() }), PR);
+  // The review schema rejects a PR's text, so each station checks its own shape.
+  box.run = async () => ({ stdout: `<result>${JSON.stringify(PR)}</result>` });
+  await assert.rejects(runReview({ branch: "b", prompt: "p", signal: signal() }));
+  assert.deepEqual(seen, [{ model: REVIEW_MODEL, idleTimeoutSeconds: 30 * 60 }, { model: PR_MODEL, idleTimeoutSeconds: 15 * 60 }]);
   assert.equal(w.creates, 1);
 });

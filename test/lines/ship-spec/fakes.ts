@@ -6,6 +6,8 @@ import type { State, Ticket } from "../../../src/linear.ts";
 import type { BuildOutcome } from "../../../src/lines/ship-spec/build.ts";
 import type { ShipSpecDeps } from "../../../src/lines/ship-spec/start.ts";
 import type { Pr } from "../../../src/outcome.ts";
+import type { PrText } from "../../../src/pr-body.ts";
+import type { ReviewResult } from "../../../src/stations/review.ts";
 import { TRIAGE_HEADER, type TriageResult } from "../../../src/stations/triage.ts";
 
 export const ME = "app-user";
@@ -77,6 +79,8 @@ export function specWorld() {
     implement: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runImplement"]>>> =>
       ({ status: "done", summary: "Built it.", checks: [] }),
     triage: async (): Promise<TriageResult> => ({ status: "ready", brief: "## Agent Brief\nDo it." }),
+    review: async (): Promise<ReviewResult> => ({ findings: [] }),
+    prText: { title: "Title", why: "Why.", summary: "", decisions: "", mergeDanger: "**Door:** two-way" } as PrText,
     plan: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runPlan"]>>> => ({ notes: "Call it blockedOn.", holdBack: [] }),
     mergeAgent: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runMerge"]>>> => ({ unmergedReason: "" }),
     outcomes: [] as BuildOutcome[],
@@ -181,6 +185,8 @@ export function specWorld() {
     },
     runImplement: agent("implement", () => w.implement()),
     runTriage: agent("triage", () => w.triage()),
+    runReview: agent("review", () => w.review()),
+    runPr: agent("write-pr", async () => w.prText),
     runPlan: agent("plan", () => w.plan()),
     runMerge: agent("merge-agent", () => w.mergeAgent()),
     state: { write: (s) => { saved.push({ ...s }); calls.push(`save:${name(s.issueId)}:${s.reported}`); } },
