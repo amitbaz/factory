@@ -9,6 +9,7 @@ npm test                                                                      # 
 node --import tsx --test test/lines/ship-ticket.test.ts                       # one file
 node --import tsx --test --test-name-pattern "stop" test/lines/ship-ticket.test.ts   # one test
 npm run typecheck
+npm run e2e -- --ref <branch>                                                 # real tickets on a test repo, on demand only: docs/setup.md
 npx wrangler deploy --dry-run                                                 # worker still bundles
 actionlint                                                                    # complains only about job.workflow_repository / job.workflow_sha and concurrency's queue key, which work
 ```

@@ -228,4 +228,63 @@ A spec run needs no change to setup: the same caller workflow, secrets and label
 - **A spec's pull request holds every ticket's changes.** It is one diff for the whole spec, merged ticket by ticket, so read it by merge commit. The PR body has the first sentence of each ticket's summary; the full summary is the Built comment on the ticket.
 - **Pin the caller** to a release tag or a full commit SHA instead of `main` (step 6.4).
 
+
 The designs are in [docs/superpowers/specs/2026-12-03-factory-architecture-design.md](superpowers/specs/2026-12-03-factory-architecture-design.md), [docs/superpowers/specs/2026-12-01-linear-implement-design.md](superpowers/specs/2026-12-01-linear-implement-design.md), and, for specs, [docs/superpowers/specs/2026-12-02-spec-implement-design.md](superpowers/specs/2026-12-02-spec-implement-design.md).
+
+## Check a change end to end
+
+`npm run e2e` runs real tickets through a branch of this repository on a test repository, and checks what a person used to check by hand. Run it on demand, and before you merge a change to how runs route, lock, merge or use the sandbox. It does not run in CI or in `npm test`.
+
+```
+npm run e2e -- --ref my-branch
+npm run e2e -- --ref main --scenario single-ticket
+```
+
+For each scenario it prints `PASS` or `FAIL`, the Actions run and the pull request, and it exits with 1 if any scenario failed. The scenarios so far:
+
+| Scenario | What it checks |
+|---|---|
+| `single-ticket` | A small ticket with no brief, delegated to the Foreman: triage finds it ready and the same job builds it. The job creates one sandbox (one install), logs `triage took`, `implement took` and `Result: done`, and ends with the ticket In Review, an Agent Brief comment, and one open pull request authored by the App whose CI ran without approval and passed. |
+
+Every scenario also downloads its run's log and fails if the ticket's title or description is in it.
+
+**What it does to the test repository.** The caller workflow only runs from the default branch and `uses:` takes no expression, so the suite commits a caller pinned to `run.yml@<your ref>` to the test repository's default branch, and points it back at `main` when it ends: after a pass, a failure, Ctrl-C or SIGTERM. While it runs it holds a lock, the `e2e-suite-lock` branch, and a second suite run is refused before it changes anything. Hand tests on that repository clash with a suite run, so don't run both at once. A lock older than `E2E_LOCK_STALE_MINUTES` (180) is taken over. If the suite was killed outright, the refusal says how to free the repository by hand.
+
+**What it leaves behind.** Each test ticket carries the marker label. At the end of each scenario, passed or failed, the suite closes the ticket's pull requests, deletes their branches, and deletes the ticket (Linear keeps deleted tickets in its trash for a while).
+
+**What it costs.** Each scenario is a real run on the test repository: it uses the Owner's Claude subscription (the `CLAUDE_CODE_OAUTH_TOKEN` of that repository) and the repository's Actions minutes, and takes several minutes.
+
+**Before the first run:**
+
+1. Use a repository that is set up as in step 6, with the App secrets of step 6.5 and a CI workflow that runs on pull requests. `amitbaz/sandcastle-dummy` is one; a repository made only for the suite works the same.
+2. In Linear, create a label that marks test tickets, for example `e2e-test`, and the test repository's `repo:` label (step 7).
+3. Create a Linear personal API key in your Linear account settings, or use a person's OAuth token. This is a person's key, not the App's: it creates, delegates and deletes the test tickets.
+4. Create a GitHub token for the test repository with Contents, Workflows, Pull requests and Actions set to Read and write. A fine-grained token limited to that repository is enough. Install the `gh` CLI.
+5. Put the settings in `e2e.env` at the root of this repository. Git ignores it.
+
+```
+# The test repository and its caller
+E2E_TARGET_REPO=owner/name
+# E2E_CALLER_PATH=.github/workflows/factory.yml
+# E2E_RESTORE_REF=main
+
+# Linear: the team key, the marker label, and the test repository's label as you typed it
+E2E_LINEAR_TEAM=ENG
+E2E_MARKER_LABEL=e2e-test
+# E2E_REPO_LABEL=repo:owner/name
+
+# The Foreman: its Linear user (name or id) and the App's GitHub bot login, the expected PR author
+E2E_FOREMAN=Hopper
+E2E_APP_BOT=your-app-slug[bot]
+
+# Secrets
+E2E_LINEAR_API_KEY=
+E2E_GITHUB_TOKEN=
+
+# Limits, in minutes
+# E2E_RUN_TIMEOUT_MINUTES=60
+# E2E_CI_TIMEOUT_MINUTES=30
+# E2E_LOCK_STALE_MINUTES=180
+```
+
+If anything is missing, the suite names it and stops before it changes the test repository. It also stops first if the team, either label or the Foreman's Linear user cannot be found. If the Foreman is not found by name, set `E2E_FOREMAN` to its Linear user id.
