@@ -158,7 +158,7 @@ In your Linear workspace create:
 
 1. Create a ticket. Give it the label `repo:owner/name` and a description of what you want. It can be in Backlog, Triage or Todo. Add the optional `design` label if you want to review a design proposal before implementation.
 2. Set its **Delegate** to `Hopper`. The ticket must be created and saved first. Linear tells no one about a ticket still being written.
-3. A session opens on the ticket. After a few seconds it says the repository was asked to start, then the ticket moves to In Progress with a link to the run, which you can follow in the repository's Actions tab. The session says it is triaging, then either proposes a design or moves straight to implementing.
+3. A session opens on the ticket. Within a few seconds it says it will work on this in the repository, then the ticket moves to In Progress with a link to the run, which you can follow in the repository's Actions tab. The session says it is triaging, then either proposes a design or moves straight to implementing.
 4. To build a whole spec, make a parent issue with the label `repo:owner/name`, and give it sub-issues. Set "blocked by" links between the sub-issues for the order they must be built in. The sub-issues need no `repo:` label. Delegate the parent issue to `Hopper`. The session says it is building the spec and lists the first wave. The run is a set of jobs in the Actions tab: `start`, one `build` job per ticket, and `merge`. When every ticket is merged, the factory opens one pull request that closes the spec and all its tickets.
 
 ## What happens
@@ -211,7 +211,7 @@ A spec run needs no change to setup: the same caller workflow, secrets and label
 
 - **The runner died and the ticket stays In Progress.** Move the ticket to Todo and reply in the session.
 - **A spec run stopped and the spec stays In Progress.** A merge job, or the start job of a later wave, died before the factory started (for example the runner was lost or `npm ci` failed during setup), so nothing restored the spec. The session shows nothing, or a generic error asking for a reply, and a reply then only says the spec is In Progress. The same happens if the spec's `repo:` label changes during a run: the next wave is skipped. Move the spec to Todo and reply in the session; merged tickets are skipped.
-- **The session says "I've asked … to start a run" and nothing follows.** The caller workflow is not on the default branch, Actions are disabled in the repository, or the run was skipped: its log in the Actions tab then has a line starting with `skipped:` that gives the general reason, such as "the ticket does not meet the start conditions". The log never names the ticket's details. To see which condition is missing, reply in the session: the reply lists it.
+- **The session says "Got it. I'll work on this in …" and nothing follows.** The caller workflow is not on the default branch, Actions are disabled in the repository, or the run was skipped: its log in the Actions tab then has a line starting with `skipped:` that gives the general reason, such as "the ticket does not meet the start conditions". The log never names the ticket's details. To see which condition is missing, reply in the session: the reply lists it.
 
 ## Before you rely on it
 
