@@ -14,7 +14,7 @@ import { SafeError } from "../safe-error.ts";
 import { countWork } from "../stations/implement.ts";
 import { PR_TIMEOUT_MS, writePr } from "../stations/pr.ts";
 import { REVIEW_TIMEOUT_MS, type ReviewResult } from "../stations/review.ts";
-import { REPLY_TIMEOUT_MS, asLoopResult, resumeWork, work, type WorkResult, type WorkRun } from "../stations/work.ts";
+import { REPLY_TIMEOUT_MS, WORK_TIMEOUT_MS, asLoopResult, resumeWork, work, type WorkResult, type WorkRun } from "../stations/work.ts";
 import {
   CI_NOTE, FAILED, HEADLINE, LINK, PR_SETTING, REPLY_TAKEN, SAFE, TAKE_ALL, closing, decideBody, handOff, reviewStep, utcTime,
 } from "../voice.ts";
@@ -23,6 +23,7 @@ import { MATCH_MS, alreadyTaken, waitForReply } from "./linger.ts";
 import { PR_RESERVE_MS, STEP_BUDGET_MS, reviewAndFix, type Built } from "./review-loop.ts";
 
 type Done = Extract<WorkResult, { status: "done" }>;
+type Ask = Extract<WorkResult, { status: "ask" }>;
 
 export type ShipTicketDeps = {
   linear: Linear;
@@ -145,10 +146,13 @@ export async function shipTicket(
   let ledgerId: string | null = null;
   // The brief of the newest ledger, so an answer, which carries none, keeps it.
   let ledgerBrief = prior ? briefOf(prior.body) : "";
+  // The newest ledger's text, for a fresh session that takes over from one that could not resume.
+  let ledgerBody = prior?.body ?? null;
   const ledger = (decisions: Decision[], brief: string) => {
     ledgerBrief = brief;
+    const body = ledgerBody = deps.redact(renderLedger(decisions, brief));
     return bestEffort("writing the ledger", (async () => {
-      ledgerId = await writeLedger(linear, ticket, me, deps.redact(renderLedger(decisions, brief)), ledgerId);
+      ledgerId = await writeLedger(linear, ticket, me, body, ledgerId);
     })());
   };
   // What is left of the step budget for a reply's resume, once the review and the PR are kept back.
@@ -181,29 +185,36 @@ export async function shipTicket(
     moveOnFirstWrite();
     const last = session.messages.filter((m) => m.from === "person").at(-1);
     const request = last && Date.parse(last.at) >= Date.parse(requestedAt) - MATCH_MS ? last.body : null;
-    const r0 = run = await section("Work", () => work(ticket, kit, deps, isStopped, {
-      inTriage: ticket.state.type === "triage", ledger: prior?.body ?? null, request,
-    }));
+    const inTriage = ticket.state.type === "triage";
+    const r0 = run = await section("Work", () => work(ticket, kit, deps, isStopped, { inTriage, ledger: ledgerBody, request }));
 
     // Each round of decisions: post it, leave In Progress, and wait for a reply to resume with.
     // After the first round, a reply counts from the last one taken, so one sent while the session resumed is not missed.
+    // A question asked mid-round gets its answer, the round's decisions stay open, and the job waits again.
     let lastTaken: string | undefined;
-    for (let r = r0.result; r?.status === "ask" && !r0.error && !r0.stopped && !watch.wasStopped(); r = r0.result) {
-      const open = r.decisions.filter((d) => d.by === "you" && d.open);
+    let asked: Ask | undefined;
+    let fellBack = false;
+    for (
+      let r = r0.result;
+      (r?.status === "ask" || (r?.status === "answer" && asked)) && !r0.error && !r0.stopped && !watch.wasStopped();
+      r = r0.result
+    ) {
+      if (r.status === "ask") asked = r;
+      const open = asked!.decisions.filter((d) => d.by === "you" && d.open);
       let note = "";
       if (r0.newCommits > 0) {
         const pushed = await push(r0.choice!.branch);
         if (!pushed.ok) note = paragraphs(FAILED.partialPushFailed, pushed.why);
       }
-      await ledger(r.decisions, r.brief);
-      await progress.tail(planEntries(r.decisions));
+      if (r.status === "ask") await ledger(r.decisions, r.brief);
+      await progress.tail(planEntries(asked!.decisions));
       // Out of In Progress before the post: Linear delivers a reply held during the turn as soon as the post lands,
       // and its queued run must not take the move for the end of a later run.
       await moveTo(state.todoStateId);
       const since = lastTaken ?? new Date(deps.now()).toISOString();
-      await linear.postActivity(sessionId, {
-        type: "elicitation", body: deps.redact(paragraphs(decideBody(r.lead, open), note)), options: [{ label: TAKE_ALL, value: TAKE_ALL }],
-      });
+      await linear.postActivity(sessionId, r.status === "ask"
+        ? { type: "elicitation", body: deps.redact(paragraphs(decideBody(r.lead, open), note)), options: [{ label: TAKE_ALL, value: TAKE_ALL }] }
+        : { type: "response", body: deps.redact(paragraphs(r.answer, note)) });
       // The linger ends early enough for a full resume, the review and the PR; without that time, or a session id
       // to resume, there is no linger, and a reply restarts from the ledger.
       const until = Math.min(deps.now() + deps.lingerMs, deps.now() + leftForReply() - REPLY_TIMEOUT_MS);
@@ -228,9 +239,14 @@ export async function shipTicket(
       const replied = reply.body;
       await section("Work", async () => {
         try { r0.result = await resume(buildReplyPrompt(replied), Math.min(REPLY_TIMEOUT_MS, leftForReply())); } catch (err) {
-          r0.error = true;
           r0.result = undefined;
           deps.log("the run", err);
+          if (watch.wasStopped() || fellBack || leftForReply() <= 0) { r0.error = true; return; }
+          // Once per job: a fresh session takes the reply as its request, with the ledger, so the reply is not lost.
+          fellBack = true;
+          Object.assign(r0, await work(ticket, kit, deps, isStopped, {
+            inTriage, ledger: ledgerBody, request: replied, limitMs: Math.min(WORK_TIMEOUT_MS, leftForReply()),
+          }));
         }
       });
       try { if (await isStopped()) r0.stopped = true; } catch (err) { r0.error = true; deps.log("checking Linear", err); }

@@ -464,13 +464,90 @@ test("stop during the linger: stopped message, no resume, state restored", async
   assert.equal(t.w.ticket.state, TODO);
 });
 
-test("an answer to a question in a reply keeps the brief the ask wrote", async () => {
+test("I1: a question asked mid-round is answered, the decisions stay open, and with no second reply the job ends asked", async () => {
   const t = world();
   t.w.agent = async ({ resume }) => (resume === undefined ? ASK : { status: "answer", answer: "It survives restarts.", decisions: [PICK] });
   t.w.onSleep = replyOnce(t, "Why poll?");
-  assert.equal(await t.run(), "answered");
+  assert.equal(await t.run(), "asked");
+  assert.deepEqual(posts(t).map((a) => [a.type, a.body]), [
+    ["elicitation", decideBody(ASK.lead, [PICK])], ["response", "It survives restarts."],
+  ]);
+  // The ledger the ask wrote stands.
   assert.deepEqual(t.w.comments, [renderLedger([PICK], "Asked.")]);
-  assert.deepEqual(t.w.edits, [{ id: "c1", body: renderLedger([PICK], "Asked.") }]);
+  assert.deepEqual(t.w.edits, []);
+  assert.deepEqual(t.w.plans.at(-1), [{ content: "You decide: Poll from the job", status: "inProgress" }]);
+  assert.equal(t.w.summaries.at(-1), HEADLINE.decideLater(1));
+});
+
+test("I1: ask, a question, its answer, then Take all my picks resumes and builds", async () => {
+  const t = world();
+  let resumes = 0;
+  t.w.agent = async ({ resume }) => {
+    if (resume === undefined) return ASK;
+    if (++resumes === 1) return { status: "answer", answer: "It survives `sk-ant-SECRET` restarts.", decisions: [PICK] };
+    edit(t);
+    return { ...DONE, decisions: [{ ...PICK, open: false }] };
+  };
+  t.w.onSleep = () => {
+    const people = t.w.session.messages.filter((m) => m.from === "person").length;
+    const at = new Date(t.w.time).toISOString();
+    if (people === 0) t.w.session.messages.push({ from: "person", body: "Why poll?", at });
+    else if (people === 1 && resumes === 1) t.w.session.messages.push({ from: "person", body: TAKE_ALL, at });
+  };
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(posts(t).map((a) => [a.type, a.body]), [
+    ["elicitation", decideBody(ASK.lead, [PICK])], ["response", "It survives `[redacted]` restarts."], ["response", HANDED_OFF],
+  ]);
+  assert.equal(t.activities.filter((a) => a.body === REPLY_TAKEN).length, 2);
+  assert.deepEqual(t.w.workInputs.map((i) => i.resume), [undefined, SESSION, SESSION]);
+  assert.ok(t.w.workInputs[1].prompt.includes("Why poll?"));
+  assert.ok(t.w.workInputs[2].prompt.includes(TAKE_ALL));
+  // The decide headline again for the second linger, and never "Answered in the thread".
+  assert.equal(t.w.summaries.filter((s) => s.startsWith(HEADLINE.decideLater(1).replace("Reply any time", "I'm here until"))).length, 2);
+  assert.ok(!t.w.summaries.includes(HEADLINE.answered));
+  assert.equal(t.w.ticket.state, IN_REVIEW);
+});
+
+test("I4: a resume that fails starts a fresh session with the reply as the request and the current ledger", async () => {
+  const t = world();
+  let calls = 0;
+  t.w.agent = async ({ resume }) => {
+    calls++;
+    if (resume !== undefined) throw new Error("secret detail from the resume");
+    if (calls === 1) return ASK;
+    edit(t);
+    return DONE;
+  };
+  t.w.onSleep = replyOnce(t, "1: use a Durable Object");
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(t.w.workInputs.map((i) => i.resume), [undefined, SESSION, undefined]);
+  const fresh = t.w.workInputs[2].prompt;
+  assert.ok(fresh.includes("REQUEST\n1: use a Durable Object"), fresh);
+  assert.ok(fresh.includes(renderLedger([PICK], "Asked.")), fresh);
+  assert.equal(t.last().body, HANDED_OFF);
+  assert.equal(t.w.ticket.state, IN_REVIEW);
+});
+
+test("I4: the fallback is tried once; a stop during the resume is not retried", async () => {
+  const t = world();
+  t.w.agent = async ({ resume }) => {
+    if (resume !== undefined) throw new Error("x");
+    if (t.w.workInputs.length === 1) return ASK;
+    throw new Error("the fresh one fails too");
+  };
+  t.w.onSleep = replyOnce(t, "1: yes");
+  assert.equal(await t.run(), "failed");
+  assert.deepEqual(t.w.workInputs.map((i) => i.resume), [undefined, SESSION, undefined]);
+
+  const s = world();
+  s.w.agent = async ({ resume }) => {
+    if (resume === undefined) return ASK;
+    s.w.session.stopRequestedAt = new Date(s.w.time).toISOString();
+    return s.untilAborted(2 * MIN);
+  };
+  s.w.onSleep = replyOnce(s, "1: yes");
+  assert.equal(await s.run(), "stopped");
+  assert.deepEqual(s.w.workInputs.map((i) => i.resume), [undefined, SESSION]);
 });
 
 test("a deadline too short for another round ends asked without lingering", async () => {
@@ -562,9 +639,12 @@ test("a reply sent while the resumed session works is taken by the next linger a
   for (const m of t.w.session.messages) assert.equal(alreadyTaken(t.w.session, m.at), true, m.body);
 });
 
-test("a reply that fails to resume: failed, partial work pushed, state restored", async () => {
+test("a reply that fails to resume and in a fresh session: failed, partial work pushed, state restored", async () => {
   const t = world();
-  t.w.agent = async ({ resume }) => { if (resume) throw new Error("secret agent text"); return ASK; };
+  t.w.agent = async ({ resume }) => {
+    if (resume || t.w.workInputs.length > 1) throw new Error("secret agent text");
+    return ASK;
+  };
   t.w.onSleep = () => {
     if (!t.w.session.messages.length) t.w.session.messages.push({ from: "person", body: TAKE_ALL, at: new Date(t.w.time).toISOString() });
   };

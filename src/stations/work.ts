@@ -43,7 +43,7 @@ export async function work(
   ticket: Ticket, kit: Kit,
   deps: { git: Pick<GitDeps, "lookBranch" | "prepareBranch" | "head" | "countCommits">; runWork: RunWork },
   isStopped: () => Promise<boolean>,
-  o: { inTriage: boolean; ledger: string | null; request: string | null },
+  o: { inTriage: boolean; ledger: string | null; request: string | null; limitMs?: number },
 ): Promise<WorkRun> {
   const { git } = deps;
   const run: WorkRun = { newCommits: 0, toDeliver: 0, error: false, stopped: false, sessionId: null };
@@ -52,7 +52,7 @@ export async function work(
     run.choice = chooseBranch(ticket.branchName, git.lookBranch);
     start = await git.prepareBranch(run.choice);
     kit.log("running the agent");
-    const out = await kit.watch(run.choice.branch, buildWorkPrompt(ticket, kit.messages, kit.me, o), WORK_TIMEOUT_MS, (a) => deps.runWork(a));
+    const out = await kit.watch(run.choice.branch, buildWorkPrompt(ticket, kit.messages, kit.me, o), o.limitMs ?? WORK_TIMEOUT_MS, (a) => deps.runWork(a));
     run.result = out.result;
     run.sessionId = out.sessionId;
   } catch (err) {
