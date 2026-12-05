@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildMergePrompt, buildPlanPrompt, buildPrPrompt, buildPrompt, setupCommand, type PromptExtra } from "../src/prompt.ts";
+import {
+  buildFixPrompt, buildMergePrompt, buildPlanPrompt, buildPrPrompt, buildPrompt, buildReplyPrompt, buildWorkPrompt, setupCommand, type PromptExtra,
+} from "../src/prompt.ts";
+import { renderLedger } from "../src/ledger.ts";
 import { SafeError } from "../src/safe-error.ts";
 import { TRIAGE_HEADER } from "../src/stations/triage.ts";
 import type { Ticket } from "../src/linear.ts";
@@ -352,4 +355,72 @@ test("pr prompt: an unsafe range throws SafeError", () => {
 test("pr prompt: a description asking for {{WORK}} stays literal", () => {
   const p = buildPrPrompt({ range: { base: A, head: B }, work: prWork("{{WORK}} {{BASE}} $& $1") });
   assert.ok(p.includes("--- ENG-1: Add a thing\n{{WORK}} {{BASE}} $& $1\nAgent brief:"));
+});
+
+const noWork = { inTriage: false, ledger: null, request: null };
+
+test("buildWorkPrompt keeps ticket text verbatim", () => {
+  const p = buildWorkPrompt(hostileTicket, [{ from: "person", body: hostile }], "app", { ...noWork, request: hostile });
+  assert.ok(p.includes(`Title: ${hostile}`));
+  assert.ok(p.includes(`Description:\n${hostile}\n`));
+  assert.ok(p.includes(`--- Ann, 2026-12-01T10:00:00.000Z\n${hostile}`));
+  assert.ok(p.includes(`--- Person\n${hostile}`));
+  assert.ok(p.includes(`REQUEST\n${hostile}\n`));
+  const q = buildWorkPrompt({ ...ticket, description: "{{PERSONA}} {{LEDGER}} $&" }, [], "app", noWork);
+  assert.ok(q.includes("Description:\n{{PERSONA}} {{LEDGER}} $&\n"));
+  assert.equal(q.split(persona).length - 1, 1);
+});
+
+test("buildWorkPrompt fills LEDGER, REQUEST and TICKET_STATE", () => {
+  const p = buildWorkPrompt(ticket, [], "app", { inTriage: true, ledger: "*Decisions*\n\nL", request: "triage this" });
+  assert.ok(p.includes("REQUEST\ntriage this\n"));
+  assert.ok(p.includes("TICKET STATE\nTriage\n"));
+  assert.ok(p.includes("LEDGER\n*Decisions*\n\nL\n"));
+  assert.doesNotMatch(p, /\{\{|undefined/);
+  assert.ok(p.indexOf("Do not use Linear") < p.indexOf("\nTICKET\n"));
+  for (const s of ["answer", "verdict", "ask", "done"]) assert.ok(p.includes(`"status": "${s}"`), s);
+  assert.ok(endsWithResultThenVoice(p));
+  assert.ok(p.includes(`VOICE\nWrite every field a person reads in this voice.\n\n${persona}`));
+  const q = buildWorkPrompt(ticket, [], "app", noWork);
+  assert.ok(q.includes("REQUEST\nNo request in words.\n"));
+  assert.ok(q.includes("TICKET STATE\nNot in Triage\n"));
+  assert.ok(q.includes("LEDGER\nNo ledger yet.\n"));
+});
+
+test("buildWorkPrompt falls back to the latest old brief when no ledger exists", () => {
+  assert.ok(buildWorkPrompt(briefed, [], "app", noWork).includes(`LEDGER\n--- 2026-12-01T11:00:00.000Z\n${brief}\n`));
+  assert.ok(buildWorkPrompt(briefed, [], "app", { ...noWork, ledger: "*Decisions*" }).includes("LEDGER\n*Decisions*\n"));
+  assert.ok(buildWorkPrompt(briefed, [], "other-app", noWork).includes("LEDGER\nNo ledger yet.\n"));
+});
+
+test("buildWorkPrompt with a ledger holding open decisions and the request \"Take all my picks\"", () => {
+  const ledger = renderLedger([
+    { by: "you", open: true, text: "Poll from the job", why: "Nothing new to set up." },
+    { by: "me", open: false, text: "Name it watch()", why: "Matches the rest." },
+  ], "Restart here: the poll goes in src/watch.ts.");
+  const p = buildWorkPrompt(ticket, [{ from: "agent", body: "2 calls are yours." }], "app", { ...noWork, ledger, request: "Take all my picks" });
+  assert.ok(p.includes(`LEDGER\n${ledger}\n`));
+  assert.ok(p.includes("Open: Poll from the job") && p.includes("+++ Brief\nRestart here"));
+  assert.ok(p.includes("REQUEST\nTake all my picks\n"));
+  assert.ok(p.includes("--- Agent\n2 calls are yours."));
+  // The rule that gives the reply its meaning is in the instructions, ahead of the data.
+  assert.ok(p.indexOf("\"Take all my picks\" accepts") >= 0 && p.indexOf("\"Take all my picks\" accepts") < p.indexOf("\nTICKET\n"));
+});
+
+test("buildReplyPrompt keeps the reply verbatim", () => {
+  const p = buildReplyPrompt(hostile);
+  assert.ok(p.startsWith("The person replied in the session:\n"));
+  assert.ok(p.includes(`\n${hostile}\n`));
+  assert.ok(p.includes("Continue from where you stopped."));
+  assert.ok(buildReplyPrompt("{{REPLY}} $&").includes("\n{{REPLY}} $&\n"));
+});
+
+test("buildFixPrompt numbers the findings", () => {
+  const p = buildFixPrompt([
+    { blocking: true, axis: "brief", where: "src/a.ts:3", text: "Missing 404." },
+    { blocking: true, axis: "standards", where: "src/b.ts", text: "{{FINDINGS}} $&" },
+  ]);
+  assert.ok(p.startsWith("A reviewer found these problems in your work on this branch:\n"));
+  assert.ok(p.includes("1. [brief] `src/a.ts:3`: Missing 404.\n2. [standards] `src/b.ts`: {{FINDINGS}} $&\n"));
+  assert.ok(p.includes("\"status\": \"done\""));
 });

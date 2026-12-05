@@ -14,6 +14,7 @@ import { PLAN_MODEL, PLAN_TIMEOUT_MS, planSchema } from "./stations/plan.ts";
 import { PR_MODEL, PR_TIMEOUT_MS, prTextSchema } from "./stations/pr.ts";
 import { REVIEW_MODEL, REVIEW_TIMEOUT_MS, reviewSchema } from "./stations/review.ts";
 import { TRIAGE_MODEL, TRIAGE_TIMEOUT_MS, triageSchema } from "./stations/triage.ts";
+import { WORK_STATION } from "./stations/work.ts";
 
 export type Station<T> = { name: string; model: string; schema: z.ZodType<T>; timeoutMs: number };
 
@@ -122,7 +123,7 @@ export function createJobSandbox(o: {
 }
 
 // The station functions a Line takes, bound to the job's one sandbox. Each keeps its own model, schema and time limit.
-export const stationsIn = (sandbox: Pick<JobSandbox, "run">) => {
+export const stationsIn = (sandbox: Pick<JobSandbox, "run" | "session">) => {
   const bind = <T>(station: Station<T>) => (a: AgentInput) => sandbox.run(station, a);
   return {
     runTriage: bind({ name: "triage", model: TRIAGE_MODEL, schema: triageSchema, timeoutMs: TRIAGE_TIMEOUT_MS }),
@@ -131,6 +132,7 @@ export const stationsIn = (sandbox: Pick<JobSandbox, "run">) => {
     runMerge: bind({ name: "merge", model: MERGE_MODEL, schema: mergeSchema, timeoutMs: MERGE_TIMEOUT_MS }),
     runReview: bind({ name: "review", model: REVIEW_MODEL, schema: reviewSchema, timeoutMs: REVIEW_TIMEOUT_MS }),
     runPr: bind({ name: "pr", model: PR_MODEL, schema: prTextSchema, timeoutMs: PR_TIMEOUT_MS }),
+    runWork: (a: AgentInput & { resume?: string }) => sandbox.session(WORK_STATION, a),
   };
 };
 
