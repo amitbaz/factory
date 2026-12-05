@@ -260,3 +260,16 @@ Implement is followed by a read-only review station and up to two fix rounds (th
 | A spec ticket's built comment keeps its `*Review and checks*` mark after Linear normalizes the comment, so the spec's PR finds each ticket's review and checks | **untested on real services** |
 | The spec PR writer runs in the `start` job (every ticket already merged) and in the `merge` job, inside their step timeouts | **untested on real services** |
 | The raised workflow timeouts (`start` and `build` steps 340 minutes, jobs 355; `merge` step 110, job 130) are accepted by GitHub-hosted runners, and a Run near its 330-minute budget still opens its PR | **untested on real services** |
+
+## Session board live check
+
+Run by the Owner on 2026-12-05 against BAZ-183, with a throwaway script that used the app's own token. It set a session summary and an 8-entry plan, posted two ephemeral actions, posted an elicitation with one `select` option, and created then edited a comment.
+
+| Check | Result |
+|---|---|
+| (a) Plan entries hold a ~110-character sentence | **pass**: long entries wrap to two lines. Markdown is not rendered: backticks show literally, so plan steps are written without them. A completed entry shows a check mark and grey text |
+| (b) Where the summary shows | **pass**: it is the session panel's title. It stayed after a later `response` |
+| (c) Where the `select` option shows, and what a click sends | **pass**: a chip in the session's reply box. The thread shows the elicitation as "Needs input", and Linear appends "Please reply with an option:" and the option list to its comment. A click sends a `prompt` whose body is the option (label and value were both `Take all my picks`) |
+| (d) A comment edit notifies | **pass**: neither creating nor editing the app's comment put anything in the Owner's inbox, and the comment shows "(edited)". The ledger is edited in place |
+| (e) `signalMetadata: { options: [{ label, value }] }` with `signal: "select"` is accepted | **pass** |
+| Opening a session with `agentSessionCreateOnIssue` also wakes the Foreman | **known**: the worker answered the new session like any other (here: "Add a repo label") |
