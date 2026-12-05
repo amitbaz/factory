@@ -53,6 +53,14 @@ test("onTicketBranch: the ticket's branch or a numbered retry of it, nothing els
   assert.equal(onTicketBranch("eng-1-testing", "eng-1-test"), false);
 });
 
+test("onTicketBranch: Linear prefixes the branch name per viewer, so the Foreman's prefix differs from the suite's", () => {
+  assert.equal(onTicketBranch("hopper/eng-1-test", "someone/eng-1-test"), true);
+  assert.equal(onTicketBranch("hopper/eng-1-test-2", "someone/eng-1-test"), true);
+  assert.equal(onTicketBranch("eng-1-test", "someone/eng-1-test"), true);
+  assert.equal(onTicketBranch("hopper/eng-1-testing", "someone/eng-1-test"), false);
+  assert.equal(onTicketBranch("hopper/eng-12-test", "someone/eng-1-test"), false);
+});
+
 test("single-ticket: passes on a marked, delegated ticket that ends In Review with no triage note, one reply in the thread, and the App's PR and green CI", async () => {
   const w = world();
   const r = await runSuite(w.deps, { ref: "feature", only: ["single-ticket"] });

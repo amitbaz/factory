@@ -427,6 +427,21 @@ test("ask, reply within the linger: one elicitation with Take all my picks, REPL
   assert.equal(t.w.ticket.state, IN_REVIEW);
 });
 
+test("the reviewer sees the question and the reply the job took during the linger", async () => {
+  const t = world();
+  const decided: Decision[] = [{ by: "you", open: false, text: "Poll from the job", why: "Nothing new to set up" }];
+  t.w.agent = async ({ resume }) => { edit(t); return resume === undefined ? ASK : { ...DONE, decisions: decided }; };
+  const reviewed: string[] = [];
+  const review = t.deps.runReview;
+  t.deps.runReview = async (a) => { reviewed.push(a.prompt); return review(a); };
+  t.w.onSleep = replyOnce(t, TAKE_ALL);
+  assert.equal(await t.run(), "done");
+  assert.ok(reviewed[0].includes(`--- Person\n${TAKE_ALL}`), reviewed[0]);
+  assert.ok(reviewed[0].includes(`--- Agent\n${decideBody(ASK.lead, [PICK])}`), reviewed[0]);
+  // The reviewer works from the brief and the decisions as they stand, the person's answer included.
+  assert.ok(reviewed[0].includes(renderLedger(decided, DONE.brief)), reviewed[0]);
+});
+
 test("ask, no reply: headline says reply any time, result asked, partial commits pushed, state restored", async () => {
   const t = world();
   t.w.agent = async () => { edit(t); return ASK; };

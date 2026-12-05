@@ -9,15 +9,19 @@ const START_TIMEOUT_MS = 5 * 60_000;
 const CANCEL_TIMEOUT_MS = 5 * 60_000;
 const CI_PASSED = ["success", "skipped", "neutral"];
 
-// The run pushes to the ticket's branch, or to `<branch>-N` when an earlier PR on it was closed.
-export const onTicketBranch = (ref: string, base: string): boolean => new RegExp(`^${escapeRegExp(base)}(?:-\\d+)?$`).test(ref);
+// The run pushes to the ticket's branch, or to `<branch>-N` when an earlier PR on it was closed. Linear prefixes
+// the branch name per viewer (`someone/eng-1-…` for the suite, `hopper/eng-1-…` for the Foreman), so only the part
+// after the last slash is compared.
+const ticketPart = (branch: string) => branch.slice(branch.lastIndexOf("/") + 1);
+export const onTicketBranch = (ref: string, base: string): boolean =>
+  new RegExp(`^(?:.*/)?${escapeRegExp(ticketPart(base))}(?:-\\d+)?$`).test(ref);
 
 // The ticket's PRs are closed and its branches deleted, whether or not the scenario got that far.
 export async function closeTicketPrs(ctx: ScenarioContext, base: string) {
   const repo = ctx.config.targetRepo;
   for (const pr of await ctx.github.openPrs(repo))
     if (onTicketBranch(pr.headRef, base)) await ctx.github.closePr(repo, pr.number);
-  for (const b of await ctx.github.branches(repo, base))
+  for (const b of await ctx.github.branches(repo, ""))
     if (onTicketBranch(b, base)) await ctx.github.deleteBranch(repo, b);
 }
 

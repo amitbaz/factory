@@ -214,9 +214,12 @@ export async function shipTicket(
       // and its queued run must not take the move for the end of a later run.
       await moveTo(state.todoStateId);
       const since = lastTaken ?? new Date(deps.now()).toISOString();
-      await linear.postActivity(sessionId, r.status === "ask"
+      const post: Activity = r.status === "ask"
         ? { type: "elicitation", body: deps.redact(paragraphs(decideBody(r.lead, open), note)), options: [{ label: TAKE_ALL, value: TAKE_ALL }] }
-        : { type: "response", body: deps.redact(paragraphs(r.answer, note)) });
+        : { type: "response", body: deps.redact(paragraphs(r.answer, note)) };
+      await linear.postActivity(sessionId, post);
+      // The reviewer reads the session as this job saw it at the start, so it grows with the exchange.
+      kit.messages.push({ from: "agent", body: post.body, at: since });
       // The linger ends early enough for a full resume, the review and the PR; without that time, or a session id
       // to resume, there is no linger, and a reply restarts from the ledger.
       const until = Math.min(deps.now() + deps.lingerMs, deps.now() + leftForReply() - REPLY_TIMEOUT_MS);
@@ -234,6 +237,7 @@ export async function shipTicket(
         break;
       }
       lastTaken = reply.at;
+      kit.messages.push({ from: "person", body: reply.body, at: reply.at });
       // The mark a queued run for this reply finds, so it skips.
       await progress.thought(REPLY_TAKEN);
       // The round's decisions wait for the resumed result to report them as decided.
@@ -288,6 +292,8 @@ export async function shipTicket(
       if (r0.toDeliver > 0 && r0.choice) {
         built = await section("Review", () => reviewAndFix(ticket, kit, deps, isStopped, { ...r0, result: asLoopResult(r) }, {
           deadline, now: deps.now,
+          // The reviewer checks the build against the brief and every decision, the person's answers included.
+          extra: { brief: renderLedger(r.decisions, r.brief) },
           fix: async (findings, limitMs) => {
             deps.log("running a fix round");
             const fixed = await resume(buildFixPrompt(findings), limitMs);

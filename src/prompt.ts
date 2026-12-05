@@ -38,6 +38,7 @@ export type Range = { base: string; head: string };
 
 // What a spec's ticket gets beyond the ticket itself.
 export type PromptExtra = {
+  brief?: string; // the brief to work from, in place of the newest brief comment
   spec?: { identifier: string; title: string; description: string }; notes?: string; mergeFirst?: string;
   review?: { range: Range; claims: { summary: string; checks: Check[] }; earlier: Finding[] };
   findings?: Finding[]; // what a reviewer found, for a fix round
@@ -83,7 +84,7 @@ export function buildPrompt(
   const brief = kind === "triage" ? latestProposalOrBrief(ticket.comments, appUserId) : latestBrief(ticket.comments, appUserId);
   const values: Record<string, string> = {
     IDENTIFIER: ticket.identifier, URL: ticket.url, TITLE: ticket.title, DESCRIPTION: ticket.description,
-    BRIEF: brief ? `--- ${brief.createdAt}\n${brief.body}` : "No agent brief.", ...thread(ticket, messages),
+    BRIEF: extra.brief ?? (brief ? `--- ${brief.createdAt}\n${brief.body}` : "No agent brief."), ...thread(ticket, messages),
     SPEC: extra.spec ? describe(extra.spec) : "No spec.",
     WAVE_NOTES: extra.notes ?? "No wave notes.",
     MERGE_FIRST: extra.mergeFirst ? `Merge this branch first: ${extra.mergeFirst}` : "Nothing.", PERSONA,
