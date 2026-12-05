@@ -248,3 +248,40 @@ export function withReview(summary: string, r: ReviewEnd): string {
 export const recordMarkdown = (r: ReviewEnd, checks: Check[]): string =>
   paragraphs(reviewMarkdown(r), `**Checks**\n${evidenceLines(checks)}`);
 export const REPLY_TAKEN = "Got your reply. Picking it up.";
+
+// The board: the session's headline and plan, and the decisions a person is asked to make.
+
+export const HEADLINE_MAX = 80;
+export const STEP_MAX = 120;
+
+export const DECISION = { open: "You decide", yours: "You decided", mine: "I decided" };
+export const DECIDE_RULE = "Reply about any you want to change. The rest go with my picks.";
+export const TAKE_ALL = "Take all my picks";
+
+const decisions = (n: number) => `${n} ${n === 1 ? "decision" : "decisions"}`;
+const findings = (n: number) => `${n} ${n === 1 ? "finding" : "findings"}`;
+
+// A headline is at most HEADLINE_MAX characters, so a phrase is kept to about 40.
+export const HEADLINE = {
+  reading: "Reading the ticket and the code",
+  building: (doing: string) => `Building: ${doing.charAt(0).toLowerCase()}${doing.slice(1)}`,
+  decide: (n: number, until: string) => `${DECISION.open}: ${decisions(n)} before I build. I'm here until ${until}`,
+  decideLater: (n: number) => `${DECISION.open}: ${decisions(n)} before I build. Reply any time`,
+  prReady: (phrase: string) => `PR ready: ${phrase}`,
+  triaged: (phrase: string) => `Triaged: ${phrase}`,
+  answered: "Answered in the thread",
+  stopped: "Stopped",
+  failed: "Failed. The last message says why",
+};
+
+export const decideBody = (lead: string, open: { text: string; why: string }[]): string =>
+  paragraphs(lead, open.map((d, i) => `${i + 1}. ${d.text}: ${d.why}`).join("\n"), DECIDE_RULE);
+
+// One plan step for the review station.
+export const reviewStep = (r: ReviewEnd): string =>
+  r.status === "approved" ? (r.rounds === 1 ? "Review passed first round" : `Review passed after ${r.rounds} rounds`)
+    : r.status === "open" ? `Review: ${findings(r.open.length)} left open, listed in the PR`
+    : "Review didn't run";
+
+export const reviewOpenNote = (n: number): string =>
+  `The review left ${findings(n)} open. ${n === 1 ? "It's" : "They're"} listed in the PR.`;

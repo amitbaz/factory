@@ -69,6 +69,19 @@ const samples: Record<string, () => string[]> = {
   reviewMarkdown: () => [voice.reviewMarkdown(open)],
   withReview: () => [voice.withReview("Did it.", approved)],
   recordMarkdown: () => [voice.recordMarkdown(open, checks)],
+  HEADLINE_MAX: () => [String(voice.HEADLINE_MAX)],
+  STEP_MAX: () => [String(voice.STEP_MAX)],
+  DECISION: () => Object.values(voice.DECISION),
+  DECIDE_RULE: () => [voice.DECIDE_RULE],
+  TAKE_ALL: () => [voice.TAKE_ALL],
+  HEADLINE: () => {
+    const { building, decide, decideLater, prReady, triaged, ...fixed } = voice.HEADLINE;
+    return [...Object.values(fixed), building("Adding the retry"), decide(2, "13:10 UTC"), decide(1, "13:10 UTC"), decideLater(2),
+      decideLater(1), prReady("it adds the retry"), triaged("ready to build")];
+  },
+  decideBody: () => [voice.decideBody("Two things first.", [{ text: "Use a queue", why: "It survives restarts" }])],
+  reviewStep: () => [approved, { ...approved, rounds: 2 }, open, notRun].map(voice.reviewStep),
+  reviewOpenNote: () => [voice.reviewOpenNote(1), voice.reviewOpenNote(3)],
   SAFE: () => {
     const { partialPushed, waveOnSpec, ...fixed } = voice.SAFE;
     return [...Object.values(fixed), partialPushed("amy/eng-1-fix"), waveOnSpec([a, b])];
@@ -182,4 +195,38 @@ test("reviewLines says when time ran out", () => {
 test("reviewLines says when the last fix round's commits went unchecked", () => {
   assert.ok(voice.reviewLines(unchecked).endsWith(`\n\n${voice.REVIEW_SAID.unchecked}`));
   assert.ok(!voice.reviewLines(open).includes(voice.REVIEW_SAID.unchecked));
+});
+
+test("HEADLINE frames fit 80 characters with a 40-character phrase", () => {
+  const phrase = "x".repeat(40);
+  for (const h of [voice.HEADLINE.building(phrase), voice.HEADLINE.prReady(phrase), voice.HEADLINE.triaged(phrase)]) {
+    assert.ok(h.length <= voice.HEADLINE_MAX, h);
+  }
+  for (const h of [voice.HEADLINE.decide(5, "13:10 UTC"), voice.HEADLINE.decideLater(5), voice.HEADLINE.reading, voice.HEADLINE.failed]) {
+    assert.ok(h.length <= voice.HEADLINE_MAX, h);
+  }
+});
+
+test("HEADLINE words", () => {
+  assert.equal(voice.HEADLINE.building("Adding the retry"), "Building: adding the retry");
+  assert.equal(voice.HEADLINE.decide(2, "13:10 UTC"), "You decide: 2 decisions before I build. I'm here until 13:10 UTC");
+  assert.equal(voice.HEADLINE.decideLater(2), "You decide: 2 decisions before I build. Reply any time");
+  assert.equal(voice.HEADLINE.decide(1, "13:10 UTC"), "You decide: 1 decision before I build. I'm here until 13:10 UTC");
+  assert.equal(voice.HEADLINE.prReady("it adds the retry"), "PR ready: it adds the retry");
+  assert.equal(voice.HEADLINE.triaged("ready to build"), "Triaged: ready to build");
+});
+
+test("decideBody numbers the decisions and ends with the rule line", () => {
+  const body = voice.decideBody("Two things first.", [{ text: "Use a queue", why: "It survives restarts" }, { text: "Skip auth", why: "It's internal" }]);
+  assert.equal(body, `Two things first.\n\n1. Use a queue: It survives restarts\n2. Skip auth: It's internal\n\n${voice.DECIDE_RULE}`);
+  assert.equal(voice.DECIDE_RULE, "Reply about any you want to change. The rest go with my picks.");
+});
+
+test("reviewStep for approved, approved after 2, open, not run", () => {
+  assert.equal(voice.reviewStep(approved), "Review passed first round");
+  assert.equal(voice.reviewStep({ ...approved, rounds: 2 }), "Review passed after 2 rounds");
+  assert.equal(voice.reviewStep(open), "Review: 1 finding left open, listed in the PR");
+  assert.equal(voice.reviewStep({ ...open, open: [finding, finding] }), "Review: 2 findings left open, listed in the PR");
+  assert.equal(voice.reviewStep(notRun), "Review didn't run");
+  assert.equal(voice.reviewOpenNote(2), "The review left 2 findings open. They're listed in the PR.");
 });
