@@ -41,7 +41,7 @@ export async function writeLedger(
   return id;
 }
 
-const cut = (s: string) => (s.length > STEP_MAX ? `${s.slice(0, STEP_MAX - 1)}…` : s);
+export const cut = (s: string, max = STEP_MAX) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 // The session's plan: the open decisions to make, then the ones already made.
 export function planEntries(decisions: Decision[]): PlanStep[] {
