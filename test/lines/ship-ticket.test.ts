@@ -334,6 +334,7 @@ test("just do it: the only thread post is the hand-off, the plan comes from Todo
   ] }));
   t.w.agent = async () => {
     t.deps.progress.live(todo("in_progress"));
+    edit(t);
     t.deps.progress.live(todo("completed"));
     return DONE;
   };
@@ -347,6 +348,42 @@ test("just do it: the only thread post is the hand-off, the plan comes from Todo
   ]);
   assert.deepEqual(t.w.summaries, [HEADLINE.reading, HEADLINE.building("Writing tests for shout()"), HEADLINE.prReady("it works")]);
   assert.equal(t.w.ticket.state, IN_REVIEW);
+});
+
+test("card freshness: a new job clears the last job's plan before its first TodoWrite", async () => {
+  const t = world();
+  t.w.agent = async () => { assert.deepEqual(t.w.plans, [[]]); return DONE; };
+  assert.equal(await t.run(), "done");
+});
+
+test("card freshness: a triage or discussion never says Building", async () => {
+  for (const result of [verdict("ready"), { status: "answer", answer: "B.", decisions: [] } as WorkResult]) {
+    const t = world();
+    t.w.agent = async () => {
+      t.deps.progress.live(assistant(use("TodoWrite", { todos: [{ content: "Read the code", status: "in_progress", activeForm: "Reading the code" }] })));
+      return result;
+    };
+    await t.run();
+    assert.ok(!t.w.summaries.some((s) => s.startsWith("Building")), JSON.stringify(t.w.summaries));
+  }
+});
+
+test("card freshness: a taken reply leaves the round's decisions pending until the resumed result reports them", async () => {
+  const t = world();
+  const seen: PlanStep[][] = [];
+  t.w.agent = async ({ resume }) => {
+    if (resume === undefined) return ASK;
+    seen.push(t.w.plans.at(-1)!);
+    edit(t);
+    return { ...DONE, decisions: [{ ...PICK, open: false }] };
+  };
+  t.w.review = async () => { seen.push(t.w.plans.at(-1)!); return { findings: [] }; };
+  t.w.onSleep = replyOnce(t, TAKE_ALL);
+  assert.equal(await t.run(), "done");
+  assert.deepEqual(seen, [
+    [{ content: "You decide: Poll from the job", status: "pending" }],
+    [{ content: "You decided: Poll from the job", status: "completed" }],
+  ]);
 });
 
 test("build and flag: I decided entries in the plan, the ledger comment written once, the hand-off names the calls", async () => {

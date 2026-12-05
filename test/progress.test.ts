@@ -235,13 +235,20 @@ test("TodoWrite becomes the plan's steps, followed by the tail", async () => {
   assert.deepEqual(w.actions, []);
 });
 
-test("the headline follows the in-progress to-do", async () => {
+test("the headline follows the in-progress to-do once the agent has edited a file", async () => {
   const { w, p, advance } = world();
   p.followTodos();
+  // Reading, triaging or discussing: the to-dos fill the plan but never say "Building".
   p.live(TODOS);
-  p.live(TODOS);
+  p.live(assistant(use("Read", { file_path: "a" })));
   await advance(1_000);
-  assert.deepEqual(w.summaries, ["Building: writing tests"]);
+  assert.deepEqual(w.summaries, []);
+  // The first edit shows the to-do in progress; a repeat is not resent.
+  p.live(assistant(use("Edit", { file_path: "a" })));
+  p.live(TODOS);
+  p.live(todos({ content: "Run checks", status: "in_progress", activeForm: "Running checks" }));
+  await advance(1_000);
+  assert.deepEqual(w.summaries, ["Building: writing tests", "Building: running checks"]);
 });
 
 test("a step longer than 120 characters is cut and a secret in it is redacted; backticks are removed", async () => {

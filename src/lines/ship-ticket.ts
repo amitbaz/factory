@@ -182,6 +182,8 @@ export async function shipTicket(
     await bestEffort("adding the run link", linear.addLink(sessionId, LINK.run, deps.runUrl));
     await progress.headline(HEADLINE.reading);
     progress.followTodos();
+    // The session keeps the last job's plan until this job's first TodoWrite, so clear it now.
+    await progress.tail([]);
     moveOnFirstWrite();
     const last = session.messages.filter((m) => m.from === "person").at(-1);
     const request = last && Date.parse(last.at) >= Date.parse(requestedAt) - MATCH_MS ? last.body : null;
@@ -234,6 +236,8 @@ export async function shipTicket(
       lastTaken = reply.at;
       // The mark a queued run for this reply finds, so it skips.
       await progress.thought(REPLY_TAKEN);
+      // The round's decisions wait for the resumed result to report them as decided.
+      await progress.tail(planEntries(asked!.decisions).map((e) => (e.status === "completed" ? e : { ...e, status: "pending" })));
       await progress.headline(HEADLINE.reading);
       moveOnFirstWrite();
       const replied = reply.body;
@@ -273,6 +277,7 @@ export async function shipTicket(
       end = "triaged";
     } else if (!end && !stopped && !error && r?.status === "done") {
       done = r;
+      await progress.tail(planEntries(r.decisions));
       if (r0.toDeliver > 0 && r0.choice) {
         built = await section("Review", () => reviewAndFix(ticket, kit, deps, isStopped, { ...r0, result: asLoopResult(r) }, {
           deadline, now: deps.now,

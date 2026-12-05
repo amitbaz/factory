@@ -69,7 +69,7 @@ export type Progress = {
   checkIn(minutes: number): void;
   link(label: string, url: string): Promise<void>;
   summary(text: string): Promise<void>;
-  // From now on live() maps the agent's TodoWrite to the checklist steps and the headline.
+  // From now on live() maps the agent's TodoWrite to the checklist steps, and, after the first file edit, the headline.
   followTodos(): void;
   // Entries shown after the agent's steps. Sends the plan.
   tail(entries: PlanStep[]): Promise<void>;
@@ -101,7 +101,9 @@ export function createProgress(o: {
   let tailSteps: PlanStep[] = [];
   let lastHeadline = "";
   let firstWrite: (() => void) | null = null;
-  let lastDoing = "";
+  // The headline says "Building" only once the agent has edited a file, so a triage or a discussion never does.
+  let wrote = false;
+  let doing = "";
   const background = new Map<string, unknown>();
 
   // The lines await these, in one queue, so they land in order and a checklist update never overtakes a later one.
@@ -134,9 +136,8 @@ export function createProgress(o: {
       status: TODO_STATUS[str(t?.status)] ?? "pending",
     }));
     void sendPlan();
-    const doing = str(list.find((t) => t?.status === "in_progress")?.activeForm);
-    if (doing && doing !== lastDoing) void progress.headline(HEADLINE.building(doing));
-    lastDoing = doing;
+    doing = str(list.find((t) => t?.status === "in_progress")?.activeForm);
+    if (wrote && doing) void progress.headline(HEADLINE.building(doing));
   };
 
   const flush = () => {
@@ -173,6 +174,10 @@ export function createProgress(o: {
     live(line) {
       const use = toolUse(line);
       if (!use) return;
+      if (WRITES.has(use.name) && !wrote) {
+        wrote = true;
+        if (following && doing) void progress.headline(HEADLINE.building(doing));
+      }
       if (firstWrite && WRITES.has(use.name)) { const fn = firstWrite; firstWrite = null; fn(); }
       if (following && use.name === "TodoWrite") { followTodoWrite(use.input); return; }
       const d = describe(use.name, use.input);
