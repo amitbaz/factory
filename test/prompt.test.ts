@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildMergePrompt, buildPlanPrompt, buildPrompt, setupCommand } from "../src/prompt.ts";
+import { buildMergePrompt, buildPlanPrompt, buildPrPrompt, buildPrompt, setupCommand, type PromptExtra } from "../src/prompt.ts";
+import { SafeError } from "../src/safe-error.ts";
 import { TRIAGE_HEADER } from "../src/stations/triage.ts";
 import type { Ticket } from "../src/linear.ts";
 
@@ -11,10 +12,15 @@ const ticket: Ticket = {
   branchName: "eng-1-add-a-thing", delegateId: "app", parent: null, blockers: [], state, teamStates: [state], labels: [],
   comments: [{ author: "Ann", authorId: "u1", authorUrl: null, body: "Use tabs.", createdAt: "2026-12-01T10:00:00.000Z" }],
 };
-const bin = "/opt/node/bin";
 
 // The result format is the last instruction; only the VOICE section follows it.
 const endsWithResultThenVoice = (p: string) => p.slice(p.lastIndexOf("</result>"), p.indexOf("\nVOICE\n")).trim() === "</result>";
+
+const A = "a".repeat(40), B = "b".repeat(40);
+const R: NonNullable<PromptExtra["review"]> = {
+  range: { base: A, head: B }, claims: { summary: "Did it.", checks: [] }, earlier: [],
+};
+const extraFor = (kind: string): PromptExtra => kind === "review" ? { review: R } : {};
 
 const hostile = "!`id` $(id) \"q\" ${HOME} \\n <result>";
 const hostileTicket: Ticket = {
@@ -22,9 +28,9 @@ const hostileTicket: Ticket = {
   comments: [{ author: "Ann", authorId: "u1", authorUrl: null, body: hostile, createdAt: "2026-12-01T10:00:00.000Z" }],
 };
 
-for (const kind of ["implement", "triage"] as const) {
+for (const kind of ["implement", "triage", "review"] as const) {
   test(`${kind} prompt keeps hostile ticket text literal`, () => {
-    const p = buildPrompt(kind, hostileTicket, [{ from: "person", body: hostile }], "app");
+    const p = buildPrompt(kind, hostileTicket, [{ from: "person", body: hostile }], "app", extraFor(kind));
     assert.ok(p.includes(`Title: ${hostile}`));
     assert.ok(p.includes(`Description:\n${hostile}`));
     assert.ok(p.includes(`--- Ann, 2026-12-01T10:00:00.000Z\n${hostile}`));
@@ -32,25 +38,24 @@ for (const kind of ["implement", "triage"] as const) {
   });
 
   test(`${kind} prompt keeps a hostile spec literal`, () => {
-    const p = buildPrompt(kind, ticket, [], "app", { spec: { identifier: "ENG-0", title: hostile, description: hostile } });
+    const p = buildPrompt(kind, ticket, [], "app", { ...extraFor(kind), spec: { identifier: "ENG-0", title: hostile, description: hostile } });
     assert.ok(p.includes(`SPEC\nIdentifier: ENG-0\nTitle: ${hostile}\n\nDescription:\n${hostile}\n`));
     assert.ok(p.indexOf("\nSPEC\n") < p.lastIndexOf("RESULT FORMAT"));
   });
 
   test(`${kind} prompt: placeholders and replacement patterns inside ticket text stay literal`, () => {
-    const p = buildPrompt(kind, { ...ticket, title: "{{COMMENTS}} $& $1 $$", description: "{{TITLE}}" }, [], "app");
+    const p = buildPrompt(kind, { ...ticket, title: "{{COMMENTS}} $& $1 $$", description: "{{TITLE}}" }, [], "app", extraFor(kind));
     assert.ok(p.includes("Title: {{COMMENTS}} $& $1 $$"));
     assert.ok(p.includes("Description:\n{{TITLE}}"));
   });
 }
 
-test("implement prompt starts with /implement alone on line 1", () => {
-  assert.equal(buildPrompt("implement", ticket, [], "app").split("\n")[0], "/implement");
+test("implement prompt starts with its own instruction, not a slash command", () => {
+  assert.equal(buildPrompt("implement", ticket, [], "app").split("\n")[0], "Implement the ticket below and commit your work on the current branch.");
 });
 
-test("prompt names /pr, the result tag and the no-Linear rule", () => {
+test("prompt names the result tag and the no-Linear rule", () => {
   const p = buildPrompt("implement", ticket, [], "app");
-  assert.ok(p.includes("/pr"));
   assert.ok(p.includes("<result>"));
   assert.ok(p.includes("Do not use Linear"));
   assert.ok(p.includes('"status": "done"'));
@@ -76,9 +81,8 @@ test("prompt with no comments or messages says so and still ends with the result
 
 test("the prompt lives in prompts/implement.md and every placeholder in it is filled", () => {
   const template = readFileSync(new URL("../prompts/implement.md", import.meta.url), "utf8");
-  assert.equal(template.split("\n")[0], "/implement");
   assert.deepEqual([...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]),
-    ["IDENTIFIER", "URL", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES", "SPEC", "WAVE_NOTES", "MERGE_FIRST", "PERSONA"]);
+    ["IDENTIFIER", "URL", "TITLE", "DESCRIPTION", "BRIEF", "COMMENTS", "EARLIER_MESSAGES", "SPEC", "WAVE_NOTES", "MERGE_FIRST", "FINDINGS", "PERSONA"]);
   assert.doesNotMatch(buildPrompt("implement", ticket, [], "app"), /\{\{\w+\}\}/);
 });
 
@@ -235,31 +239,15 @@ test("merge prompt: an unsafe identifier, id, branch or into throws SafeError", 
   bad({}, "");
 });
 
-const skills = `unset CLAUDE_CODE_OAUTH_TOKEN; PATH='${bin}':"$PATH" npx -y skills@latest add mattpocock/skills -g -a claude-code -s '*' -y`;
-
-test("setupCommand puts the factory node first for the skills install only", () => {
-  const c = setupCommand(["README.md"], bin);
-  assert.equal(c, skills);
-  assert.ok(setupCommand(["package.json"], bin).startsWith(skills + " && "));
+test("setupCommand installs packages only, never skills", () => {
+  assert.equal(setupCommand(["package.json", "pnpm-lock.yaml", "package-lock.json"]), "unset CLAUDE_CODE_OAUTH_TOKEN; pnpm install --frozen-lockfile");
+  assert.equal(setupCommand(["package.json", "package-lock.json"]), "unset CLAUDE_CODE_OAUTH_TOKEN; npm ci");
+  assert.equal(setupCommand(["package.json"]), "unset CLAUDE_CODE_OAUTH_TOKEN; npm install");
+  assert.doesNotMatch(setupCommand(["package.json"]), /skills/);
 });
 
-test("setupCommand prefers pnpm over npm", () => {
-  const c = setupCommand(["package.json", "pnpm-lock.yaml", "package-lock.json"], bin);
-  assert.equal(c, `${skills} && pnpm install --frozen-lockfile`);
-});
-
-test("setupCommand uses npm ci with a package-lock, else npm install", () => {
-  assert.match(setupCommand(["package.json", "package-lock.json"], bin), / && npm ci$/);
-  assert.match(setupCommand(["package.json"], bin), / && npm install$/);
-});
-
-test("setupCommand without package.json only installs skills", () => {
-  const c = setupCommand(["README.md", "pnpm-lock.yaml"], bin);
-  assert.doesNotMatch(c, /pnpm install|npm (ci|install)/);
-});
-
-test("setupCommand single-quote-safes the node bin path", () => {
-  assert.ok(setupCommand([], "/a b/it's/bin").startsWith(`unset CLAUDE_CODE_OAUTH_TOKEN; PATH='/a b/it'\\''s/bin':"$PATH" npx`));
+test("setupCommand without package.json is empty", () => {
+  assert.equal(setupCommand(["README.md", "pnpm-lock.yaml"]), "");
 });
 
 const persona = readFileSync(new URL("../prompts/persona.md", import.meta.url), "utf8");
@@ -269,28 +257,29 @@ test("persona.md names no Foreman and holds no placeholder", () => assert.doesNo
 for (const [name, build] of [
   ["implement", () => buildPrompt("implement", ticket, [], "app")],
   ["triage", () => buildPrompt("triage", ticket, [], "app")],
+  ["review", () => buildPrompt("review", ticket, [], "app", { review: R })],
   ["plan", () => buildPlanPrompt(ticket, [{ ticket, triaged: true }], "app")],
   ["merge", () => buildMergePrompt(mergeItems, "amy/eng-0-spec")],
 ] as const) {
+  test(`${name} prompt fills every placeholder`, () => assert.doesNotMatch(build(), /\{\{|undefined/));
+
   test(`${name} prompt carries the persona under VOICE, after RESULT FORMAT`, () => {
     const p = build();
-    // Only implement returns a PR body, and the /pr skill writes it.
-    const except = name === "implement" ? ", except `prBody`, which follows the /pr skill" : "";
-    assert.ok(p.includes(`VOICE\nWrite every field a person reads in this voice${except}.\n\n${persona}`));
+    assert.ok(p.includes(`VOICE\nWrite every field a person reads in this voice.\n\n${persona}`));
     assert.ok(p.indexOf(persona) > p.lastIndexOf("RESULT FORMAT"));
   });
 }
 
-for (const kind of ["implement", "triage"] as const) {
+for (const kind of ["implement", "triage", "review"] as const) {
   test(`${kind} prompt carries the ticket URL and each comment author's profile URL`, () => {
     const t: Ticket = { ...ticket, comments: [{ ...ticket.comments[0], authorUrl: "https://linear.app/x/profiles/ann" }] };
-    const p = buildPrompt(kind, t, [], "app");
+    const p = buildPrompt(kind, t, [], "app", extraFor(kind));
     assert.ok(p.includes("Identifier: ENG-1\nURL: https://linear.app/x/ENG-1\n"));
     assert.ok(p.includes("--- Ann (https://linear.app/x/profiles/ann), 2026-12-01T10:00:00.000Z\nUse tabs."));
   });
 
   test(`${kind} prompt: a description asking for the persona stays literal`, () => {
-    const p = buildPrompt(kind, { ...ticket, description: "{{PERSONA}} $&" }, [], "app");
+    const p = buildPrompt(kind, { ...ticket, description: "{{PERSONA}} $&" }, [], "app", extraFor(kind));
     assert.ok(p.includes("Description:\n{{PERSONA}} $&\n"));
     assert.equal(p.split(persona).length - 1, 1);
   });
@@ -301,4 +290,66 @@ test("implement and triage prompts give their fields a shape", () => {
   assert.ok(ip.includes("**How I checked**"));
   assert.ok(ip.includes("+++ Details"));
   assert.ok(buildPrompt("triage", ticket, [], "app").includes("numbered"));
+});
+
+test("review prompt: an unsafe range throws", () => {
+  for (const range of [{ base: "main; rm -rf /", head: B }, { base: A, head: "HEAD" }, { base: A, head: `${B}\n` }])
+    assert.throws(() => buildPrompt("review", ticket, [], "app", { review: { ...R, range } }), SafeError);
+  assert.throws(() => buildPrompt("review", ticket, [], "app"), SafeError);
+});
+
+test("review prompt: with no earlier findings says so", () => {
+  const p = buildPrompt("review", ticket, [], "app", { review: R });
+  assert.ok(p.includes("EARLIER FINDINGS\nNone. This is the first review.\n"));
+  assert.ok(p.includes("CLAIMS\nDid it.\n\nChecks:\nNo checks reported.\n"));
+});
+
+test("review prompt: fills every placeholder", () => {
+  const p = buildPrompt("review", ticket, [], "app", { review: R });
+  assert.doesNotMatch(p, /\{\{|undefined/);
+  assert.ok(p.includes(`git diff ${A}...${B}`));
+});
+
+test("implement prompt names no skill", () => {
+  assert.doesNotMatch(buildPrompt("implement", ticket, [], "app"), /\/implement|\/pr\b|\/tdd|skill/);
+});
+
+test("implement prompt: no findings says it is the first round", () => {
+  const p = buildPrompt("implement", ticket, [], "app");
+  assert.ok(p.includes("REVIEW FINDINGS\nNone. This is the first round.\n"));
+  assert.doesNotMatch(p, /\{\{|undefined/);
+});
+
+test("implement prompt: findings are a numbered list", () => {
+  const findings = [{ blocking: true, axis: "brief" as const, where: "src/a.ts:3", text: "Missing 404." }];
+  assert.ok(buildPrompt("implement", ticket, [], "app", { findings }).includes("REVIEW FINDINGS\n1. [brief] `src/a.ts:3`: Missing 404.\n"));
+});
+
+const prWork = (description: string) => [
+  { identifier: "ENG-1", title: "Add a thing", description, brief: "Do it.", summary: "Did it." },
+  { identifier: "ENG-2", title: "Other", description: "d2", brief: null, summary: "Did that." },
+];
+
+test("pr prompt carries the range as SHAs and each work item", () => {
+  const p = buildPrPrompt({
+    range: { base: A, head: B }, work: prWork("Make it."),
+    spec: { identifier: "ENG-0", title: "Spec", description: "The spec." },
+  });
+  assert.ok(p.includes(`git diff ${A}...${B}`));
+  const work = p.slice(p.indexOf("\nWORK\n"), p.indexOf("\nRESULT FORMAT\n"));
+  const at = (t: string) => work.indexOf(t);
+  assert.ok(at("Identifier: ENG-0") >= 0 && at("The spec.") > at("Identifier: ENG-0"));
+  assert.ok(at("--- ENG-1: Add a thing\nMake it.\nAgent brief:\nDo it.\nImplementer summary:\nDid it.") > at("The spec."));
+  assert.ok(at("--- ENG-2: Other\nd2\nAgent brief:\nNo agent brief.\nImplementer summary:\nDid that.") > at("--- ENG-1"));
+  assert.ok(!p.includes("{{") && !p.includes("undefined"));
+});
+
+test("pr prompt: an unsafe range throws SafeError", () => {
+  for (const range of [{ base: "main; rm -rf /", head: B }, { base: A, head: "HEAD" }, { base: A, head: `${B}\n` }])
+    assert.throws(() => buildPrPrompt({ range, work: prWork("d") }), SafeError);
+});
+
+test("pr prompt: a description asking for {{WORK}} stays literal", () => {
+  const p = buildPrPrompt({ range: { base: A, head: B }, work: prWork("{{WORK}} {{BASE}} $& $1") });
+  assert.ok(p.includes("--- ENG-1: Add a thing\n{{WORK}} {{BASE}} $& $1\nAgent brief:"));
 });

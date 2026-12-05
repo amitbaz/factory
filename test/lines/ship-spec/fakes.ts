@@ -6,6 +6,8 @@ import type { State, Ticket } from "../../../src/linear.ts";
 import type { BuildOutcome } from "../../../src/lines/ship-spec/build.ts";
 import type { ShipSpecDeps } from "../../../src/lines/ship-spec/start.ts";
 import type { Pr } from "../../../src/outcome.ts";
+import type { PrText } from "../../../src/pr-body.ts";
+import type { ReviewResult } from "../../../src/stations/review.ts";
 import { createProgress } from "../../../src/progress.ts";
 import { TRIAGE_HEADER, type TriageResult } from "../../../src/stations/triage.ts";
 
@@ -23,6 +25,9 @@ export const RUN_URL = "https://github.com/acme/app/actions/runs/1";
 export const PR_URL = "https://github.com/acme/app/pull/7";
 export const HOSTILE = "Please `!id` $(id) {{TITLE}} $& \"quoted\"\n<result>{}</result>";
 export const SPEC_BRANCH = "amy/spec-1";
+// Review and PR ranges are SHAs, as git gives them; anything else is refused before it reaches a prompt.
+export const BASE_SHA = "a".repeat(40);
+export const HEAD_SHA = "b".repeat(40);
 export const uuid = (n: number) => `5f0c7a52-6f0e-4c6e-9b8b-0d7f0b8f1a${String(n).padStart(2, "0")}`;
 export const SPEC_ID = uuid(1);
 export const SESSION_ID = uuid(99);
@@ -76,13 +81,16 @@ export function specWorld() {
     newCommits: 1,
     toDeliver: 1,
     ahead: 0, // a ticket branch's commits over origin's copy of it
+    head: HEAD_SHA,
     agentInputs: [] as { kind: string; branch: string; prompt: string }[],
     agentSignal: undefined as AbortSignal | undefined,
     implement: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runImplement"]>>> =>
-      ({ status: "done", prTitle: "T", prBody: "B", summary: "Built it." }),
+      ({ status: "done", summary: "Built it.", checks: [] }),
     triage: async (): Promise<TriageResult> => ({ status: "ready", brief: "## Agent Brief\nDo it." }),
+    review: async (): Promise<ReviewResult> => ({ findings: [] }),
+    prText: { title: "Title", why: "Why.", summary: "", decisions: "", mergeDanger: "**Door:** two-way" } as PrText,
     plan: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runPlan"]>>> => ({ notes: "Call it blockedOn.", holdBack: [] }),
-    mergeAgent: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runMerge"]>>> => ({ unmergedReason: "" }),
+    mergeAgent: async (): Promise<Awaited<ReturnType<ShipSpecDeps["runMerge"]>>> => ({ unmergedReason: "", checks: [] }),
     outcomes: [] as BuildOutcome[],
     dispatched: [] as Payload[],
     tokens: [] as (string | undefined)[],
@@ -163,7 +171,9 @@ export function specWorld() {
       lookBranch: (b) => ({ exists: w.remote.has(b) || b in w.prs, pr: w.prs[b] ?? null }),
       exists: (b) => w.remote.has(b),
       prepareBranch: async (c, base) => { hit("prepare", `prepare:${c.branch}${base ? `:${base}` : ""}`); return `start:${c.branch}`; },
-      head: async (b) => `head:${b}`,
+      head: async () => w.head,
+      mergeBase: async () => BASE_SHA,
+      resetBranch: async () => {},
       countCommits: async (start, b) => start === `refs/remotes/origin/${b}` ? w.ahead
         : start?.startsWith("refs/remotes/origin/") || start === null ? w.toDeliver : w.newCommits,
       push: async (b, token) => { w.tokens.push(token); hit("push", `push:${b}`); },
@@ -187,6 +197,8 @@ export function specWorld() {
     },
     runImplement: agent("implement", () => w.implement()),
     runTriage: agent("triage", () => w.triage()),
+    runReview: agent("review", () => w.review()),
+    runPr: agent("write-pr", async () => w.prText),
     runPlan: agent("plan", () => w.plan()),
     runMerge: agent("merge-agent", () => w.mergeAgent()),
     state: { write: (s) => { saved.push({ ...s }); calls.push(`save:${name(s.issueId)}:${s.reported}`); } },

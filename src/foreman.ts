@@ -77,6 +77,8 @@ export type GitDeps = {
   lookBranch: Parameters<typeof chooseBranch>[1];
   exists(branch: string): boolean;
   head(branch: string): Promise<string>;
+  mergeBase(branch: string, base: string | null): Promise<string>;
+  resetBranch(branch: string, sha: string): Promise<void>;
   prepareBranch(choice: ReturnType<typeof chooseBranch>, base?: string): Promise<string>;
   countCommits(start: string | null, branch: string): Promise<number>;
   push(branch: string, token?: string): Promise<void>;

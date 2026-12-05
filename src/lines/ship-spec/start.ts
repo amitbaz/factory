@@ -55,8 +55,11 @@ export async function startSpecWave(
   };
   // Linear's name until the branch is chosen; only a finished PR reads it.
   let choice: ReturnType<typeof chooseBranch> = { branch: spec.branchName, continueFrom: false, openPr: null };
-  const ended = async (f: Finish): Promise<SpecWaveResult> =>
-    ({ mode: "ended", result: await finishSpec(f, { spec, specBranch: choice.branch, choice, carry, me, state, requestedAt }, deps) });
+  // Called only once the watch below exists. No merger here reports checks for the PR: this job merges no ticket.
+  const ended = async (f: Finish): Promise<SpecWaveResult> => ({ mode: "ended", result: await finishSpec(f, {
+    spec, specBranch: choice.branch, choice, carry, me, state, requestedAt,
+    watch: watch.watch, mergeChecks: [], stopped: async () => watch.wasStopped() || await isStopped(),
+  }, deps) });
   // The push is this job's only write to GitHub. After it, a failure can't tell what the branch holds, so it says nothing.
   let pushed = false;
   const failed = (reason: string) => ended({ kind: "failed", reason, note: pushed ? "" : SAFE.specBranchUntouched });

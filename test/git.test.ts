@@ -127,6 +127,39 @@ test("git: prepareBranch from a base, merge, first-parent trailers, contains and
   } finally { rmSync(dir, { recursive: true }); }
 });
 
+test("git: mergeBase finds the fork point; resetBranch moves a branch checked out in another worktree", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-git-"));
+  const wt = mkdtempSync(join(tmpdir(), "factory-git-wt-"));
+  try {
+    const sh = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, stdio: "pipe" }).toString().trim();
+    sh("init", "-q", "-b", "main");
+    sh("commit", "-q", "--allow-empty", "-m", "1");
+    const fork = sh("rev-parse", "HEAD");
+    sh("update-ref", "refs/remotes/origin/main", fork);
+    sh("commit", "-q", "--allow-empty", "-m", "main moves on");
+    sh("branch", "t", fork);
+    sh("update-ref", "refs/remotes/origin/spec", fork);
+    // The branch is checked out in a worktree of its own, as in the sandbox.
+    rmSync(wt, { recursive: true });
+    sh("worktree", "add", "-q", wt, "t");
+    const inWt = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: wt, stdio: "pipe" }).toString().trim();
+    inWt("commit", "-q", "--allow-empty", "-m", "2");
+    inWt("commit", "-q", "--allow-empty", "-m", "3");
+    const git = createGit({ targetDir: dir, tempDir: dir, repo: "acme/app", serverUrl: "https://github.com", defaultBranch: "main", token: "t" }, () => "[]");
+
+    assert.equal(await git.mergeBase("t", null), fork);
+    assert.equal(await git.mergeBase("t", "spec"), fork);
+    await assert.rejects(git.mergeBase("-x", null), { name: "SafeError" });
+    await assert.rejects(git.mergeBase("t", "a b"), { name: "SafeError" });
+
+    await git.resetBranch("t", fork);
+    assert.equal(sh("rev-parse", "refs/heads/t"), fork);
+    await assert.rejects(git.resetBranch("t", "HEAD"), { name: "SafeError" });
+    await assert.rejects(git.resetBranch("a b", fork), { name: "SafeError" });
+    assert.equal(sh("rev-parse", "refs/heads/t"), fork);
+  } finally { rmSync(dir, { recursive: true }); rmSync(wt, { recursive: true, force: true }); }
+});
+
 test("git: push moves origin's tracking ref too", async () => {
   const dir = mkdtempSync(join(tmpdir(), "factory-git-"));
   try {

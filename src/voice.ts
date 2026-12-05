@@ -2,7 +2,8 @@
 // and leaves the decision to the Owner, candid about risk, brief. No name: Linear shows it.
 // The worker imports this file, so it stays free of node: modules.
 import type { Activity } from "./agent-session.ts";
-import type { Outcome, WontfixWhy } from "./outcome.ts";
+import type { Check, Outcome, WontfixWhy } from "./outcome.ts";
+import type { ReviewEnd } from "./stations/review.ts";
 
 export type Ref = { identifier: string; url: string };
 // A bare Linear URL renders as a mention. If it ever doesn't, return r.identifier here.
@@ -205,3 +206,47 @@ export const TRIAGE_WONTFIX_HEAD: Record<WontfixWhy, string> = {
 
 // The proposal of a design-labelled ticket whose brief has no **Summary:** line. closing() adds where the proposal is.
 export const PROPOSAL_FALLBACK = "The ticket has the design label, so I wrote up a design instead of building it.";
+
+// The review, as a person reads it under a "Review" heading: in the PR, and in a spec ticket's comment before any PR exists.
+
+export const REVIEW_SAID = {
+  approved: (rounds: number) => rounds === 1 ? "Passed on the first round." : `Passed after ${rounds} rounds.`,
+  open: (rounds: number) =>
+    `Blocking findings were still open after ${rounds} ${rounds === 1 ? "round" : "rounds"}. Please check these:`,
+  notRun: "The automated review didn't run, so nobody but you has reviewed this change.",
+  notRunOutOfTime: "The automated review didn't run because the run reached its time limit, so nobody but you has reviewed this change.",
+  outOfTime: "I ran out of time for another review round.",
+  unchecked: "The last fix round didn't finish. Its commits are on the branch, unchecked and unreviewed.",
+  question: "I stopped fixing the review findings because I need your call on this:",
+};
+
+// One line per check the implementer ran.
+export const evidenceLines = (checks: Check[]): string =>
+  checks.length ? checks.map((c) => `- \`${c.command}\`: ${c.result}`).join("\n") : "No checks were reported.";
+
+export function reviewLines(r: ReviewEnd): string {
+  const said = r.status === "approved" ? REVIEW_SAID.approved(r.rounds)
+    : r.status === "open" ? REVIEW_SAID.open(r.rounds) : r.outOfTime ? REVIEW_SAID.notRunOutOfTime : REVIEW_SAID.notRun;
+  const lines = [said, ...r.open.map((f) => `- \`${f.where}\`: ${f.text}`)].join("\n");
+  return paragraphs(
+    lines,
+    r.status === "open" && r.outOfTime ? REVIEW_SAID.outOfTime : "",
+    r.unchecked ? REVIEW_SAID.unchecked : "",
+    ...(r.question ? [REVIEW_SAID.question, r.question] : []),
+  );
+}
+
+export const reviewMarkdown = (r: ReviewEnd): string => `**Review**\n${reviewLines(r)}`;
+
+// Puts the review above a summary's collapsible section (`+++` or `>>>`), or after the summary when it has none.
+export function withReview(summary: string, r: ReviewEnd): string {
+  const lines = summary.split("\n");
+  const i = lines.findIndex((l) => /^(\+\+\+|>>>)/.test(l.trim()));
+  if (i < 0) return paragraphs(summary, reviewMarkdown(r));
+  lines.splice(i, 0, reviewMarkdown(r), "");
+  return lines.join("\n");
+}
+
+// What a spec ticket's built comment carries for the spec's PR: its review and checks.
+export const recordMarkdown = (r: ReviewEnd, checks: Check[]): string =>
+  paragraphs(reviewMarkdown(r), `**Checks**\n${evidenceLines(checks)}`);

@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { leaveInProgress, sessionStopped, type Payload, type RunState, type SpecCarry } from "../../foreman.ts";
 import { pickStates, type Child } from "../../linear.ts";
-import { chooseBranch } from "../../outcome.ts";
+import { chooseBranch, type Check } from "../../outcome.ts";
 import { merge } from "../../stations/merge.ts";
 import { FAILED, SAFE, SPEC_PLAN, mergedNext } from "../../voice.ts";
 import { createWatch } from "../../watch.ts";
@@ -38,7 +38,7 @@ export async function mergeWave(
     issueId, sessionId, todoStateId: carry.priorStateId, inProgressStateId: inProgress?.id ?? null, reported: false,
   };
   let choice: ReturnType<typeof chooseBranch> = { branch: spec.branchName, continueFrom: false, openPr: null };
-  const ended = (f: Finish) => finishSpec(f, { spec, specBranch: choice.branch, choice, carry, me, state, requestedAt }, deps);
+  let mergeChecks: Check[] = [];
   const specStopped = (s: typeof spec, ss: typeof session) =>
     s.delegateId !== me || s.state.id !== inProgress?.id || sessionStopped(ss, requestedAt);
   const isStopped = async () => {
@@ -46,6 +46,10 @@ export async function mergeWave(
     return specStopped(s, ss);
   };
   const watch = createWatch({ progress, isStopped, now: deps.now, every: deps.every, log: deps.log });
+  const ended = (f: Finish) => finishSpec(f, {
+    spec, specBranch: choice.branch, choice, carry, me, state, requestedAt,
+    watch: watch.watch, mergeChecks, stopped: async () => watch.wasStopped() || await isStopped(),
+  }, deps);
   const bestEffort = async (step: string, write: Promise<unknown>) => {
     try { await write; } catch (err) { deps.log(step, err); }
   };
@@ -109,6 +113,7 @@ export async function mergeWave(
         const items = built.map((c) => ({ branch: c.branchName, identifier: c.identifier, id: c.id }));
         const r = await merge(items, choice.branch, { log: deps.log, watch: watch.watch }, deps);
         if (r.unmergedReason) unmergedReason = r.unmergedReason;
+        mergeChecks = r.checks;
       } catch (err) { deps.log("merging the wave", err); } // What it merged before the error still counts.
       if (watch.wasStopped()) return await stop();
     }

@@ -87,7 +87,7 @@ export const singleTicket: Scenario = {
     }
 
     try {
-      assertLog((await ctx.runLog()).split("\n"), { installs: 1, stations: ["triage", "implement"], result: "done" });
+      assertLog((await ctx.runLog()).split("\n"), { installs: 1, stations: ["triage", "implement", "review", "pr"], result: "done" });
     } catch (err) {
       problems.push(err instanceof Error ? err.message : String(err));
     }

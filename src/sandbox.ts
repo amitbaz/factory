@@ -11,6 +11,8 @@ import { SafeError } from "./safe-error.ts";
 import { IMPLEMENT_MODEL, IMPLEMENT_TIMEOUT_MS } from "./stations/implement.ts";
 import { MERGE_MODEL, MERGE_TIMEOUT_MS, mergeSchema } from "./stations/merge.ts";
 import { PLAN_MODEL, PLAN_TIMEOUT_MS, planSchema } from "./stations/plan.ts";
+import { PR_MODEL, PR_TIMEOUT_MS, prTextSchema } from "./stations/pr.ts";
+import { REVIEW_MODEL, REVIEW_TIMEOUT_MS, reviewSchema } from "./stations/review.ts";
 import { TRIAGE_MODEL, TRIAGE_TIMEOUT_MS, triageSchema } from "./stations/triage.ts";
 
 export type Station<T> = { name: string; model: string; schema: z.ZodType<T>; timeoutMs: number };
@@ -30,11 +32,10 @@ export type JobSandbox = {
 
 const GIT = "git -c core.hooksPath=/dev/null";
 // Agent config an earlier station could have written, so it cannot reach the next one: the home's settings,
-// hooks, commands, agents, plugins and MCP servers. In the repo, the reset restores tracked config and the
+// hooks, commands, agents, plugins, skills and MCP servers. In the repo, the reset restores tracked config and the
 // last clean removes ignored files under the agent's config paths, which a fresh worktree never holds.
-// ~/.claude/skills stays: the setup hook installed the skills there, once.
 const CLEAR_CONFIG = [
-  `rm -rf "$HOME"/.claude/settings*.json "$HOME"/.claude/hooks "$HOME"/.claude/commands "$HOME"/.claude/agents "$HOME"/.claude/plugins "$HOME"/.claude.json`,
+  `rm -rf "$HOME"/.claude/settings*.json "$HOME"/.claude/hooks "$HOME"/.claude/commands "$HOME"/.claude/agents "$HOME"/.claude/plugins "$HOME"/.claude/skills "$HOME"/.claude.json`,
 ];
 // Without -x, so the installed (ignored) node_modules survives.
 const resetTo = (branch: string) =>
@@ -113,6 +114,8 @@ export const stationsIn = (sandbox: Pick<JobSandbox, "run">) => {
     runImplement: bind({ name: "implement", model: IMPLEMENT_MODEL, schema: resultSchema, timeoutMs: IMPLEMENT_TIMEOUT_MS }),
     runPlan: bind({ name: "plan", model: PLAN_MODEL, schema: planSchema, timeoutMs: PLAN_TIMEOUT_MS }),
     runMerge: bind({ name: "merge", model: MERGE_MODEL, schema: mergeSchema, timeoutMs: MERGE_TIMEOUT_MS }),
+    runReview: bind({ name: "review", model: REVIEW_MODEL, schema: reviewSchema, timeoutMs: REVIEW_TIMEOUT_MS }),
+    runPr: bind({ name: "pr", model: PR_MODEL, schema: prTextSchema, timeoutMs: PR_TIMEOUT_MS }),
   };
 };
 

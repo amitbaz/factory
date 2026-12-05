@@ -7,13 +7,17 @@ import {
 import type { DispatchPayload } from "../github-app.ts";
 import { pickStates } from "../linear.ts";
 import { decideOutcome, type Outcome, type resultSchema } from "../outcome.ts";
-import { implement, type Work } from "../stations/implement.ts";
-import { isTriagedReady, triage, type TriageResult } from "../stations/triage.ts";
+import { ticketPrBody, type PrText } from "../pr-body.ts";
 import type { Progress } from "../progress.ts";
+import { buildPrPrompt } from "../prompt.ts";
+import { PR_TIMEOUT_MS, writePr } from "../stations/pr.ts";
+import type { ReviewResult } from "../stations/review.ts";
+import { isTriagedReady, latestBrief, triage, type TriageResult } from "../stations/triage.ts";
 import {
-  CI_NOTE, FAILED, IMPLEMENTED, LINK, PR_SETTING, SAFE, TICKET_PLAN, TRIAGED_IMPLEMENTING, closing, started,
+  CI_NOTE, FAILED, IMPLEMENTED, LINK, PR_SETTING, SAFE, TICKET_PLAN, TRIAGED_IMPLEMENTING, closing, started, withReview,
 } from "../voice.ts";
 import { createWatch } from "../watch.ts";
+import { STEP_BUDGET_MS, buildAndReview, type Built } from "./review-loop.ts";
 
 type Result = z.infer<typeof resultSchema>;
 
@@ -25,6 +29,8 @@ export type ShipTicketDeps = {
   appToken?: () => Promise<string>;
   runImplement(a: AgentInput): Promise<Result>;
   runTriage(a: AgentInput): Promise<TriageResult>;
+  runReview(a: AgentInput): Promise<ReviewResult>;
+  runPr(a: AgentInput): Promise<PrText>;
   // The session's checklist, live line and milestones; never throws.
   progress: Progress;
   state: { write(s: RunState): void };
@@ -76,6 +82,7 @@ export async function shipTicket(
     return "stopped";
   }
 
+  const deadline = deps.now() + STEP_BUDGET_MS;
   const { inProgress, inReview, triaged } = pickStates(ticket.teamStates);
   const ready = isTriagedReady(ticket.comments, me) && !hasDesignLabel(ticket.labels);
   const state: RunState = {
@@ -98,8 +105,9 @@ export async function shipTicket(
   };
 
   let triageEnd: Outcome | undefined;
-  let work: Work | undefined;
+  let built: Built | undefined;
   let error = false;
+  let toImplement = ticket;
   try {
     await bestEffort("adding the reaction", linear.addEyes(issueId));
     if (inProgress) await linear.setState(issueId, inProgress.id);
@@ -113,7 +121,6 @@ export async function shipTicket(
       { content: TICKET_PLAN.pr, status: "pending" },
     ]);
     await progress.thought(started({ triageFirst: !ready }));
-    let toImplement = ticket;
     if (!ready) {
       const t = await section("Triage", () => triage(ticket, kit, deps));
       await progress.step(TICKET_PLAN.triage, "completed");
@@ -129,12 +136,13 @@ export async function shipTicket(
     }
     stopped ||= watch.wasStopped();
     if (!triageEnd && !stopped && !error)
-      work = await section("Implement", () => implement(toImplement, kit, deps, isStopped));
+      built = await section("Implement and review", () => buildAndReview(toImplement, kit, deps, isStopped, { deadline, now: deps.now }));
   } catch (err) {
     error = true;
     deps.log("the run", err);
   }
   stopped ||= watch.wasStopped();
+  const work = built?.work;
   if (work) {
     error ||= work.error;
     stopped ||= work.stopped;
@@ -147,17 +155,42 @@ export async function shipTicket(
   if (outcome.kind === "done") {
     await progress.step(TICKET_PLAN.implement, "completed");
     await progress.milestone(IMPLEMENTED);
-    await progress.step(TICKET_PLAN.push, newCommits > 0 ? "inProgress" : "canceled");
   }
   let note = "";
   let ciNote = "";
   let token: string | undefined;
+  let text: PrText | null = null;
+  if (outcome.kind === "done") {
+    const { summary } = outcome;
+    const branch = choice!.branch;
+    const base = built!.base;
+    // The checklist's PR step covers writing the PR as well as opening it.
+    await progress.step(TICKET_PLAN.pr, "inProgress");
+    // Without a review base there is no range to describe, so the body falls back to code-built text.
+    text = await section("Pull request", async () => {
+      if (base === null) return null;
+      let head: string, prompt: string;
+      // buildPrPrompt refuses a range that is not two SHAs (SafeError), since the writer types it into a shell.
+      try {
+        head = await git.head(branch);
+        prompt = buildPrPrompt({ range: { base, head }, work: [{
+          ...toImplement, brief: latestBrief(toImplement.comments, me)?.body ?? null, summary,
+        }] });
+      } catch (err) { deps.log("the PR writer", err); return null; }
+      return writePr(kit, deps, { branch, head, prompt, limitMs: Math.min(PR_TIMEOUT_MS, deadline - deps.now()) });
+    });
+    // A stop between stations, as the loop checks after each: one during the writer ends the run before the PR opens.
+    stopped ||= watch.wasStopped();
+    if (!stopped) try { stopped = await isStopped(); } catch (err) { error = true; deps.log("checking Linear", err); }
+    if (stopped || error) outcome = decideOutcome({ stopped, error, result: work?.result, commits: work?.toDeliver ?? 0 });
+  }
   if (outcome.kind === "done" && deps.appToken) {
     try { token = await deps.appToken(); } catch (err) {
       deps.log("making the App token", err);
       ciNote = CI_NOTE;
     }
   }
+  if (outcome.kind === "done") await progress.step(TICKET_PLAN.push, newCommits > 0 ? "inProgress" : "canceled");
   if (newCommits > 0) {
     try {
       deps.log("pushing");
@@ -176,8 +209,7 @@ export async function shipTicket(
   }
   let prUrl = "";
   if (outcome.kind === "done") {
-    const { prTitle: title, prBody: body } = outcome;
-    await progress.step(TICKET_PLAN.pr, "inProgress");
+    const { title, body } = ticketPrBody({ text, ticket, summary: outcome.summary, checks: built!.checks, review: built!.review });
     try {
       deps.log("opening the pull request");
       prUrl = choice!.openPr === null
@@ -190,6 +222,7 @@ export async function shipTicket(
       outcome = { kind: "failed", reason: FAILED.prFailed };
       if (choice!.openPr === null && !token) outcome.reason += ` ${PR_SETTING}`;
     }
+    if (outcome.kind === "done") outcome = { ...outcome, summary: withReview(outcome.summary, built!.review) };
   }
 
   // A skipped step, and every step left after an early end, reads as canceled.

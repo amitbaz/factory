@@ -38,3 +38,12 @@ export const notesText = (body: string) => {
   const h = matched(body, "wave notes");
   return h ? body.slice(h.length) : null;
 };
+
+// A built comment's review and checks follow its summary under this mark, for the spec's PR to read back.
+export const RECORD_MARK = "\n\n*Review and checks*\n\n";
+export const withRecord = (summary: string, record: string) => `${summary}${RECORD_MARK}${record}`;
+// The last mark is the one the code wrote; a comment from before records has none.
+export function splitRecord(text: string): { summary: string; record: string } {
+  const i = text.lastIndexOf(RECORD_MARK);
+  return i < 0 ? { summary: text, record: "" } : { summary: text.slice(0, i), record: text.slice(i + RECORD_MARK.length) };
+}

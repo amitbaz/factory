@@ -1,26 +1,26 @@
 import { readFileSync } from "node:fs";
 import type { Ticket } from "./linear.ts";
+import type { Check } from "./outcome.ts";
 import { SafeError } from "./safe-error.ts";
+import type { Finding } from "./stations/review.ts";
 import { latestBrief, latestProposalOrBrief } from "./stations/triage.ts";
 
 // One shell word, single-quoted.
 export const sh = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
-// Skills need a newer Node than the target repo may pin, so only that step gets
-// the factory's Node first on PATH; the package install uses the job's PATH.
-export function setupCommand(rootFiles: string[], factoryNodeBin: string): string {
-  // Neither install needs the Claude token; the agent is started separately and still gets it.
-  const skills = `unset CLAUDE_CODE_OAUTH_TOKEN; PATH=${sh(factoryNodeBin)}:"$PATH" npx -y skills@latest add mattpocock/skills -g -a claude-code -s '*' -y`;
+// The package install only; "" when the target has no package.json.
+export function setupCommand(rootFiles: string[]): string {
+  // The install doesn't need the Claude token; the agent is started separately and still gets it.
   const has = (f: string) => rootFiles.includes(f);
-  if (!has("package.json")) return skills;
+  if (!has("package.json")) return "";
   const install = has("pnpm-lock.yaml") ? "pnpm install --frozen-lockfile" : has("package-lock.json") ? "npm ci" : "npm install";
-  return `${skills} && ${install}`;
+  return `unset CLAUDE_CODE_OAUTH_TOKEN; ${install}`;
 }
 
 // Read here and passed inline. Never use sandcastle's promptFile: it runs !`commands` found
 // in the prompt, and ticket text is untrusted.
 const read = (name: string) => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), "utf8");
-const templates = { implement: read("implement"), triage: read("triage"), plan: read("plan"), merge: read("merge") };
+const templates = { implement: read("implement"), triage: read("triage"), plan: read("plan"), merge: read("merge"), review: read("review"), pr: read("pr") };
 const PERSONA = read("persona");
 
 // One pass with a function, so placeholders or $-patterns inside ticket text stay literal.
@@ -30,14 +30,39 @@ const fill = (template: string, values: Record<string, string>) =>
 const describe = (t: { identifier: string; title: string; description: string }) =>
   `Identifier: ${t.identifier}\nTitle: ${t.title}\n\nDescription:\n${t.description}`;
 
+// The commits a review covers, as full SHAs.
+export type Range = { base: string; head: string };
+
 // What a spec's ticket gets beyond the ticket itself.
 export type PromptExtra = {
   spec?: { identifier: string; title: string; description: string }; notes?: string; mergeFirst?: string;
+  review?: { range: Range; claims: { summary: string; checks: Check[] }; earlier: Finding[] };
+  findings?: Finding[]; // what a reviewer found, for a fix round
 };
+
+// Findings as a numbered list; the same shape wherever a prompt shows them.
+const findingList = (fs: Finding[]) => fs.map((f, n) => `${n + 1}. [${f.axis}] \`${f.where}\`: ${f.text}`).join("\n");
+
+// The agent types the range into a shell, so it carries only 40-hex SHAs.
+const SHA = /^[0-9a-f]{40}$/;
+
+function checkRange(r: Range) {
+  if (!SHA.test(r.base) || !SHA.test(r.head)) throw new SafeError("Unsafe review range");
+}
+
+function reviewValues(r: NonNullable<PromptExtra["review"]>): Record<string, string> {
+  checkRange(r.range);
+  const checks = r.claims.checks.length
+    ? `Checks:\n${r.claims.checks.map((c) => `- \`${c.command}\`: ${c.result}`).join("\n")}` : "Checks:\nNo checks reported.";
+  return {
+    BASE: r.range.base, HEAD: r.range.head, CLAIMS: `${r.claims.summary}\n\n${checks}`,
+    EARLIER: r.earlier.length ? findingList(r.earlier) : "None. This is the first review.",
+  };
+}
 
 // Ticket text goes in verbatim, never escaped or altered.
 export function buildPrompt(
-  kind: "implement" | "triage", ticket: Ticket, messages: { from: "person" | "agent"; body: string }[], appUserId: string,
+  kind: "implement" | "triage" | "review", ticket: Ticket, messages: { from: "person" | "agent"; body: string }[], appUserId: string,
   extra: PromptExtra = {},
 ): string {
   const comments = ticket.comments.length
@@ -53,8 +78,25 @@ export function buildPrompt(
     SPEC: extra.spec ? describe(extra.spec) : "No spec.",
     WAVE_NOTES: extra.notes ?? "No wave notes.",
     MERGE_FIRST: extra.mergeFirst ? `Merge this branch first: ${extra.mergeFirst}` : "Nothing.", PERSONA,
+    FINDINGS: extra.findings?.length ? findingList(extra.findings) : "None. This is the first round.",
   };
+  if (kind === "review") {
+    if (!extra.review) throw new SafeError("Unsafe review range");
+    Object.assign(values, reviewValues(extra.review));
+  }
   return fill(templates[kind], values);
+}
+
+// One ticket's part of the PR writer's prompt.
+export type PrWork = { identifier: string; title: string; description: string; brief: string | null; summary: string };
+
+export function buildPrPrompt(o: { range: Range; work: PrWork[]; spec?: { identifier: string; title: string; description: string } }): string {
+  checkRange(o.range);
+  const items = o.work.map((w) =>
+    `--- ${w.identifier}: ${w.title}\n${w.description}\nAgent brief:\n${w.brief ?? "No agent brief."}\nImplementer summary:\n${w.summary}`);
+  return fill(templates.pr, {
+    BASE: o.range.base, HEAD: o.range.head, WORK: [...(o.spec ? [describe(o.spec)] : []), ...items].join("\n\n"),
+  });
 }
 
 export function buildPlanPrompt(spec: Ticket, wave: { ticket: Ticket; triaged: boolean }[], appUserId: string): string {

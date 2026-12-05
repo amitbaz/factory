@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { FAILED } from "../src/voice.ts";
 import { chooseBranch, decideOutcome, resultSchema, type Pr } from "../src/outcome.ts";
 
-const done = { status: "done" as const, prTitle: "T", prBody: "B", summary: "S" };
+const done = { status: "done" as const, summary: "S", checks: [{ command: "npm test", result: "1 passed" }] };
 const none = { stopped: false, error: false, commits: 1 };
 
 test("stop beats a finished result", () =>
@@ -11,7 +11,7 @@ test("stop beats a finished result", () =>
 test("stop beats an error", () =>
   assert.equal(decideOutcome({ ...none, stopped: true, error: true }).kind, "stopped"));
 test("done with commits carries the result", () =>
-  assert.deepEqual(decideOutcome({ ...none, result: done }), { kind: "done", prTitle: "T", prBody: "B", summary: "S" }));
+  assert.deepEqual(decideOutcome({ ...none, result: done }), { kind: "done", summary: "S" }));
 test("done without commits fails", () =>
   assert.deepEqual(decideOutcome({ ...none, result: done, commits: 0 }), { kind: "failed", reason: FAILED.noCommits }));
 test("blocked keeps the question", () =>
@@ -36,11 +36,14 @@ test("resultSchema accepts both shapes", () => {
   assert.ok(resultSchema.safeParse(done).success);
   assert.ok(resultSchema.safeParse({ status: "blocked", question: "Q?" }).success);
 });
+test("resultSchema: a done result without checks still parses, with none", () => {
+  assert.deepEqual(resultSchema.parse({ status: "done", summary: "S" }), { status: "done", summary: "S", checks: [] });
+  assert.ok(!resultSchema.safeParse({ status: "done", summary: "S", checks: [{ command: "" }] }).success);
+});
 test("resultSchema rejects empty strings and unknown status", () => {
-  for (const k of ["prTitle", "prBody", "summary"]) assert.ok(!resultSchema.safeParse({ ...done, [k]: "" }).success, k);
+  assert.ok(!resultSchema.safeParse({ ...done, summary: "" }).success);
   assert.ok(!resultSchema.safeParse({ status: "blocked", question: "" }).success);
   assert.ok(!resultSchema.safeParse({ status: "other", question: "Q?" }).success);
-  assert.ok(!resultSchema.safeParse({ status: "done", prTitle: "T" }).success);
 });
 
 type Seen = Record<string, { exists: boolean; pr: Pr | null }>;

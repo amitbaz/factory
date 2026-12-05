@@ -27,7 +27,7 @@ test("continuation whose tickets all closed: done with what merged, else failed"
   t.w.trailers[SPEC_BRANCH] = [uuid(2)];
   assert.deepEqual(await startSpecWave(cont(), t.deps), { mode: "ended", result: "done" });
   assert.deepEqual(t.w.calls, [
-    "save:SPEC-1:false", `prepare:${SPEC_BRANCH}`, `pr:create:${SPEC_BRANCH}`, "link", "state:SPEC-1:rev", "response", "save:SPEC-1:true",
+    "save:SPEC-1:false", `prepare:${SPEC_BRANCH}`, `write-pr:${SPEC_BRANCH}`, `pr:create:${SPEC_BRANCH}`, "link", "state:SPEC-1:rev", "response", "save:SPEC-1:true",
   ]);
 
   const f = specWorld();

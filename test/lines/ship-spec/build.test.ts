@@ -1,14 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildTicket } from "../../../src/lines/ship-spec/build.ts";
-import { notesComment, outcomeComment } from "../../../src/lines/ship-spec/text.ts";
+import { notesComment, outcomeComment, withRecord } from "../../../src/lines/ship-spec/text.ts";
+import type { ReviewEnd } from "../../../src/stations/review.ts";
 import { createJobSandbox, stationsIn, withSandbox, type Box } from "../../../src/sandbox.ts";
 import { TRIAGE_MODEL } from "../../../src/stations/triage.ts";
 import { createProgress } from "../../../src/progress.ts";
 import {
-  BUILT_FOR_WAVE, FAILED, SET_ASIDE_FOR_WAVE, TRIAGED_IMPLEMENTING, WONTFIX_TEXT, WORKFLOW_NOTE, stillWorking,
+  BUILT_FOR_WAVE, FAILED, SET_ASIDE_FOR_WAVE, TRIAGED_IMPLEMENTING, WONTFIX_TEXT, WORKFLOW_NOTE, recordMarkdown, stillWorking,
 } from "../../../src/voice.ts";
-import { HOSTILE, IN_PROGRESS, ME, SPEC_BRANCH, SPEC_ID, TODO, payload, specRef, specWorld, uuid } from "./fakes.ts";
+import { BASE_SHA, HEAD_SHA, HOSTILE, IN_PROGRESS, ME, SPEC_BRANCH, SPEC_ID, TODO, payload, specRef, specWorld, uuid } from "./fakes.ts";
 
 const p = { ...payload, spec: { priorStateId: "todo", setAside: [] } };
 const entry = { issueId: uuid(2), identifier: "SPEC-2", notesCommentId: "n1" };
@@ -24,18 +25,20 @@ function building() {
   return t;
 }
 const outcome = (kind: string, priorStateId = "todo") => ({ issueId: uuid(2), kind, priorStateId });
+const APPROVED: ReviewEnd = { status: "approved", rounds: 1, open: [], notes: [] };
 
 test("ready ticket: branch from the spec branch, built comment, stays In Progress, outcome built", async () => {
   const t = building();
   assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("built"));
   assert.deepEqual(t.w.calls, [
-    "save:SPEC-2:false", "state:SPEC-2:prog", `prepare:${T2}:${SPEC_BRANCH}`, `implement:${T2}`, `push:${T2}`, "comment:SPEC-2", "response", "save:SPEC-2:true",
+    "save:SPEC-2:false", "state:SPEC-2:prog", `prepare:${T2}:${SPEC_BRANCH}`, `implement:${T2}`, `review:${T2}`, `push:${T2}`,
+    "comment:SPEC-2", "response", "save:SPEC-2:true",
   ]);
   assert.deepEqual(t.w.outcomes, [outcome("built")]);
   assert.deepEqual(t.w.saved[0], {
     issueId: uuid(2), sessionId: payload.sessionId, todoStateId: "todo", inProgressStateId: "prog", reported: false, quiet: true,
   });
-  assert.equal(t.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("built", "Built it."));
+  assert.equal(t.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("built", withRecord("Built it.", recordMarkdown(APPROVED, []))));
   assert.equal(t.w.tickets[uuid(2)].state.id, "prog");
   const prompt = t.w.agentInputs[0].prompt;
   assert.ok(prompt.includes("WAVE NOTES\nCall it blockedOn.\n"));
@@ -44,6 +47,37 @@ test("ready ticket: branch from the spec branch, built comment, stays In Progres
   assert.deepEqual(t.w.activities.map((a) => [a.type, a.body]), [["response", BUILT_FOR_WAVE]]);
   assert.deepEqual(t.w.plans, []);
   assert.equal(t.w.timers.size, 0);
+});
+
+test("built comment carries the review and the checks", async () => {
+  const t = building();
+  const checks = [{ command: "npm test", result: "3 passed, 0 failed" }];
+  const note = { blocking: false, axis: "standards" as const, where: "a.ts:1", text: "Name it plainly." };
+  t.w.implement = async () => ({ status: "done", summary: "Built it.", checks });
+  t.w.review = async () => ({ findings: [note] });
+  assert.equal((await buildTicket(p, entry, t.deps)).kind, "built");
+  const body = t.w.tickets[uuid(2)].comments.at(-1)!.body;
+  assert.equal(body, outcomeComment("built", withRecord("Built it.", recordMarkdown({ ...APPROVED, notes: [note] }, checks))));
+  assert.ok(body.endsWith(recordMarkdown({ ...APPROVED, notes: [note] }, checks)));
+  // The review looks at what the ticket added over the spec branch.
+  const review = t.w.agentInputs.find((a) => a.kind === "review")!;
+  assert.equal(review.branch, T2);
+  assert.ok(review.prompt.includes(BASE_SHA) && review.prompt.includes(HEAD_SHA));
+  for (const l of t.w.logs) assert.ok(!l.includes("Name it plainly"), l);
+});
+
+test("review still blocking at the cap: ticket is still built", async () => {
+  const t = building();
+  const finding = { blocking: true, axis: "brief" as const, where: "a.ts:1", text: "Missing the empty case." };
+  let round = 0;
+  // Each fix round moves the branch, so every review sees new work.
+  t.w.implement = async () => { t.w.head = String(++round).repeat(40); return { status: "done", summary: "Built it.", checks: [] }; };
+  t.w.review = async () => ({ findings: [finding] });
+  assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("built"));
+  assert.deepEqual(t.w.agentInputs.map((a) => a.kind), ["implement", "review", "implement", "review", "implement", "review"]);
+  const open: ReviewEnd = { status: "open", rounds: 3, open: [finding], notes: [] };
+  assert.equal(t.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("built", withRecord("Built it.", recordMarkdown(open, []))));
+  assert.equal(t.w.tickets[uuid(2)].state.id, "prog");
 });
 
 test("notes not readable, or not the app's: built without notes", async () => {
@@ -77,14 +111,14 @@ test("untriaged ticket: triage first; needs-info: question comment, restored, se
   assert.ok(prompt.includes("SPEC\nIdentifier: SPEC-1\nTitle: The spec\n\nDescription:\nBuild it all.\n"));
 });
 
-test("untriaged ticket, triaged ready: triage and implement get the same spec and notes, read once", async () => {
+test("untriaged ticket, triaged ready: triage, implement and review get the same spec and notes, read once", async () => {
   const t = building();
   t.w.tickets[uuid(2)].comments = [];
   let reads = 0;
   const getComment = t.deps.linear.getComment;
   t.deps.linear.getComment = async (id) => { reads++; return getComment(id); };
   assert.equal((await buildTicket(p, entry, t.deps)).kind, "built");
-  assert.deepEqual(t.w.agentInputs.map((a) => a.kind), ["triage", "implement"]);
+  assert.deepEqual(t.w.agentInputs.map((a) => a.kind), ["triage", "implement", "review"]);
   for (const { prompt } of t.w.agentInputs) {
     assert.ok(prompt.includes("WAVE NOTES\nCall it blockedOn.\n"));
     assert.ok(prompt.includes("Identifier: SPEC-1\nTitle: The spec\n\nDescription:\nBuild it all."));
@@ -274,7 +308,7 @@ test("a builder's check-in and milestones name its ticket; it never writes the c
     linear: t.deps.linear, sessionId: payload.sessionId, redact: (s) => s, now: () => t.w.time, log: t.deps.log,
     after: () => () => {}, prefix: "SPEC-2: ",
   });
-  t.w.implement = async () => { await t.w.advance(25 * MIN); return { status: "done", prTitle: "T", prBody: "B", summary: "Built it." }; };
+  t.w.implement = async () => { await t.w.advance(25 * MIN); return { status: "done", summary: "Built it.", checks: [] }; };
   await buildTicket(p, entry, t.deps);
   assert.deepEqual(t.w.activities.map((a) => [a.type, a.body]), [
     ["response", `SPEC-2: ${TRIAGED_IMPLEMENTING}`],
@@ -287,15 +321,17 @@ test("a builder's check-in and milestones name its ticket; it never writes the c
 
 // --- one sandbox per job ---
 
-test("sandbox: triage then implement in one build job install once, on the triage branch, then switch to the ticket branch", async () => {
+test("sandbox: triage, implement and review in one build job install once, on the triage branch, then switch to the ticket branch", async () => {
   const t = building();
   t.w.tickets[uuid(2)].comments = [];
   // The fake sandbox hands each station to the world's own agents, on the branch it is checked out on.
-  const { runTriage, runImplement } = t.deps;
+  const { runTriage, runImplement, runReview } = t.deps;
   const sb = { creates: [] as string[], checkouts: [] as string[], closes: 0, branch: "" };
   const box: Box = {
     run: async ({ model, prompt, signal }) => {
-      const r = await (model === TRIAGE_MODEL ? runTriage : runImplement)({ branch: sb.branch, prompt, signal });
+      // Review shares implement's model, so it is told apart by its prompt.
+      const station = prompt.startsWith("Review the change") ? runReview : model === TRIAGE_MODEL ? runTriage : runImplement;
+      const r = await (station as typeof runImplement)({ branch: sb.branch, prompt, signal });
       return { stdout: `<result>${JSON.stringify(r)}</result>` };
     },
     exec: async (c) => {
@@ -310,8 +346,8 @@ test("sandbox: triage then implement in one build job install once, on the triag
   });
   const deps = { ...t.deps, ...stationsIn(session) };
   assert.deepEqual(await withSandbox(session, () => buildTicket(p, entry, deps)), outcome("built"));
-  assert.deepEqual(sb, { creates: ["factory-triage"], checkouts: [T2], closes: 1, branch: T2 });
-  assert.deepEqual(t.w.calls.filter((c) => /^(prepare|triage|implement|push):/.test(c)), [
-    `prepare:factory-triage:${SPEC_BRANCH}`, "triage:factory-triage", `prepare:${T2}:${SPEC_BRANCH}`, `implement:${T2}`, `push:${T2}`,
+  assert.deepEqual(sb, { creates: ["factory-triage"], checkouts: [T2, T2], closes: 1, branch: T2 });
+  assert.deepEqual(t.w.calls.filter((c) => /^(prepare|triage|implement|review|push):/.test(c)), [
+    `prepare:factory-triage:${SPEC_BRANCH}`, "triage:factory-triage", `prepare:${T2}:${SPEC_BRANCH}`, `implement:${T2}`, `review:${T2}`, `push:${T2}`,
   ]);
 });
