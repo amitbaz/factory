@@ -60,3 +60,17 @@ test("session and replyInSession: with no thread there is no session, and a repl
   assert.equal(await linear.session("i1"), null);
   await assert.rejects(linear.replyInSession("i1", "hi"), /no agent session thread/);
 });
+
+test("resolve: test tickets start in Backlog, never in Triage, which a team may default new tickets to", async () => {
+  const gql = (async (query: string) => {
+    if (query.includes("teams(")) return { teams: { nodes: [{ id: "t1", states: { nodes: [
+      { id: "tri", name: "Triage", type: "triage", position: 0 },
+      { id: "todo", name: "Todo", type: "unstarted", position: 2 },
+      { id: "back", name: "Backlog", type: "backlog", position: 1 },
+    ] } }] } };
+    if (query.includes("issueLabels")) return { issueLabels: { nodes: [{ id: "l1", name: "e2e-test", parent: null, team: null }] } };
+    return { user: { id: "u1" }, users: { nodes: [{ id: "u1", name: "Hopper", displayName: "Hopper" }] } };
+  }) as Gql;
+  const ids = await createE2eLinear(gql).resolve({ linearTeam: "ENG", markerLabel: "e2e-test", repoLabel: "e2e-test", foreman: "Hopper" } as never);
+  assert.equal(ids.stateId, "back");
+});

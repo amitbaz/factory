@@ -50,9 +50,10 @@ export function addLink(gql: Gql, sessionId: string, label: string, url: string)
 export type PlanStatus = "pending" | "inProgress" | "completed" | "canceled";
 export type PlanStep = { content: string; status: PlanStatus };
 
-// The session's checklist (developer preview). Linear replaces the whole array on every update.
+// The session's checklist (developer preview). Linear replaces the whole array on every update; it takes 1 to 100
+// entries, so an empty checklist is sent as null, which clears it.
 export function setPlan(gql: Gql, sessionId: string, plan: PlanStep[]): Promise<void> {
-  return updateSession(gql, sessionId, { plan });
+  return updateSession(gql, sessionId, { plan: plan.length > 0 ? plan : null });
 }
 
 // The session's title in Linear, 1 to 255 characters.

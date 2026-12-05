@@ -34,7 +34,8 @@ export type E2eGitHub = {
 };
 
 // Ids the suite resolves before it touches the target, so missing labels or users fail first.
-export type LinearIds = { teamId: string; markerLabelId: string; repoLabelId: string; foremanId: string };
+// stateId: where test tickets are created. Not Triage, which the team may default to: there the Foreman only triages.
+export type LinearIds = { teamId: string; stateId: string; markerLabelId: string; repoLabelId: string; foremanId: string };
 
 // What the Foreman's session on a ticket shows: the replies in its comment thread, and its activities (the board).
 export type SessionView = {
@@ -44,7 +45,7 @@ export type SessionView = {
 
 export type E2eLinear = {
   resolve(c: { linearTeam: string; markerLabel: string; repoLabel: string; foreman: string }): Promise<LinearIds>;
-  createIssue(i: { teamId: string; title: string; description: string; labelIds: string[] }): Promise<{ id: string; identifier: string; url: string; branchName: string }>;
+  createIssue(i: { teamId: string; stateId: string; title: string; description: string; labelIds: string[] }): Promise<{ id: string; identifier: string; url: string; branchName: string }>;
   delegate(issueId: string, userId: string): Promise<void>;
   ticket(issueId: string): Promise<Ticket>;
   deleteIssue(issueId: string): Promise<void>;

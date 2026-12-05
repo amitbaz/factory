@@ -381,6 +381,12 @@ test("setPlan sends the whole checklist and setSummary the title", async () => {
   await assert.rejects(setPlan(fakeGql({ agentSessionUpdate: { success: false } }).gql, "s", plan));
 });
 
+test("setPlan clears the checklist with null: Linear rejects an empty plan", async () => {
+  const { gql, calls } = fakeGql({ agentSessionUpdate: { success: true } });
+  await setPlan(gql, "sess", []);
+  assert.deepEqual(calls[0].variables, { id: "sess", input: { plan: null } });
+});
+
 test("addLink sends addedExternalUrls", async () => {
   const { gql, calls } = fakeGql({ agentSessionUpdate: { success: true } });
   await addLink(gql, "sess", "PR", "https://x/pr/1");

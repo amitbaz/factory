@@ -28,7 +28,7 @@ export async function startTicket(ctx: ScenarioContext, title: string, descripti
   const repo = config.targetRepo;
   ctx.ticketText(title, description);
   const earlier = new Set((await github.dispatchRuns(repo)).map((r) => r.id));
-  const issue = await linear.createIssue({ teamId: ids.teamId, title, description, labelIds: [ids.markerLabelId, ids.repoLabelId] });
+  const issue = await linear.createIssue({ teamId: ids.teamId, stateId: ids.stateId, title, description, labelIds: [ids.markerLabelId, ids.repoLabelId] });
   ctx.trackCleanup(() => linear.deleteIssue(issue.id));
   ctx.trackCleanup(() => closeTicketPrs(ctx, issue.branchName));
   ctx.log(`created ${issue.identifier}: ${issue.url}`);

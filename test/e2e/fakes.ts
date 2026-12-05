@@ -57,7 +57,7 @@ export function fakeGitHub(o: { lock?: { note: string; createdAt: number } } = {
   };
 }
 
-export const IDS = { teamId: "team", markerLabelId: "marker", repoLabelId: "repo", foremanId: "app-user" };
+export const IDS = { teamId: "team", stateId: "backlog", markerLabelId: "marker", repoLabelId: "repo", foremanId: "app-user" };
 
 export function fakeLinear() {
   const calls: string[] = [];

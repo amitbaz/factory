@@ -1,6 +1,6 @@
 // Linear as a person: the suite creates, delegates and deletes tickets with a person's API key or
 // OAuth token, never the App's credentials. Ticket reads reuse the factory's own query.
-import { getTicket, mutate, setDelegate, type Gql } from "../linear.ts";
+import { getTicket, mutate, pickStates, setDelegate, type Gql, type State } from "../linear.ts";
 import { THREAD_ROOT } from "../agent-session.ts";
 import type { E2eLinear, SessionView } from "./clients.ts";
 
@@ -61,12 +61,17 @@ export function createE2eLinear(gql: Gql): E2eLinear {
 
   return {
     async resolve(c) {
-      const { teams } = await gql<{ teams: { nodes: { id: string }[] } }>(
-        `query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id } } }`, { key: c.linearTeam });
-      const teamId = teams.nodes[0]?.id;
-      if (!teamId) throw new Error(`Linear team ${c.linearTeam} was not found`);
+      const { teams } = await gql<{ teams: { nodes: { id: string; states: { nodes: State[] } }[] } }>(
+        `query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id states { nodes { id name type position } } } } }`,
+        { key: c.linearTeam });
+      const team = teams.nodes[0];
+      if (!team) throw new Error(`Linear team ${c.linearTeam} was not found`);
+      const teamId = team.id;
+      const stateId = pickStates(team.states.nodes).triaged?.id;
+      if (!stateId) throw new Error(`Linear team ${c.linearTeam} has no Backlog or Todo state`);
       return {
         teamId,
+        stateId,
         markerLabelId: await label(teamId, c.markerLabel, c.linearTeam),
         repoLabelId: await label(teamId, c.repoLabel, c.linearTeam),
         foremanId: await user(c.foreman),
