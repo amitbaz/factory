@@ -61,7 +61,7 @@ test("triageComment uses distinct headings for ready, propose and human", () => 
 });
 
 test("isTriagedReady reflects only the newest app triage comment", () => {
-  const c = (authorId: string | null, body: string, createdAt: string) => ({ author: "x", authorId, authorUrl: null, body, createdAt });
+  const c = (authorId: string | null, body: string, createdAt: string) => ({ id: "c1", author: "x", authorId, authorUrl: null, body, createdAt });
   const ready = `${TRIAGE_HEADER}\n\n## Agent Brief\nOk`;
   const proposal = `${TRIAGE_HEADER}\n\n## Design Proposal\nMaybe`;
   const human = `${TRIAGE_HEADER}\n\n## Human Brief\nManual`;
@@ -86,7 +86,7 @@ test("isTriagedReady reflects only the newest app triage comment", () => {
 });
 
 test("latestProposalOrBrief returns newest Agent Brief or Design Proposal by app", () => {
-  const c = (authorId: string | null, body: string, createdAt: string) => ({ author: "x", authorId, authorUrl: null, body, createdAt });
+  const c = (authorId: string | null, body: string, createdAt: string) => ({ id: "c1", author: "x", authorId, authorUrl: null, body, createdAt });
   const proposal = `${TRIAGE_HEADER}\n\n## Design Proposal\nV1`;
   const brief = `${TRIAGE_HEADER}\n\n## Agent Brief\nV2`;
   assert.equal(latestProposalOrBrief([c("app", proposal, "2026-12-01T10:00:00.000Z")], "app")?.body, proposal);
@@ -96,7 +96,7 @@ test("latestProposalOrBrief returns newest Agent Brief or Design Proposal by app
   ], "app")?.body, brief);
 });
 
-const comment = (authorId: string | null, body: string, createdAt: string) => ({ author: "x", authorId, authorUrl: null, body, createdAt });
+const comment = (authorId: string | null, body: string, createdAt: string) => ({ id: "c1", author: "x", authorId, authorUrl: null, body, createdAt });
 
 const brief = (text: string) => `${TRIAGE_HEADER}\n\n## Agent Brief\n${text}`;
 

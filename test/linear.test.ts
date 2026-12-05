@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   LINEAR_SCOPES, createLinear, getTicket, appUserId, setState, clearDelegate, setDelegate, addEyes,
-  leftStartedAfter, pickStates, postComment, removeLabel, getChildren, getComment, type Gql,
+  leftStartedAfter, pickStates, postComment, updateComment, removeLabel, getChildren, getComment, type Gql,
 } from "../src/linear.ts";
+import { REPLY_TAKEN } from "../src/voice.ts";
 import { SafeError } from "../src/safe-error.ts";
 import { postAction, postActivity, addLink, getSession, setPlan, setSummary } from "../src/agent-session.ts";
 
@@ -180,8 +181,8 @@ const issue = {
   parent: null,
   inverseRelations: { nodes: [] },
   comments: { nodes: [
-    { body: "second", createdAt: "2026-12-01T02:00:00Z", user: { id: "u1", name: "Ann", url: "https://linear.app/u/ann" } },
-    { body: "first", createdAt: "2026-12-01T01:00:00Z", user: null },
+    { id: "c1", body: "second", createdAt: "2026-12-01T02:00:00Z", user: { id: "u1", name: "Ann", url: "https://linear.app/u/ann" } },
+    { id: "c0", body: "first", createdAt: "2026-12-01T01:00:00Z", user: null },
   ] },
 };
 
@@ -194,9 +195,14 @@ test("getTicket maps the issue, flattens label parents and sorts comments oldest
   assert.deepEqual(t.labels, [{ id: "l1", name: "repo:a/b", parent: null }, { id: "l2", name: "ready", parent: "Role" }]);
   assert.equal(t.labels[0].id, "l1");
   assert.deepEqual(t.comments, [
-    { author: "unknown", authorId: null, authorUrl: null, body: "first", createdAt: "2026-12-01T01:00:00Z" },
-    { author: "Ann", authorId: "u1", authorUrl: "https://linear.app/u/ann", body: "second", createdAt: "2026-12-01T02:00:00Z" },
+    { id: "c0", author: "unknown", authorId: null, authorUrl: null, body: "first", createdAt: "2026-12-01T01:00:00Z" },
+    { id: "c1", author: "Ann", authorId: "u1", authorUrl: "https://linear.app/u/ann", body: "second", createdAt: "2026-12-01T02:00:00Z" },
   ]);
+});
+
+test("getTicket returns each comment's id", async () => {
+  const t = await getTicket(fakeGql({ issue }).gql, "i1");
+  assert.equal(t.comments[1].id, "c1");
 });
 
 test("getTicket maps urls", async () => {
@@ -314,6 +320,14 @@ test("postComment sends commentCreate with the body verbatim", async () => {
   await assert.rejects(postComment(fakeGql({ commentCreate: { success: false } }).gql, "i", "b"), SafeError);
 });
 
+test("updateComment sends commentUpdate with the id and body", async () => {
+  const { gql, calls } = fakeGql({ commentUpdate: { success: true } });
+  await updateComment(gql, "c1", "new");
+  assert.match(calls[0].query, /commentUpdate/);
+  assert.deepEqual(calls[0].variables, { id: "c1", input: { body: "new" } });
+  await assert.rejects(updateComment(fakeGql({ commentUpdate: { success: false } }).gql, "c1", "b"), SafeError);
+});
+
 test("removeLabel sends issueRemoveLabel and throws SafeError on failure", async () => {
   const ok = fakeGql({ issueRemoveLabel: { success: true } });
   await removeLabel(ok.gql, "i1", "l1");
@@ -337,6 +351,15 @@ test("postActivity sends the content and ephemeral flag", async () => {
   await postActivity(gql, "sess", { type: "thought", body: "hi", ephemeral: true });
   assert.match(calls[0].query, /agentActivityCreate/);
   assert.deepEqual(calls[0].variables, { input: { agentSessionId: "sess", content: { type: "thought", body: "hi" }, ephemeral: true } });
+});
+
+test("postActivity with options sends the select signal", async () => {
+  const { gql, calls } = fakeGql({ agentActivityCreate: { success: true } });
+  const options = [{ label: "Take all my picks", value: "Take all my picks" }];
+  await postActivity(gql, "sess", { type: "elicitation", body: "Which?", options });
+  assert.deepEqual(calls[0].variables, {
+    input: { agentSessionId: "sess", content: { type: "elicitation", body: "Which?" }, ephemeral: undefined, signal: "select", signalMetadata: { options } },
+  });
 });
 
 test("postAction sends an action activity, ephemeral when asked", async () => {
@@ -381,13 +404,25 @@ test("getSession maps messages oldest first and skips thoughts and actions", asy
     act("2026-12-01T01:00:00Z", "AgentActivityPromptContent", "please"),
   ])).gql, "sess");
   assert.deepEqual(s.messages, [
-    { from: "person", body: "please" },
-    { from: "agent", body: "done" },
-    { from: "agent", body: "which?" },
-    { from: "agent", body: "boom" },
+    { from: "person", body: "please", at: "2026-12-01T01:00:00Z" },
+    { from: "agent", body: "done", at: "2026-12-01T01:20:00Z" },
+    { from: "agent", body: "which?", at: "2026-12-01T01:30:00Z" },
+    { from: "agent", body: "boom", at: "2026-12-01T04:00:00Z" },
   ]);
   assert.equal(s.stopRequestedAt, null);
   assert.equal(s.dismissedAt, null);
+});
+
+test("getSession gives each message its time and lists REPLY_TAKEN thoughts as taken", async () => {
+  const s = await getSession(fakeGql(session([
+    act("2026-12-01T03:00:00Z", "AgentActivityThoughtContent", REPLY_TAKEN),
+    act("2026-12-01T02:00:00Z", "AgentActivityThoughtContent", "hmm"),
+    act("2026-12-01T01:30:00Z", "AgentActivityThoughtContent", REPLY_TAKEN),
+    act("2026-12-01T01:00:00Z", "AgentActivityPromptContent", "please"),
+  ])).gql, "sess");
+  assert.deepEqual(s.taken, ["2026-12-01T01:30:00Z", "2026-12-01T03:00:00Z"]);
+  assert.equal(s.messages.length, 1);
+  assert.equal(s.messages[0].at, "2026-12-01T01:00:00Z");
 });
 
 test("getSession reports the newest stop and leaves stop prompts out of messages", async () => {
@@ -397,7 +432,7 @@ test("getSession reports the newest stop and leaves stop prompts out of messages
     act("2026-12-01T01:00:00Z", "AgentActivityPromptContent", "go"),
   ])).gql, "sess");
   assert.equal(s.stopRequestedAt, "2026-12-01T05:00:00Z");
-  assert.deepEqual(s.messages, [{ from: "person", body: "go" }]);
+  assert.deepEqual(s.messages, [{ from: "person", body: "go", at: "2026-12-01T01:00:00Z" }]);
 });
 
 test("getSession reports when it was dismissed, null or missing as null", async () => {

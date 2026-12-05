@@ -36,6 +36,7 @@ const samples: Record<string, () => string[]> = {
   TRIAGED_IMPLEMENTING: () => [voice.TRIAGED_IMPLEMENTING],
   stillWorking: () => [voice.stillWorking(9)],
   IMPLEMENTED: () => [voice.IMPLEMENTED],
+  REPLY_TAKEN: () => [voice.REPLY_TAKEN],
   BUILT_FOR_WAVE: () => [voice.BUILT_FOR_WAVE],
   SET_ASIDE_FOR_WAVE: () => [voice.SET_ASIDE_FOR_WAVE],
   TICKET_PLAN: () => Object.values(voice.TICKET_PLAN),

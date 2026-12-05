@@ -11,7 +11,7 @@ const STATES = [
   { id: "prog", name: "In Progress", type: "started", position: 1 },
   { id: "review", name: "In Review", type: "started", position: 2 },
 ];
-const BRIEF = { author: "Foreman", authorId: IDS.foremanId, authorUrl: null, body: "*Triage note*\n\n## Agent Brief\n\nDo it.", createdAt: "2026-12-04T10:00:00Z" };
+const BRIEF = { id: "c1", author: "Foreman", authorId: IDS.foremanId, authorUrl: null, body: "*Triage note*\n\n## Agent Brief\n\nDo it.", createdAt: "2026-12-04T10:00:00Z" };
 const GOOD_LOG = ["creating the sandbox took 60.0s", "triage took 20.0s", "switching stations took 1.0s", "implement took 50.0s", "switching stations took 1.0s", "review took 30.0s", "switching stations took 1.0s", "pr took 10.0s", "Result: done"]
   .map((l) => `start\tRun\t2026-12-04T10:00:00Z ${l}`).join("\n");
 

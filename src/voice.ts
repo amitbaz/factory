@@ -247,3 +247,4 @@ export function withReview(summary: string, r: ReviewEnd): string {
 // What a spec ticket's built comment carries for the spec's PR: its review and checks.
 export const recordMarkdown = (r: ReviewEnd, checks: Check[]): string =>
   paragraphs(reviewMarkdown(r), `**Checks**\n${evidenceLines(checks)}`);
+export const REPLY_TAKEN = "Got your reply. Picking it up.";

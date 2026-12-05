@@ -1,10 +1,13 @@
 // Every Linear agent-session API call lives here.
 import { mutate, type Gql } from "./linear.ts";
+import { REPLY_TAKEN } from "./voice.ts";
 
 export type Activity = {
   type: "thought" | "response" | "elicitation" | "error";
   body: string;
   ephemeral?: boolean;
+  // An elicitation can offer choices; Linear shows them as buttons (signal "select").
+  options?: { label: string; value: string }[];
 };
 
 export function postActivity(gql: Gql, sessionId: string, activity: Activity): Promise<void> {
@@ -15,6 +18,7 @@ export function postActivity(gql: Gql, sessionId: string, activity: Activity): P
         agentSessionId: sessionId,
         content: { type: activity.type, body: activity.body },
         ephemeral: activity.ephemeral,
+        ...(activity.options && { signal: "select", signalMetadata: { options: activity.options } }),
       },
     });
 }
@@ -65,7 +69,8 @@ type ActivityNode = {
 export async function getSession(gql: Gql, sessionId: string): Promise<{
   stopRequestedAt: string | null;
   dismissedAt: string | null;
-  messages: { from: "person" | "agent"; body: string }[];
+  messages: { from: "person" | "agent"; body: string; at: string }[];
+  taken: string[];
 }> {
   const { agentSession } = await gql<{ agentSession: {
     dismissedAt?: string | null; activities: { nodes: ActivityNode[] };
@@ -76,6 +81,7 @@ export async function getSession(gql: Gql, sessionId: string): Promise<{
         createdAt signal
         content { __typename
           ... on AgentActivityPromptContent { body }
+          ... on AgentActivityThoughtContent { body }
           ... on AgentActivityResponseContent { body }
           ... on AgentActivityElicitationContent { body }
           ... on AgentActivityErrorContent { body }
@@ -89,18 +95,21 @@ export async function getSession(gql: Gql, sessionId: string): Promise<{
   const nodes = [...agentSession.activities.nodes]
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   const stops = nodes.filter((n) => n.signal === "stop");
-  const messages: { from: "person" | "agent"; body: string }[] = [];
+  const messages: { from: "person" | "agent"; body: string; at: string }[] = [];
+  const taken: string[] = [];
   for (const n of nodes) {
     if (n.signal === "stop") continue;
     const t = n.content.__typename;
     const body = n.content.body ?? "";
-    if (t === "AgentActivityPromptContent") messages.push({ from: "person", body });
+    if (t === "AgentActivityPromptContent") messages.push({ from: "person", body, at: n.createdAt });
     else if (t === "AgentActivityResponseContent" || t === "AgentActivityElicitationContent" ||
-             t === "AgentActivityErrorContent") messages.push({ from: "agent", body });
+             t === "AgentActivityErrorContent") messages.push({ from: "agent", body, at: n.createdAt });
+    else if (t === "AgentActivityThoughtContent" && body === REPLY_TAKEN) taken.push(n.createdAt);
   }
   return {
     stopRequestedAt: stops.length ? stops[stops.length - 1].createdAt : null,
     dismissedAt: agentSession.dismissedAt ?? null,
     messages,
+    taken,
   };
 }
