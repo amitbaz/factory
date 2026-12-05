@@ -273,3 +273,18 @@ Run by the Owner on 2026-12-05 against BAZ-183, with a throwaway script that use
 | (d) A comment edit notifies | **pass**: neither creating nor editing the app's comment put anything in the Owner's inbox, and the comment shows "(edited)". The ledger is edited in place |
 | (e) `signalMetadata: { options: [{ label, value }] }` with `signal: "select"` is accepted | **pass** |
 | Opening a session with `agentSessionCreateOnIssue` also wakes the Foreman | **known**: the worker answered the new session like any other (here: "Add a repo label") |
+
+## One working session per ticket
+
+A ticket runs one Claude session (`src/stations/work.ts`) that asks, builds and takes fixes and replies by resuming. Unit tests cover it with injected dependencies (`CLAUDE.md`, Commands). Each row below stays `not tested` until a run is recorded. What the Session board does in Linear is under "Session board live check".
+
+| Check | Result |
+|---|---|
+| A session resumes after the reviewer's station reset (`git reset --hard`, `git clean -fd`, agent config cleared) and finds its transcript | **not tested** |
+| A resumed session works inside `bwrap()` after a run with `captureSessions: false`: the transcript survives in the sandbox's `~/.claude/projects` | **not tested** |
+| A reply within the linger reaches the same session: "Got your reply" is posted and the build carries on | **not tested** |
+| A reply after the linger starts a new job that builds from the ticket, the *Decisions* comment and the thread, and does not ask a decided question again | **not tested** |
+| The run a reply queued behind a lingering job logs `skipped: the reply was already answered` | **not tested** |
+| A stopped resumed session ends: each sandcastle exec is its own PID namespace, so the resume command runs a watcher that `pkill`s the session when a stop file in the shared `/tmp` appears | **not tested** on a real runner: whether the watcher and `pkill` stop it |
+| `timeout` and `pkill` exist in the sandbox image | **not tested** |
+| Discuss mode on a real ticket: an answer in the thread, no commits, and the ticket's state untouched | **not tested** |
