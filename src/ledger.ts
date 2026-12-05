@@ -21,8 +21,12 @@ const line = (d: Decision) => {
   return `- ${label}: ${d.text.replace(/\.$/, "")}. ${d.why}${d.where ? ` (${d.where})` : ""}`;
 };
 
+// Without a brief, the fold is left out.
 export const renderLedger = (decisions: Decision[], brief: string): string =>
-  `${LEDGER_HEADER}\n\n${decisions.length ? decisions.map(line).join("\n") : "No decisions yet."}\n\n+++ Brief\n${brief}\n+++`;
+  `${LEDGER_HEADER}\n\n${decisions.length ? decisions.map(line).join("\n") : "No decisions yet."}${brief ? `\n\n+++ Brief\n${brief}\n+++` : ""}`;
+
+// The brief a ledger folds, or "" without one. Linear may store the fold's `+++` as `>>>`.
+export const briefOf = (body: string): string => /\n(?:\+\+\+|>>>) Brief\n([^]*?)\n(?:\+\+\+|>>>)\s*$/.exec(body)?.[1] ?? "";
 
 // The newest own comment that starts with the header: comments are only trusted from the app's own user.
 export function findLedger(comments: Ticket["comments"], me: string): { id: string; body: string } | null {

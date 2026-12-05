@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { type Decision, findLedger, LEDGER_HEADER, planEntries, renderLedger, writeLedger } from "../src/ledger.ts";
+import { type Decision, briefOf, findLedger, LEDGER_HEADER, planEntries, renderLedger, writeLedger } from "../src/ledger.ts";
 import type { Ticket } from "../src/linear.ts";
 import { STEP_MAX } from "../src/voice.ts";
 
@@ -19,6 +19,13 @@ test("renderLedger matches the fixed shape", () => {
   );
   assert.equal(renderLedger([], "B"), "*Decisions*\n\nNo decisions yet.\n\n+++ Brief\nB\n+++");
   assert.ok(renderLedger([{ ...you, text: "Use a queue." }], "B").includes("- You decided: Use a queue. It survives"));
+});
+
+test("without a brief the ledger has no fold, and briefOf reads the fold back", () => {
+  assert.equal(renderLedger([you], ""), "*Decisions*\n\n- You decided: Use a queue. It survives restarts");
+  assert.equal(briefOf(renderLedger([you, me], "Line 1.\n+++ not the end\nLine 3.")), "Line 1.\n+++ not the end\nLine 3.");
+  assert.equal(briefOf("*Decisions*\n\nNo decisions yet.\n\n>>> Brief\nB\n>>>\n"), "B");
+  assert.equal(briefOf(renderLedger([you], "")), "");
 });
 
 test("findLedger takes the newest own ledger and ignores other authors", () => {

@@ -2,7 +2,7 @@
 // and leaves the decision to the Owner, candid about risk, brief. No name: Linear shows it.
 // The worker imports this file, so it stays free of node: modules.
 import type { Activity } from "./agent-session.ts";
-import type { Check, Outcome, WontfixWhy } from "./outcome.ts";
+import type { Check, WontfixWhy } from "./outcome.ts";
 import type { ReviewEnd } from "./stations/review.ts";
 
 export type Ref = { identifier: string; url: string };
@@ -41,22 +41,16 @@ export const DISPATCH_FAILED =
 
 // Progress
 
-export const started = (o: { triageFirst: boolean }) => o.triageFirst
-  ? "Starting with triage."
-  : "The ticket is already triaged, so I'm going straight to the code.";
-
 export const TRIAGED_IMPLEMENTING = "Triage is done and the brief is on the ticket. Moving on to the code.";
 
 // A spec builder's progress lines start with `${ref(ticket)}: `.
 export const stillWorking = (minutes: number) => `Still working, ${minutes} minutes in.`;
 
 // Milestones: permanent lines, each posted as a response so a reply typed during a station reaches the next one.
-export const IMPLEMENTED = "The code is done and committed. Pushing it and opening the pull request next.";
 export const BUILT_FOR_WAVE = "The code is done. It goes into the spec branch when the wave merges.";
 export const SET_ASIDE_FOR_WAVE = "I set this ticket aside. Its comment on the ticket says why.";
 
-// The session's checklist: the stations a run goes through.
-export const TICKET_PLAN = { triage: "Triage", implement: "Implement", push: "Push", pr: "Pull request" };
+// A spec session's checklist: the stations a run goes through.
 export const SPEC_PLAN = {
   plan: (wave: number) => `Plan wave ${wave}`,
   build: (wave: number) => `Build wave ${wave}`,
@@ -105,30 +99,16 @@ const prLine = (prUrl: string) => (prUrl ? `Pull request to review: ${prUrl}` : 
 export const failure = (reason: string, runUrl: string, note = "") =>
   paragraphs(reason, note, "Reply and I'll try again.", `Run log: ${runUrl}`);
 
-export function closing(outcome: Outcome, o: { note: string; prUrl: string; runUrl: string; ciNote?: string }): Activity {
-  switch (outcome.kind) {
-    case "done": return { type: "response", body: paragraphs(outcome.summary, prLine(o.prUrl), o.ciNote ?? "") };
-    case "blocked": return {
-      type: "elicitation", body: paragraphs(outcome.question, o.note, "Reply with your answer and I'll pick it up from there."),
-    };
-    case "stopped": return { type: "response", body: paragraphs("I've stopped. Delegate this ticket to me again to restart.", o.note) };
-    case "failed": return { type: "error", body: failure(outcome.reason, o.runUrl, o.note) };
-    case "propose": return {
-      type: "elicitation", body: paragraphs(outcome.proposal, "The full proposal is on the ticket. Reply to approve it or ask for changes."),
-    };
-    case "needs-info": return {
-      type: "elicitation", body: paragraphs(outcome.questions, "My triage notes are on the ticket. Reply with answers and I'll triage again."),
-    };
-    case "human": return {
-      type: "response",
-      body: paragraphs("This one needs a person, so I stopped after triage.", outcome.reason,
-        "The brief is on the ticket. If you want me to build it anyway, delegate it to me again and say so."),
-    };
-    case "wontfix": return {
-      type: "response", body: paragraphs(outcome.explanation, "I've left the ticket open. Delegate it to me again if you want me to reconsider."),
-    };
-  }
+// A ticket run that ends without a pull request.
+export function closing(outcome: { kind: "stopped" } | { kind: "failed"; reason: string }, o: { note: string; runUrl: string }): Activity {
+  return outcome.kind === "stopped"
+    ? { type: "response", body: paragraphs("I've stopped. Delegate this ticket to me again to restart.", o.note) }
+    : { type: "error", body: failure(outcome.reason, o.runUrl, o.note) };
 }
+
+// The hand-off: the agent's summary, open review findings, the PR, and the CI note.
+export const handOff = (summary: string, o: { open: number; prUrl: string; ciNote: string }) =>
+  paragraphs(summary, o.open > 0 ? reviewOpenNote(o.open) : "", prLine(o.prUrl), o.ciNote);
 
 export const specBuilt = (merged: Ref[], prUrl: string, ciNote: string) =>
   paragraphs(`The spec is built. Merged into its branch: ${refs(merged)}.`, prLine(prUrl), ciNote);
@@ -235,15 +215,6 @@ export function reviewLines(r: ReviewEnd): string {
 
 export const reviewMarkdown = (r: ReviewEnd): string => `**Review**\n${reviewLines(r)}`;
 
-// Puts the review above a summary's collapsible section (`+++` or `>>>`), or after the summary when it has none.
-export function withReview(summary: string, r: ReviewEnd): string {
-  const lines = summary.split("\n");
-  const i = lines.findIndex((l) => /^(\+\+\+|>>>)/.test(l.trim()));
-  if (i < 0) return paragraphs(summary, reviewMarkdown(r));
-  lines.splice(i, 0, reviewMarkdown(r), "");
-  return lines.join("\n");
-}
-
 // What a spec ticket's built comment carries for the spec's PR: its review and checks.
 export const recordMarkdown = (r: ReviewEnd, checks: Check[]): string =>
   paragraphs(reviewMarkdown(r), `**Checks**\n${evidenceLines(checks)}`);
@@ -273,6 +244,9 @@ export const HEADLINE = {
   stopped: "Stopped",
   failed: "Failed. The last message says why",
 };
+
+// A time a person reads: HH:MM UTC.
+export const utcTime = (ms: number): string => `${new Date(ms).toISOString().slice(11, 16)} UTC`;
 
 export const decideBody = (lead: string, open: { text: string; why: string }[]): string =>
   paragraphs(lead, open.map((d, i) => `${i + 1}. ${d.text}: ${d.why}`).join("\n"), DECIDE_RULE);

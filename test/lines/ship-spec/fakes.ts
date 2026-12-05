@@ -198,6 +198,12 @@ export function specWorld() {
     },
     runImplement: agent("implement", () => w.implement()),
     runTriage: agent("triage", () => w.triage()),
+    // Only startOrder's single-ticket route reaches this.
+    runWork: agent("work", async () => ({
+      result: { status: "done" as const, headline: "built", summary: "Built it.", checks: [], brief: "Brief.", decisions: [] }, sessionId: null,
+    })),
+    lingerMs: 0,
+    sleep: async () => {},
     runReview: agent("review", () => w.review()),
     runPr: agent("write-pr", async () => w.prText),
     runPlan: agent("plan", () => w.plan()),

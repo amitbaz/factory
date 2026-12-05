@@ -198,6 +198,8 @@ async function main() {
       return t;
     } : undefined,
     defaultBranch: env.DEFAULT_BRANCH,
+    lingerMs: z.coerce.number().int().min(0).max(60).default(15).parse(process.env.FACTORY_LINGER_MINUTES) * 60_000,
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };
 
   // Every role closes its sandbox, if a station made one, however the job ends.

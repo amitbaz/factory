@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Outcome } from "../src/outcome.ts";
 import * as voice from "../src/voice.ts";
 import type { ReviewEnd } from "../src/stations/review.ts";
 
@@ -10,16 +9,7 @@ const spec = { identifier: "ENG-0", url: "https://linear.app/x/issue/ENG-0" };
 const pr = "https://github.com/o/r/pull/1";
 const run = "https://github.com/o/r/actions/runs/1";
 
-const outcomes: Outcome[] = [
-  { kind: "done", summary: "Fixed it." },
-  { kind: "blocked", question: "Which one?" },
-  { kind: "stopped" },
-  { kind: "failed", reason: "It broke." },
-  { kind: "propose", proposal: "Do X." },
-  { kind: "needs-info", questions: "What is Y?" },
-  { kind: "human", reason: "Needs a designer." },
-  { kind: "wontfix", why: "rejected", explanation: "Not worth it." },
-];
+const outcomes = [{ kind: "stopped" }, { kind: "failed", reason: "It broke." }] as const;
 
 const samples: Record<string, () => string[]> = {
   ref: () => [voice.ref(a)],
@@ -32,14 +22,11 @@ const samples: Record<string, () => string[]> = {
   appNotInstalled: () => [voice.appNotInstalled("o/r")],
   dispatched: () => [voice.dispatched("o/r")],
   DISPATCH_FAILED: () => [voice.DISPATCH_FAILED],
-  started: () => [voice.started({ triageFirst: true }), voice.started({ triageFirst: false })],
   TRIAGED_IMPLEMENTING: () => [voice.TRIAGED_IMPLEMENTING],
   stillWorking: () => [voice.stillWorking(9)],
-  IMPLEMENTED: () => [voice.IMPLEMENTED],
   REPLY_TAKEN: () => [voice.REPLY_TAKEN],
   BUILT_FOR_WAVE: () => [voice.BUILT_FOR_WAVE],
   SET_ASIDE_FOR_WAVE: () => [voice.SET_ASIDE_FOR_WAVE],
-  TICKET_PLAN: () => Object.values(voice.TICKET_PLAN),
   SPEC_PLAN: () => [voice.SPEC_PLAN.plan(1), voice.SPEC_PLAN.build(2), voice.SPEC_PLAN.merge(3), voice.SPEC_PLAN.pr],
   LINK: () => Object.values(voice.LINK),
   LIVE: () => Object.values(voice.LIVE),
@@ -47,7 +34,9 @@ const samples: Record<string, () => string[]> = {
   SPEC_STARTED: () => [voice.SPEC_STARTED],
   building: () => [voice.building([a, b])],
   mergedNext: () => [voice.mergedNext([a], [b]), voice.mergedNext([], [b])],
-  closing: () => outcomes.map((o) => voice.closing(o, { note: "Note.", prUrl: pr, runUrl: run, ciNote: voice.CI_NOTE }).body),
+  closing: () => outcomes.map((o) => voice.closing(o, { note: "Note.", runUrl: run }).body),
+  handOff: () => [voice.handOff("Fixed it.", { open: 0, prUrl: pr, ciNote: "" }), voice.handOff("Fixed it.", { open: 2, prUrl: pr, ciNote: voice.CI_NOTE })],
+  utcTime: () => [voice.utcTime(Date.parse("2026-12-01T15:10:42Z"))],
   failure: () => [voice.failure("It broke.", run), voice.failure("It broke.", run, "Nothing was merged.")],
   specBuilt: () => [voice.specBuilt([a, b], pr, ""), voice.specBuilt([a], pr, voice.CI_NOTE)],
   specAlreadyMerged: () => [voice.specAlreadyMerged(pr)],
@@ -67,7 +56,6 @@ const samples: Record<string, () => string[]> = {
   evidenceLines: () => [voice.evidenceLines(checks), voice.evidenceLines([])],
   reviewLines: () => [approved, open, notRun, lateOpen, lateNotRun, unchecked].map(voice.reviewLines),
   reviewMarkdown: () => [voice.reviewMarkdown(open)],
-  withReview: () => [voice.withReview("Did it.", approved)],
   recordMarkdown: () => [voice.recordMarkdown(open, checks)],
   HEADLINE_MAX: () => [String(voice.HEADLINE_MAX)],
   STEP_MAX: () => [String(voice.STEP_MAX)],
@@ -122,20 +110,23 @@ test("a spec ticket's push failure claims only its own branch", () => {
 test("cantStartYet is a bullet list", () => assert.ok(voice.cantStartYet(["a", "b"]).includes("\n\n- a\n- b\n\n")));
 
 test("a failure says what happened, then what is safe, and ends with the run link", () => {
-  const body = voice.closing({ kind: "failed", reason: "R" }, { note: "N", prUrl: "", runUrl: "https://run" }).body;
+  const body = voice.closing({ kind: "failed", reason: "R" }, { note: "N", runUrl: "https://run" }).body;
   assert.ok(body.endsWith("https://run"));
   assert.ok(body.indexOf("R") < body.indexOf("N"));
 });
 
-test("closing keeps each outcome's activity type", () => {
-  const types = outcomes.map((o) => voice.closing(o, { note: "", prUrl: pr, runUrl: run }).type);
-  assert.deepEqual(types, ["response", "elicitation", "response", "error", "elicitation", "elicitation", "response", "response"]);
+test("closing: stopped is a response, failed an error", () => {
+  assert.deepEqual(outcomes.map((o) => voice.closing(o, { note: "", runUrl: run }).type), ["response", "error"]);
 });
 
-test("done carries the summary and the PR", () => {
-  const body = voice.closing(outcomes[0], { note: "", prUrl: pr, runUrl: run }).body;
-  assert.ok(body.includes("Fixed it."));
-  assert.ok(body.includes(pr));
+test("the hand-off is the summary, the open findings, the PR, then the CI note", () => {
+  assert.equal(voice.handOff("Fixed it.", { open: 0, prUrl: pr, ciNote: "" }), `Fixed it.\n\nPull request to review: ${pr}`);
+  assert.equal(voice.handOff("Fixed it.", { open: 1, prUrl: pr, ciNote: voice.CI_NOTE }),
+    `Fixed it.\n\n${voice.reviewOpenNote(1)}\n\nPull request to review: ${pr}\n\n${voice.CI_NOTE}`);
+});
+
+test("utcTime writes HH:MM UTC", () => {
+  assert.equal(voice.utcTime(Date.parse("2026-12-01T09:05:59Z")), "09:05 UTC");
 });
 
 test("specStuck gives each set-aside ticket its own block", () => {
@@ -157,15 +148,6 @@ test("the started refusal says why without naming In Review, where a new run may
   assert.ok(!s.includes("In Review"));
   assert.ok(s.includes("a run may still be going"));
   assert.ok(s.includes("by hand"));
-});
-
-test("withReview inserts before the details fold", () => {
-  const out = voice.withReview("Did it.\n\n**What changed**\n- x\n\n+++ Details\ny\n+++", approved);
-  assert.equal(out, `Did it.\n\n**What changed**\n- x\n\n${voice.reviewMarkdown(approved)}\n\n+++ Details\ny\n+++`);
-});
-
-test("withReview appends when there is no fold", () => {
-  assert.equal(voice.withReview("Did it.", approved), `Did it.\n\n${voice.reviewMarkdown(approved)}`);
 });
 
 test("reviewLines with a question puts the question last", () => {
