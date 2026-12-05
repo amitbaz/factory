@@ -1229,8 +1229,9 @@ function inSandbox(t: ReturnType<typeof world>) {
       t.w.calls.push({ triage: "triage", implement: "agent", review: "review", pr: "write-pr" }[station] ?? station);
       const r = station === "triage" ? await t.w.triage() : station === "review" ? await t.w.review()
         : station === "pr" ? t.w.prText : await t.w.agent();
-      return { stdout: `Working.\n<result>${JSON.stringify(r)}</result>` };
+      return { stdout: `Working.\n<result>${JSON.stringify(r)}</result>`, sessionId: null };
     },
+    resume: async () => { throw new Error("not resumed"); },
     exec: async (c) => {
       const to = /checkout -q '(.*)' --/.exec(c)?.[1];
       if (to) sb.checkouts.push(to);

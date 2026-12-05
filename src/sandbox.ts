@@ -18,22 +18,30 @@ import { TRIAGE_MODEL, TRIAGE_TIMEOUT_MS, triageSchema } from "./stations/triage
 export type Station<T> = { name: string; model: string; schema: z.ZodType<T>; timeoutMs: number };
 
 // What the job's sandbox needs from sandcastle's Sandbox; main.ts binds the model, logging and mute.
+// The session id is Claude's own, read from its output: null when the output carried none.
 export type Box = {
-  run(o: { model: string; prompt: string; idleTimeoutSeconds: number; signal: AbortSignal }): Promise<{ stdout: string }>;
+  run(o: { model: string; prompt: string; idleTimeoutSeconds: number; signal: AbortSignal }): Promise<{ stdout: string; sessionId: string | null }>;
+  // Continues a session this sandbox ran, in place: its transcript lives in the sandbox's home.
+  resume(o: { model: string; sessionId: string; prompt: string; idleTimeoutSeconds: number; signal: AbortSignal }): Promise<{ stdout: string; sessionId: string | null }>;
   exec(command: string): Promise<{ stdout: string; stderr: string; exitCode: number }>;
   close(): Promise<{ preservedWorktreePath?: string }>;
 };
 
 export type JobSandbox = {
   run<T>(station: Station<T>, a: AgentInput): Promise<T>;
+  // A station whose Claude session can be resumed later: with `resume`, it continues that session.
+  session<T>(station: Station<T>, a: AgentInput & { resume?: string }): Promise<{ result: T; sessionId: string | null }>;
   // Never throws: a failed close is logged and leaves the job's result as it was.
   close(): Promise<void>;
 };
 
 const GIT = "git -c core.hooksPath=/dev/null";
+// A resumed id reaches a shell command in main.ts.
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Agent config an earlier station could have written, so it cannot reach the next one: the home's settings,
-// hooks, commands, agents, plugins, skills and MCP servers. In the repo, the reset restores tracked config and the
-// last clean removes ignored files under the agent's config paths, which a fresh worktree never holds.
+// hooks, commands, agents, plugins, skills and MCP servers. Never ~/.claude/projects: a resume reads its transcript
+// there. In the repo, the reset restores tracked config and the last clean removes ignored files under the agent's
+// config paths, which a fresh worktree never holds.
 const CLEAR_CONFIG = [
   `rm -rf "$HOME"/.claude/settings*.json "$HOME"/.claude/hooks "$HOME"/.claude/commands "$HOME"/.claude/agents "$HOME"/.claude/plugins "$HOME"/.claude/skills "$HOME"/.claude.json`,
 ];
@@ -67,27 +75,34 @@ export function createJobSandbox(o: {
     if (head.exitCode !== 0 || head.stdout.trim() !== branch) throw new SafeError("the sandbox is not on the station's branch");
   }
 
+  async function go<T>(station: Station<T>, { branch, prompt, signal, resume }: AgentInput & { resume?: string }) {
+    signal.throwIfAborted();
+    if (closed) throw new SafeError("the sandbox is closed");
+    let box: Box;
+    if (!opened) {
+      // A failed create (the install) stays failed: no station retries on a fresh sandbox.
+      opened = timed("creating the sandbox", () => o.open(branch));
+      box = await opened;
+    } else {
+      box = await opened;
+      await timed("switching stations", () => switchTo(box, branch));
+    }
+    const agent = { model: station.model, prompt, idleTimeoutSeconds: station.timeoutMs / 1000, signal };
+    const { stdout, sessionId } = await timed(station.name, () =>
+      resume === undefined ? box.run(agent) : box.resume({ ...agent, sessionId: resume }));
+    try {
+      return { result: extractResult(stdout, "result", station.schema), sessionId };
+    } catch (err) {
+      await o.evidence?.(station.name, resultEvidence(stdout, "result"));
+      throw err;
+    }
+  }
+
   return {
-    async run(station, { branch, prompt, signal }) {
-      signal.throwIfAborted();
-      if (closed) throw new SafeError("the sandbox is closed");
-      let box: Box;
-      if (!opened) {
-        // A failed create (the install) stays failed: no station retries on a fresh sandbox.
-        opened = timed("creating the sandbox", () => o.open(branch));
-        box = await opened;
-      } else {
-        box = await opened;
-        await timed("switching stations", () => switchTo(box, branch));
-      }
-      const { stdout } = await timed(station.name, () =>
-        box.run({ model: station.model, prompt, idleTimeoutSeconds: station.timeoutMs / 1000, signal }));
-      try {
-        return extractResult(stdout, "result", station.schema);
-      } catch (err) {
-        await o.evidence?.(station.name, resultEvidence(stdout, "result"));
-        throw err;
-      }
+    run: async (station, { branch, prompt, signal }) => (await go(station, { branch, prompt, signal })).result,
+    async session(station, a) {
+      if (a.resume !== undefined && !SESSION_ID.test(a.resume)) throw new SafeError("Unsafe session id");
+      return go(station, a);
     },
     async close() {
       if (closed) return;

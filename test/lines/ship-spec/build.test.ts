@@ -318,8 +318,9 @@ test("sandbox: triage, implement and review in one build job install once, on th
       // Review shares implement's model, so it is told apart by its prompt.
       const station = prompt.startsWith("Review the change") ? runReview : model === TRIAGE_MODEL ? runTriage : runImplement;
       const r = await (station as typeof runImplement)({ branch: sb.branch, prompt, signal });
-      return { stdout: `<result>${JSON.stringify(r)}</result>` };
+      return { stdout: `<result>${JSON.stringify(r)}</result>`, sessionId: null };
     },
+    resume: async () => { throw new Error("not resumed"); },
     exec: async (c) => {
       const to = /checkout -q '(.*)' --/.exec(c)?.[1];
       if (to) { sb.checkouts.push(to); sb.branch = to; }
