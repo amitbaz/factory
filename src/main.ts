@@ -12,6 +12,7 @@ import { bindLinear, payloadSchema, startOrder, type ForemanDeps } from "./forem
 import { botIdentity, createGh, createGit, createPr } from "./git.ts";
 import { createGitHubApp } from "./github-app.ts";
 import { createLinear } from "./linear.ts";
+import { lingerMinutes } from "./lines/linger.ts";
 import { buildTicket } from "./lines/ship-spec/build.ts";
 import { mergeWave, readOutcomes } from "./lines/ship-spec/merge.ts";
 import { muted, quietOnShutdown } from "./mute.ts";
@@ -199,7 +200,7 @@ async function main() {
     } : undefined,
     defaultBranch: env.DEFAULT_BRANCH,
     redact,
-    lingerMs: z.coerce.number().int().min(0).max(60).default(15).parse(process.env.FACTORY_LINGER_MINUTES) * 60_000,
+    lingerMs: lingerMinutes(process.env.FACTORY_LINGER_MINUTES) * 60_000,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };
 

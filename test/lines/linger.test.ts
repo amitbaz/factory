@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LINGER_POLL_MS, alreadyTaken, waitForReply } from "../../src/lines/linger.ts";
+import { LINGER_POLL_MS, alreadyTaken, lingerMinutes, waitForReply } from "../../src/lines/linger.ts";
 
 type Msg = { from: "person" | "agent"; body: string; at: string };
 const person = (at: string, body = "b"): Msg => ({ from: "person", body, at });
@@ -70,4 +70,12 @@ test("alreadyTaken is false for a reply sent while the resumed session worked", 
 
 test("alreadyTaken is false with no person message", () => {
   assert.equal(alreadyTaken({ messages: [{ from: "agent", body: "q", at: T(1) }], taken: [T(2)] }, T(1)), false);
+});
+
+test("lingerMinutes: whole minutes from 0 to 60; a fraction rounds down, out of range clamps, anything else is 15", () => {
+  const cases: [string | undefined, number][] = [
+    ["0", 0], ["15", 15], ["60", 60], ["7.9", 7], [" 30 ", 30], ["-5", 0], ["90", 60], ["1e3", 60],
+    [undefined, 15], ["", 15], ["  ", 15], ["soon", 15], ["15m", 15],
+  ];
+  for (const [raw, want] of cases) assert.equal(lingerMinutes(raw), want, String(raw));
 });

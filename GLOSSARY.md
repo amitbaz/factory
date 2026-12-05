@@ -20,7 +20,7 @@ _Avoid_: Bot, dispatcher, orchestrator
 
 **Line** *(full: **Production Line**)*:
 An end-to-end sequence of Stations and Gates that turns an Order into a specific deliverable (such as shipping a Ticket, shipping a Spec, breaking down an idea, or researching a question).
-_Avoid_: Workflow, pipeline, mode, procedure
+_Avoid_: Workflow, pipeline, procedure
 
 **Station**:
 A self-contained specialist unit with one responsibility, one prompt, and a typed result. A Station never contacts the issue tracker or knows which Line invoked it.

@@ -5,6 +5,13 @@ export const MATCH_MS = 5_000; // a request's webhook time vs. its prompt activi
 
 type Session = Awaited<ReturnType<Linear["getSession"]>>;
 
+// The factory's `linger-minutes`: whole minutes from 0 to 60. A setting a person typed never fails the job:
+// a fraction rounds down, out of range clamps, and an empty or unreadable value is the default, 15.
+export function lingerMinutes(raw: string | undefined): number {
+  const n = raw?.trim() ? Number(raw) : NaN;
+  return Number.isNaN(n) ? 15 : Math.min(60, Math.max(0, Math.floor(n)));
+}
+
 // Polls the session until the person replies, stops it, or `until` passes.
 export async function waitForReply(o: {
   getSession(): Promise<Session>; since: string; requestedAt: string; until: number;
