@@ -289,3 +289,13 @@ A ticket runs one Claude session (`src/stations/work.ts`) that asks, builds and 
 | `timeout` and `pkill` exist in the sandbox image | **not tested** |
 | Discuss mode on a real ticket: an answer in the thread, no commits, and the ticket's state untouched | **not tested** |
 | A mention's words reach REQUEST: "@Hopper triage this" starts a `created` session whose `agentSession.comment` is the mention, and the job reads it as the request | **not tested** |
+
+## Branch names in the checkout log
+
+On 2026-12-05 the `sandcastle-dummy` runs for BAZ-177 to BAZ-182 showed that every job's checkout of the target printed each branch it fetched (`fetch-depth: 0`), and a branch name holds its ticket's title. The spec's merge job log named `hopper/baz-177-add-shoutname`, among others. The jobs now check out one commit, and the setup action fetches every branch, the history and the tags with `git fetch --quiet`, its output discarded, the token in env.
+
+| Check | Result |
+|---|---|
+| The fetch step leaves the same refs a full checkout did (every `refs/remotes/origin/*`, unshallowed) and prints nothing but the mask line | **tested locally** against `sandcastle-dummy`: 9 remote refs, full history, no output; a failure prints only the fixed error |
+| A real run's log has no `[new branch]` line, and the Lines still find their branches (ticket, spec, earlier PR branch) | **untested on real services** |
+| `github.token` reaches the composite action and can read a private target | **untested on real services** |
