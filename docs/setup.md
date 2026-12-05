@@ -243,7 +243,8 @@ For each scenario it prints `PASS` or `FAIL`, the Actions run and the pull reque
 
 | Scenario | What it checks |
 |---|---|
-| `single-ticket` | A small ticket with no brief, delegated to the Foreman: triage finds it ready and the same job builds it. The job creates one sandbox (one install), logs `triage took`, `implement took`, `review took`, `pr took` and `Result: done`, and ends with the ticket In Review, an Agent Brief comment, and one open pull request authored by the App whose CI ran without approval and passed. |
+| `single-ticket` | A small ticket, delegated to the Foreman: the one working session builds it. The job creates one sandbox (one install), logs `work took`, `review took`, `pr took` and `Result: done`, and ends with the ticket In Review, no triage note comment, one Foreman reply in the session thread, and one open pull request authored by the App whose CI ran without approval and passed. |
+| `decide` | A ticket whose file format is the person's choice and hard to change. the Foreman asks, the suite replies "Take all my picks" in the session thread, and the same run posts "Got your reply", builds and opens the pull request. The run the reply queued logs `Result: skipped`, and the ledger comment lists `You decided:`. |
 
 Every scenario also downloads its run's log and fails if the ticket's title or description is in it.
 
