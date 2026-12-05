@@ -186,6 +186,8 @@ export async function shipTicket(
     }));
 
     // Each round of decisions: post it, leave In Progress, and wait for a reply to resume with.
+    // After the first round, a reply counts from the last one taken, so one sent while the session resumed is not missed.
+    let lastTaken: string | undefined;
     for (let r = r0.result; r?.status === "ask" && !r0.error && !r0.stopped && !watch.wasStopped(); r = r0.result) {
       const open = r.decisions.filter((d) => d.by === "you" && d.open);
       let note = "";
@@ -198,7 +200,7 @@ export async function shipTicket(
       // Out of In Progress before the post: Linear delivers a reply held during the turn as soon as the post lands,
       // and its queued run must not take the move for the end of a later run.
       await moveTo(state.todoStateId);
-      const since = new Date(deps.now()).toISOString();
+      const since = lastTaken ?? new Date(deps.now()).toISOString();
       await linear.postActivity(sessionId, {
         type: "elicitation", body: deps.redact(paragraphs(decideBody(r.lead, open), note)), options: [{ label: TAKE_ALL, value: TAKE_ALL }],
       });
@@ -218,6 +220,7 @@ export async function shipTicket(
         end = "asked";
         break;
       }
+      lastTaken = reply.at;
       // The mark a queued run for this reply finds, so it skips.
       await progress.thought(REPLY_TAKEN);
       await progress.headline(HEADLINE.reading);

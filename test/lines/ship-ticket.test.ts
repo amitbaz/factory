@@ -4,6 +4,7 @@ import type { Activity, PlanStep } from "../../src/agent-session.ts";
 import { payloadSchema, type RunState } from "../../src/foreman.ts";
 import { renderLedger, type Decision } from "../../src/ledger.ts";
 import type { State, Ticket } from "../../src/linear.ts";
+import { alreadyTaken } from "../../src/lines/linger.ts";
 import { shipTicket, type ShipTicketDeps } from "../../src/lines/ship-ticket.ts";
 import { createDiagnostics } from "../../src/diagnostics.ts";
 import { createProgress } from "../../src/progress.ts";
@@ -522,6 +523,36 @@ test("a reply held during the turn and delivered with the question is not skippe
   t.w.agent = async () => DONE;
   assert.equal(await shipTicket({ ...payload, requestedAt: at }, t.deps), "done");
   assert.ok(t.w.workInputs.at(-1)!.prompt.includes("REQUEST\n1: yes, and rename it."));
+});
+
+test("a reply sent while the resumed session works is taken by the next linger at once", async () => {
+  const t = world();
+  const ask2: WorkResult = { ...ASK, lead: "One more call before I build.", decisions: [{ ...PICK, open: false }, { ...PICK, text: "Name the flag" }] };
+  let resumes = 0;
+  t.w.agent = async ({ resume }) => {
+    if (resume === undefined) return ASK;
+    if (resumes++ > 0) return DONE;
+    // R2 arrives while the session works on R1, then the session asks again.
+    await t.advance(MIN);
+    t.w.session.messages.push({ from: "person", body: "R2: call it --fast", at: new Date(t.w.time).toISOString() });
+    await t.advance(MIN);
+    return ask2;
+  };
+  t.w.onSleep = replyOnce(t, "R1: poll it");
+  let sleeps = 0;
+  const sleep = t.deps.sleep;
+  t.deps.sleep = async (ms) => { sleeps++; return sleep(ms); };
+  assert.equal(await t.run(), "done");
+  // One sleep waits for R1; the second linger finds R2 on its first poll.
+  assert.equal(sleeps, 1);
+  assert.equal(t.w.workInputs.length, 3);
+  assert.ok(t.w.workInputs[1].prompt.includes("R1: poll it"));
+  assert.ok(t.w.workInputs[2].prompt.includes("R2: call it --fast"));
+  assert.equal(t.w.workInputs[2].resume, SESSION);
+  assert.equal(t.activities.filter((a) => a.type === "elicitation").length, 2);
+  // Both replies are marked, so their queued runs skip.
+  assert.equal(t.w.session.taken.length, 2);
+  for (const m of t.w.session.messages) assert.equal(alreadyTaken(t.w.session, m.at), true, m.body);
 });
 
 test("a reply that fails to resume: failed, partial work pushed, state restored", async () => {
