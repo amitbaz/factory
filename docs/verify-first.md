@@ -276,18 +276,20 @@ Run by the Owner on 2026-12-05 against BAZ-183, with a throwaway script that use
 
 ## One working session per ticket
 
-A ticket runs one Claude session (`src/stations/work.ts`) that asks, builds and takes fixes and replies by resuming. Unit tests cover it with injected dependencies (`CLAUDE.md`, Commands). Each row below stays `not tested` until a run is recorded. What the Session board does in Linear is under "Session board live check".
+A ticket runs one Claude session (`src/stations/work.ts`) that asks, builds and takes fixes and replies by resuming. Unit tests cover it with injected dependencies (`CLAUDE.md`, Commands). Each row below stays `not tested` until a run is recorded. The `single-ticket` and `decide` e2e scenarios passed on 2026-12-05. What the Session board does in Linear is under "Session board live check".
 
 | Check | Result |
 |---|---|
-| A session resumes after the reviewer's station reset (`git reset --hard`, `git clean -fd`, agent config cleared) and finds its transcript | **not tested** |
-| A resumed session works inside `bwrap()` after a run with `captureSessions: false`: the transcript survives in the sandbox's `~/.claude/projects` | **not tested** |
-| A reply within the linger reaches the same session: "Got your reply" is posted and the build carries on | **not tested** |
+| A session resumes after the reviewer's station reset (`git reset --hard`, `git clean -fd`, agent config cleared) and finds its transcript | **pass**: BAZ-188, [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47549152871): the reviewer flagged a finding and the fix round resumed the session |
+| A resumed session works inside `bwrap()` after a run with `captureSessions: false`: the transcript survives in the sandbox's `~/.claude/projects` | **pass**: the same run, and the `decide` e2e scenario ([run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47550313419)) |
+| A reply within the linger reaches the same session: "Got your reply" is posted and the build carries on | **pass**: `decide` e2e scenario, BAZ-191, [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47550313419): "Take all my picks" taken 2 s after it was sent, PR 30 opened |
 | A reply after the linger starts a new job that builds from the ticket, the *Decisions* comment and the thread, and does not ask a decided question again | **not tested** |
-| The run a reply queued behind a lingering job logs `skipped: the reply was already answered` | **not tested** |
+| The run a reply queued behind a lingering job logs `skipped: the reply was already answered` | **pass**: [run](https://github.com/amitbaz/sandcastle-dummy/actions/runs/47550416927). Once, on 2026-12-05, a reply sent during the linger queued no run at all; the cause is unknown and two later runs queued it |
 | A stopped resumed session ends: each sandcastle exec is its own PID namespace, so the resume command runs a watcher that `pkill`s the session when a stop file in the shared `/tmp` appears | **not tested** on a real runner: whether the watcher and `pkill` stop it |
 | `timeout` and `pkill` exist in the sandbox image | **not tested** |
 | Discuss mode on a real ticket: an answer in the thread, no commits, and the ticket's state untouched | **not tested** |
+| A job clears the last job's checklist | **fixed**: Linear rejects an empty `plan` (it takes 1 to 100 entries), so the first e2e runs logged "updating the checklist failed"; an empty checklist is now sent as `null` |
+| A delegated ticket in a team that sends new tickets to Triage | **known, by design**: with no words from the person it is only triaged. The e2e suite creates its tickets in Backlog for that reason |
 | A mention's words reach REQUEST: "@Hopper triage this" starts a `created` session whose `agentSession.comment` is the mention, and the job reads it as the request | **not tested** |
 
 ## Branch names in the checkout log
