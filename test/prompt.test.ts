@@ -432,3 +432,11 @@ test("buildWorkPrompt states the schema's decision caps", () => {
   assert.ok(p.includes(`\`decisions\` holds at most ${DECISIONS_MAX} in all`));
   assert.ok(p.includes(`\`text\` under ${text.maxLength} characters and \`why\` under ${why.maxLength}`));
 });
+
+test("buildWorkPrompt: commit before pausing, do what the words ask, and show the design first when asked (I2, I5)", () => {
+  const p = buildWorkPrompt(ticket, [], "app", noWork);
+  const rules = p.slice(0, p.indexOf("\nTICKET\n"));
+  assert.ok(rules.includes("Commit your work before returning `ask`, `answer` or `verdict`; uncommitted changes are discarded."));
+  assert.ok(rules.includes("If the person's words ask for something, do that."));
+  assert.match(rules, /"show me the design first", "propose before building": think together: return `ask` with the design choices before building\./);
+});
