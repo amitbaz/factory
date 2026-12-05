@@ -260,3 +260,13 @@ Implement is followed by a read-only review station and up to two fix rounds (th
 | A spec ticket's built comment keeps its `*Review and checks*` mark after Linear normalizes the comment, so the spec's PR finds each ticket's review and checks | **untested on real services** |
 | The spec PR writer runs in the `start` job (every ticket already merged) and in the `merge` job, inside their step timeouts | **untested on real services** |
 | The raised workflow timeouts (`start` and `build` steps 340 minutes, jobs 355; `merge` step 110, job 130) are accepted by GitHub-hosted runners, and a Run near its 330-minute budget still opens its PR | **untested on real services** |
+
+## Branch names in the checkout log
+
+On 2026-12-05 the `sandcastle-dummy` runs for BAZ-177 to BAZ-182 showed that every job's checkout of the target printed each branch it fetched (`fetch-depth: 0`), and a branch name holds its ticket's title. The spec's merge job log named `hopper/baz-177-add-shoutname`, among others. The jobs now check out one commit, and the setup action fetches every branch, the history and the tags with `git fetch --quiet`, its output discarded, the token in env.
+
+| Check | Result |
+|---|---|
+| The fetch step leaves the same refs a full checkout did (every `refs/remotes/origin/*`, unshallowed) and prints nothing but the mask line | **tested locally** against `sandcastle-dummy`: 9 remote refs, full history, no output; a failure prints only the fixed error |
+| A real run's log has no `[new branch]` line, and the Lines still find their branches (ticket, spec, earlier PR branch) | **untested on real services** |
+| `github.token` reaches the composite action and can read a private target | **untested on real services** |

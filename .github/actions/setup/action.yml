@@ -4,6 +4,26 @@ description: Node, the factory's dependencies and the sandbox, after factory/ an
 runs:
   using: composite
   steps:
+    # actions/checkout prints every branch it fetches, and a branch name holds its ticket's title, so the jobs check
+    # out target/ at one commit and its branches and history are fetched here without output. A failure says nothing
+    # more than that it failed, since git's message can name a branch. The token travels in env, as for a push.
+    - name: Fetch the target's branches
+      shell: bash
+      working-directory: target
+      env:
+        TOKEN: ${{ github.token }}
+        SERVER_URL: ${{ github.server_url }}
+      run: |
+        basic=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+        echo "::add-mask::$basic"
+        export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+        unshallow=()
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then unshallow=(--unshallow); fi
+        if ! git -c core.hooksPath=/dev/null fetch --quiet "${unshallow[@]}" --tags --no-recurse-submodules origin '+refs/heads/*:refs/remotes/origin/*' >/dev/null 2>&1; then
+          echo "::error::Fetching the target's branches failed."
+          exit 1
+        fi
+
     # The factory's own scripts always run on this Node, whatever Node the target pins below.
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
