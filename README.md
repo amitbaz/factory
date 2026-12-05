@@ -49,7 +49,7 @@ The Foreman then routes it onto a Production Line:
 | `ship-ticket` | A single Ticket | `triage` → `implement` | One pull request, Ticket moves to In Review |
 | `ship-spec` | A Spec (parent issue with open sub-issues) | Waves of `plan` → parallel `triage` + `implement` → `merge` | One pull request for the whole Spec |
 
-`triage` pauses at a **Decision Gate** with a design proposal when the change is non-trivial or the Ticket is labelled `design`, and is skipped when the latest triage comment is an Agent Brief and the Ticket has no `design` label. Reply in the Session to approve or ask for changes, and the next **Run** picks up from there.
+`triage` pauses at a **Decision Gate** with a design proposal when the change is non-trivial or the Ticket asks to see the design first ("show me the design first"), and is skipped when the latest triage comment is an Agent Brief. Reply in the Session to approve or ask for changes, and the next **Run** picks up from there.
 
 Each Station runs Claude Code in a sandbox with one prompt and a typed result. Only the Foreman writes to Linear.
 

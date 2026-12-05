@@ -204,9 +204,6 @@ export const TRIAGE_WONTFIX_HEAD: Record<WontfixWhy, string> = {
   "cannot-reproduce": "I couldn't reproduce this.",
 };
 
-// The proposal of a design-labelled ticket whose brief has no **Summary:** line. closing() adds where the proposal is.
-export const PROPOSAL_FALLBACK = "The ticket has the design label, so I wrote up a design instead of building it.";
-
 // The review, as a person reads it under a "Review" heading: in the PR, and in a spec ticket's comment before any PR exists.
 
 export const REVIEW_SAID = {

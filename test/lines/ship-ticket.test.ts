@@ -869,7 +869,7 @@ const untriaged = (t: ReturnType<typeof world>) => {
 };
 const TRIAGE_START = ["save:false", "eyes", "state:prog", "link", "thought", "prepare:factory-triage", "triage"];
 const STEPS = new Set(["::group::Triage", "::group::Implement and review", "::group::Pull request", "::endgroup::", "running triage", "running the agent",
-  "running the reviewer", "no time for the review", "no time for a fix round", "running the PR writer", "the PR writer moved the branch", "the run", "pushing", "opening the pull request", "posting the triage comment", "removing the design label"]);
+  "running the reviewer", "no time for the review", "no time for a fix round", "running the PR writer", "the PR writer moved the branch", "the run", "pushing", "opening the pull request", "posting the triage comment"]);
 const fixedLogs = (t: ReturnType<typeof world>) => { for (const l of t.logs) assert.ok(STEPS.has(l), `unexpected log: ${l}`); };
 const notImplemented = (t: ReturnType<typeof world>) => {
   for (const c of ["agent", `prepare:${BRANCH}`]) assert.ok(!t.calls.includes(c), c);
@@ -1069,7 +1069,7 @@ test("rerun after ready-then-blocked skips triage and carries the brief", async 
   fixedLogs(t);
 });
 
-// --- propose, Triage graduation, design label, delegate clearing ---
+// --- propose, Triage graduation, delegate clearing ---
 
 test("untriaged propose from Triage: posts proposal, graduates to Backlog, keeps delegate, elicitation, no implement", async () => {
   const t = world(); untriaged(t);
@@ -1084,37 +1084,6 @@ test("untriaged propose from Triage: posts proposal, graduates to Backlog, keeps
   assert.equal(t.last().body, say({ kind: "propose", proposal: "We should use X." }));
   notImplemented(t);
   assert.equal(t.saved.at(-1)!.reported, true);
-  fixedLogs(t);
-});
-
-test("design label overrides already-triaged Agent Brief and coerces ready to propose", async () => {
-  const t = world();
-  t.w.ticket.state = TRIAGE;
-  t.w.ticket.labels.push({ id: "l-design", name: "design", parent: null });
-  t.w.triage = async () => ({ status: "ready", brief: "**Summary:** Use X.\nDetails." });
-  assert.equal(await t.run(), "propose");
-  assert.deepEqual(t.calls, [...TRIAGE_START, "comment", "removeLabel:l-design", "state:backlog", "elicitation", "save:true"]);
-  assert.ok(t.w.comments[0].startsWith(`${TRIAGE_HEADER}\n\n## Design Proposal`));
-  assert.equal(t.w.ticket.state, BACKLOG);
-  assert.equal(t.w.ticket.delegateId, ME);
-  assert.equal(t.w.ticket.labels.some((l) => l.name === "design"), false);
-  assert.equal(t.last().type, "elicitation");
-  assert.equal(t.last().body, say({ kind: "propose", proposal: "Use X." }));
-  notImplemented(t);
-  fixedLogs(t);
-});
-
-test("design label removal failure is non-fatal: still returns propose and posts elicitation", async () => {
-  const t = world();
-  t.w.ticket.state = TRIAGE;
-  t.w.ticket.labels.push({ id: "l-design", name: "design", parent: null });
-  t.w.fail.add("removeLabel");
-  t.w.triage = async () => ({ status: "propose", brief: "## Design Proposal\nUse X.", proposal: "We should use X." });
-  assert.equal(await t.run(), "propose");
-  assert.deepEqual(t.calls, [...TRIAGE_START, "comment", "removeLabel:l-design", "state:backlog", "elicitation", "save:true"]);
-  assert.equal(t.last().type, "elicitation");
-  assert.ok(t.logs.includes("removing the design label"));
-  notImplemented(t);
   fixedLogs(t);
 });
 

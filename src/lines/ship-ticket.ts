@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { checkConditions, hasDesignLabel, sameRepo } from "../conditions.ts";
+import { checkConditions, sameRepo } from "../conditions.ts";
 import {
   leaveInProgress, sessionStopped, workflowNote,
   type AgentInput, type GitDeps, type Kit, type Linear, type PrDeps, type RunState,
@@ -84,7 +84,7 @@ export async function shipTicket(
 
   const deadline = deps.now() + STEP_BUDGET_MS;
   const { inProgress, inReview, triaged } = pickStates(ticket.teamStates);
-  const ready = isTriagedReady(ticket.comments, me) && !hasDesignLabel(ticket.labels);
+  const ready = isTriagedReady(ticket.comments, me);
   const state: RunState = {
     issueId, sessionId, todoStateId: ticket.state.id, inProgressStateId: inProgress?.id ?? null, reported: false,
   };

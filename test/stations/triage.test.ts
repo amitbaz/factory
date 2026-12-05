@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { isTriagedReady, latestBrief, latestProposalOrBrief, TRIAGE_BRANCH, TRIAGE_HEADER, triage, triageComment, triageSchema, type TriageResult } from "../../src/stations/triage.ts";
 import type { Ticket } from "../../src/linear.ts";
 import type { AgentInput, GitDeps, Kit, Linear } from "../../src/foreman.ts";
-import { PROPOSAL_FALLBACK, TRIAGE_WONTFIX_HEAD } from "../../src/voice.ts";
+import { TRIAGE_WONTFIX_HEAD } from "../../src/voice.ts";
 
 const results: TriageResult[] = [
   { status: "ready", brief: "## Agent Brief\nDo it." },
@@ -172,35 +172,11 @@ test("triage without a base cuts its branch from the default branch", async () =
   assert.deepEqual(prepared, [[{ branch: TRIAGE_BRANCH, continueFrom: false, openPr: null }, undefined]]);
 });
 
-test("triage coerces ready to propose when design label is present and removes the design label", async () => {
-  const { calls, kit, deps } = makeHarness({
-    status: "ready",
-    brief: "## Agent Brief\n\n**Summary:** Add caching layer\n\nDetails.",
-  });
-  const ticket = makeTicket([{ id: "lbl-design", name: "design", parent: null }]);
-  const out = await triage(ticket, kit, deps);
-  assert.deepEqual(out, { kind: "propose", proposal: "Add caching layer" });
-  const posted = calls.find((c) => c.method === "postComment");
-  assert.ok(posted);
-  assert.ok((posted.args[1] as string).startsWith(`${TRIAGE_HEADER}\n\n## Design Proposal\n\n`));
-  assert.deepEqual(calls.filter((c) => c.method === "removeLabel"), [{ method: "removeLabel", args: ["i1", "lbl-design"] }]);
-});
-
-test("a coerced proposal without a **Summary:** line falls back to the voice's fixed text", async () => {
-  const { kit, deps } = makeHarness({ status: "ready", brief: "## Agent Brief\n\nDetails." });
-  const out = await triage(makeTicket([{ id: "lbl-design", name: "design", parent: null }]), kit, deps);
-  assert.deepEqual(out, { kind: "propose", proposal: PROPOSAL_FALLBACK });
-});
-
-test("triage treats removeLabel failure as non-fatal and still returns propose", async () => {
-  const { logs, kit, deps } = makeHarness(
-    { status: "propose", brief: "## Design Proposal\nUse option A.", proposal: "Option A vs B." },
-    { removeLabel: async () => { throw new Error("boom"); } },
-  );
-  const ticket = makeTicket([{ id: "lbl-design", name: "design", parent: null }]);
-  const out = await triage(ticket, kit, deps);
-  assert.deepEqual(out, { kind: "propose", proposal: "Option A vs B." });
-  assert.ok(logs.includes("removing the design label"));
+test("triage: a ready result on a ticket labelled design stays ready and removes no label", async () => {
+  const { calls, kit, deps } = makeHarness({ status: "ready", brief: "## Agent Brief\n\n**Summary:** Add caching layer\n\nDetails." });
+  const out = await triage(makeTicket([{ id: "l1", name: "design", parent: null }]), kit, deps);
+  assert.equal((out as Ticket).id, "i1");
+  assert.equal(calls.some((c) => c.method === "removeLabel"), false);
 });
 
 test("triage wontfix cannot-reproduce posts its comment and returns a wontfix outcome carrying the reason", async () => {
