@@ -47,13 +47,43 @@ export const started = (o: { triageFirst: boolean }) => o.triageFirst
 
 export const TRIAGED_IMPLEMENTING = "Triage is done and the brief is on the ticket. Moving on to the code.";
 
-// The spec line puts `${ref(ticket)}: ` in front of this.
+// A spec builder's progress lines start with `${ref(ticket)}: `.
 export const stillWorking = (minutes: number) => `Still working, ${minutes} minutes in.`;
 
-// Diagnostics: the session, not the public run log, is where a person sees inside a run.
+// Milestones: permanent lines, each posted as a response so a reply typed during a station reaches the next one.
+export const IMPLEMENTED = "The code is done and committed. Pushing it and opening the pull request next.";
+export const BUILT_FOR_WAVE = "The code is done. It goes into the spec branch when the wave merges.";
+export const SET_ASIDE_FOR_WAVE = "I set this ticket aside. Its comment on the ticket says why.";
 
-// An action activity: Linear shows it as "Used tools  Read ×4, Bash ×2, subagent".
-export const TOOLS_USED = "Used tools";
+// The session's checklist: the stations a run goes through.
+export const TICKET_PLAN = { triage: "Triage", implement: "Implement", push: "Push", pr: "Pull request" };
+export const SPEC_PLAN = {
+  plan: (wave: number) => `Plan wave ${wave}`,
+  build: (wave: number) => `Build wave ${wave}`,
+  merge: (wave: number) => `Merge wave ${wave}`,
+  pr: "Pull request",
+};
+
+// Links on the session.
+export const LINK = { run: "Run", pr: "Pull request" };
+
+// The live line: one ephemeral action, "action parameter", replaced by the next. The parameter is a path or command.
+export const LIVE = {
+  read: "Reading",
+  edit: "Editing",
+  write: "Writing",
+  run: "Running",
+  search: "Searching for",
+  find: "Looking for files",
+  web: "Searching the web for",
+  fetch: "Reading",
+  subagent: "Handing off to a subagent:",
+  skill: "Using the skill",
+  todo: "Updating my to-do list",
+  other: "Using",
+};
+
+// Diagnostics: the session, not the public run log, is where a person sees inside a run.
 
 // Leads the agent's own text, which follows in a code block.
 export const resultEvidence = (station: string, matched: boolean) => matched

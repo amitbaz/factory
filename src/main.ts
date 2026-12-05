@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { claudeCode, createSandbox, type Sandbox } from "@ai-hero/sandcastle";
 import { bwrap } from "@ai-hero/sandcastle/sandboxes/bwrap";
 import { z } from "zod";
-import { postAction, postActivity } from "./agent-session.ts";
+import { postActivity } from "./agent-session.ts";
 import { createDiagnostics, redactor } from "./diagnostics.ts";
 import { bindLinear, payloadSchema, startOrder, type ForemanDeps } from "./foreman.ts";
 import { botIdentity, createGh, createGit, createPr } from "./git.ts";
@@ -14,6 +14,7 @@ import { createLinear } from "./linear.ts";
 import { buildTicket } from "./lines/ship-spec/build.ts";
 import { mergeWave, readOutcomes } from "./lines/ship-spec/merge.ts";
 import { muted, quietOnShutdown } from "./mute.ts";
+import { createProgress } from "./progress.ts";
 import { setupCommand } from "./prompt.ts";
 import { describeError, SafeError } from "./safe-error.ts";
 import { createJobSandbox, stationsIn, withSandbox, type Box } from "./sandbox.ts";
@@ -84,12 +85,20 @@ async function main() {
   // What the agents do, and why a result was unusable, go to the session, never to this log.
   // A spec's builders share its session, so each names its ticket.
   const where = builder ? `${builder.identifier}: ` : "";
+  const redact = redactor(Object.values(secrets));
+  const linear = bindLinear(gql);
   const diagnostics = createDiagnostics({
-    postAction: (action, parameter) => postAction(gql, payload.sessionId, action, `${where}${parameter}`),
     postThought: (body) => postActivity(gql, payload.sessionId, { type: "thought", body: `${where}${body}` }),
-    redact: redactor(Object.values(secrets)),
-    now: Date.now,
+    redact,
     log,
+  });
+  // The checklist, the live line, milestones and check-ins. Only the session sees them.
+  const progress = createProgress({
+    linear, sessionId: payload.sessionId, redact, now: Date.now, log, prefix: where,
+    after(ms, fn) {
+      const timer = setTimeout(fn, ms);
+      return () => clearTimeout(timer);
+    },
   });
 
   // The job's one sandbox, created by the first station that runs an agent. Sandcastle's output stays muted:
@@ -116,7 +125,7 @@ async function main() {
             prompt,
             logging: {
               type: "file", path: join(env.RUNNER_TEMP, "agent.log"),
-              onAgentStreamEvent: (e) => { if (e.type === "raw") diagnostics.line(e.line); },
+              onAgentStreamEvent: (e) => { if (e.type === "raw") progress.live(e.line); },
             },
             idleTimeoutSeconds,
             signal,
@@ -132,7 +141,8 @@ async function main() {
   const jobSandbox = createJobSandbox({ open: openSandbox, now: Date.now, log, evidence: diagnostics.evidence });
 
   const deps: ForemanDeps = {
-    linear: bindLinear(gql),
+    linear,
+    progress,
     git: createGit(config, gh),
     pr: createPr(config, gh),
     ...stationsIn(jobSandbox),

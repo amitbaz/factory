@@ -1,6 +1,7 @@
 // The build role: one ticket of a spec's wave, on its own runner. Triage when it needs it, then
-// implement and review on the ticket branch cut from the spec branch. The spec's session hears from the merge job;
-// the review and checks travel to the spec's PR in the ticket's built comment.
+// implement and review on the ticket branch cut from the spec branch. The spec's session hears this ticket's live line
+// and milestones; its checklist and its outcome come from the merge job. The review and checks travel to the spec's PR
+// in the ticket's built comment.
 import { z } from "zod";
 import { hasDesignLabel } from "../../conditions.ts";
 import { leaveInProgress, sessionStopped, workflowNote, type Kit, type Payload, type RunState } from "../../foreman.ts";
@@ -8,7 +9,7 @@ import { pickStates } from "../../linear.ts";
 import { chooseBranch, decideOutcome, type Outcome } from "../../outcome.ts";
 import type { PromptExtra } from "../../prompt.ts";
 import { isTriagedReady, triage } from "../../stations/triage.ts";
-import { FAILED, WONTFIX_TEXT, recordMarkdown, ref } from "../../voice.ts";
+import { BUILT_FOR_WAVE, FAILED, SET_ASIDE_FOR_WAVE, TRIAGED_IMPLEMENTING, WONTFIX_TEXT, recordMarkdown } from "../../voice.ts";
 import { createWatch } from "../../watch.ts";
 import { STEP_BUDGET_MS, buildAndReview, type Built } from "../review-loop.ts";
 import type { ShipSpecDeps, WaveEntry } from "./start.ts";
@@ -35,7 +36,7 @@ const commentKind = (o: Outcome): OutcomeKind =>
 export async function buildTicket(
   payload: Payload, entry: WaveEntry, deps: ShipSpecDeps & { outcome: { write(o: BuildOutcome): void } },
 ): Promise<BuildOutcome & { restoreFailed?: true }> {
-  const { linear, git } = deps;
+  const { linear, git, progress } = deps;
   const { issueId: specId, sessionId, requestedAt } = payload;
   const startedAt = deps.now();
   const [me, spec, ticket, session] = await Promise.all([
@@ -65,10 +66,8 @@ export async function buildTicket(
     const [s, t, ss] = await Promise.all([linear.getTicket(specId), linear.getTicket(ticket.id), linear.getSession(sessionId)]);
     return specStopped(s, ss) || t.state.id !== (inProgress ?? ticket.state).id;
   };
-  const watch = createWatch({
-    linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log,
-    progressPrefix: `${ref(ticket)}: `,
-  });
+  // Never the checklist: builders run in parallel, and only the start and merge jobs write it.
+  const watch = createWatch({ progress, isStopped, now: deps.now, every: deps.every, log: deps.log });
   const kit: Kit = { me, messages: session.messages, log: deps.log, watch: watch.watch };
 
   // The planner's notes count only as the app's own comment; a missing one means no notes.
@@ -101,6 +100,7 @@ export async function buildTicket(
       if ("kind" in t) triageEnd = t;
       else {
         toImplement = t;
+        await progress.milestone(TRIAGED_IMPLEMENTING);
         if (await isStopped()) stopped = true;
       }
     }
@@ -150,6 +150,8 @@ export async function buildTicket(
       outcome.kind === "done" ? withRecord(outcome.summary, recordMarkdown(built!.review, built!.checks))
       : [asked(outcome), note].filter(Boolean).join("\n\n"));
     try { await linear.postComment(ticket.id, comment); } catch (err) { deps.log("posting the outcome", err); }
+    // A response ends the turn. The spec's checklist is the merge job's.
+    await progress.milestone(outcome.kind === "done" ? BUILT_FOR_WAVE : SET_ASIDE_FOR_WAVE);
   }
   if (restored) deps.state.write({ ...state, reported: true });
   // The job then fails, so its cleanup step tries the restore again; the outcome file is already written.

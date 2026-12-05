@@ -161,7 +161,7 @@ In your Linear workspace create:
 1. Create a ticket. Give it the label `repo:owner/name` and a description of what you want. It can be in Backlog, Triage or Todo. A ticket In Review, where a finished run leaves it, can start a new run too. Add the optional `design` label if you want to review a design proposal before implementation.
 2. Set its **Delegate** to `Hopper`. The ticket must be created and saved first. Linear tells no one about a ticket still being written.
    Or mention `@Hopper` in a comment on it. If the ticket has no delegate, the mention delegates it to `Hopper` and the run starts the same way. A ticket delegated to someone else keeps its delegate, and the session asks you to delegate it to `Hopper`.
-3. A session opens on the ticket. Within a few seconds it says it will work on this in the repository, then the ticket moves to In Progress with a link to the run, which you can follow in the repository's Actions tab. The session says it is triaging, then either proposes a design or moves straight to implementing.
+3. A session opens on the ticket. Within a few seconds it says it will work on this in the repository, then the ticket moves to In Progress with a link to the run, which you can follow in the repository's Actions tab. The session says it is triaging, then either proposes a design or moves straight to implementing. While it works, the session shows a checklist of the run's steps and one line, replaced as it goes, with what the agent is doing (the file it reads or the command it runs). That line and the session's other updates go to Linear only, never to the Actions log.
 4. To build a whole spec, make a parent issue with the label `repo:owner/name`, and give it sub-issues. Set "blocked by" links between the sub-issues for the order they must be built in. The sub-issues need no `repo:` label. Delegate the parent issue to `Hopper`. The session says it is building the spec and lists the first wave. The run is a set of jobs in the Actions tab: `start`, one `build` job per ticket, and `merge`. When every ticket is merged, the factory opens one pull request that closes the spec and all its tickets.
 
 ## What happens
@@ -176,7 +176,7 @@ In your Linear workspace create:
 | Triage finds it needs a person | A Human Brief comment is posted with why an agent cannot do it, the session says so, and `Hopper` is taken off the ticket. If the ticket started in Triage, it moves to Backlog (or Todo if there is no Backlog state); otherwise it returns to the state it had. To have it implemented anyway, delegate it again and say so. |
 | Triage finds it already built, rejects it, or tries a reported bug and cannot reproduce it | A comment explains why, the session says so, and `Hopper` is taken off the ticket. If the ticket started in Triage, it moves to Backlog (or Todo if there is no Backlog state); otherwise it returns to the state it had. It is not closed. Delegate it again if you want it reconsidered. |
 | Something is missing (not in Todo, Backlog, Triage or In Review, no or two `repo:` labels, App not installed on that repository) | No run. The session says what is missing. Fix it and reply in the session to check again. If a mention delegated the ticket, `Hopper` stays as its delegate. |
-| The agent finished | A reviewer agent reads the change. Blocking findings get a fix round and a re-review of what it added, up to three reviews. Then a PR writer agent writes the pull request: why, summary, decisions, the checks the implementer ran (Evidence), merge danger, and the review. The pull request is opened even when blocking findings are still open; they are listed under Review for you to check. The review also says when it didn't run, when time ran out for another round, or when a fix round failed after committing. The ticket moves to In Review and the session posts the summary with the review and links to the PR. A ticket run can take up to about 5.6 hours (a 340-minute step). |
+| The agent finished | A reviewer agent reads the change. Blocking findings get a fix round and a re-review of what it added, up to three reviews. Then a PR writer agent writes the pull request: why, summary, decisions, the checks the implementer ran (Evidence), merge danger, and the review. The pull request is opened even when blocking findings are still open; they are listed under Review for you to check. The review also says when it didn't run, when time ran out for another round, or when a fix round failed after committing. The ticket moves to In Review and the session posts the summary with the review and links to the PR, which also appears as a link on the session. A ticket run can take up to about 5.6 hours (a 340-minute step). |
 | The agent has a question | No PR. The question appears in the session and the ticket returns to the state it had. Reply to start a new run that includes your answer. |
 | The run crashed or timed out, or made no commits | The session shows an error with the run link, and the ticket returns to the state it had. This includes triage crashing, timing out or returning an unreadable result. Each case gets its own error. A crash after commits pushes them to the branch and the error says so; if that push fails, the error says it couldn't push the partial work. A crash before any new commit says nothing from the run reached GitHub. "Made no commits" says only that there is nothing to open a pull request from. Reply in the session to try again. |
 | Triage found it ready, then the implementer fails or asks a question | The Agent Brief comment stays on the ticket, so your reply goes straight to the implementer without triage. |
@@ -228,4 +228,63 @@ A spec run needs no change to setup: the same caller workflow, secrets and label
 - **A spec's pull request holds every ticket's changes.** It is one diff for the whole spec, merged ticket by ticket, so read it by merge commit. The PR body has the first sentence of each ticket's summary; the full summary is the Built comment on the ticket.
 - **Pin the caller** to a release tag or a full commit SHA instead of `main` (step 6.4).
 
+
 The designs are in [docs/superpowers/specs/2026-12-03-factory-architecture-design.md](superpowers/specs/2026-12-03-factory-architecture-design.md), [docs/superpowers/specs/2026-12-01-linear-implement-design.md](superpowers/specs/2026-12-01-linear-implement-design.md), and, for specs, [docs/superpowers/specs/2026-12-02-spec-implement-design.md](superpowers/specs/2026-12-02-spec-implement-design.md).
+
+## Check a change end to end
+
+`npm run e2e` runs real tickets through a branch of this repository on a test repository, and checks what a person used to check by hand. Run it on demand, and before you merge a change to how runs route, lock, merge or use the sandbox. It does not run in CI or in `npm test`.
+
+```
+npm run e2e -- --ref my-branch
+npm run e2e -- --ref main --scenario single-ticket
+```
+
+For each scenario it prints `PASS` or `FAIL`, the Actions run and the pull request, and it exits with 1 if any scenario failed. The scenarios so far:
+
+| Scenario | What it checks |
+|---|---|
+| `single-ticket` | A small ticket with no brief, delegated to the Foreman: triage finds it ready and the same job builds it. The job creates one sandbox (one install), logs `triage took`, `implement took`, `review took`, `pr took` and `Result: done`, and ends with the ticket In Review, an Agent Brief comment, and one open pull request authored by the App whose CI ran without approval and passed. |
+
+Every scenario also downloads its run's log and fails if the ticket's title or description is in it.
+
+**What it does to the test repository.** The caller workflow only runs from the default branch and `uses:` takes no expression, so the suite commits a caller pinned to `run.yml@<your ref>` to the test repository's default branch, and points it back at `main` when it ends: after a pass, a failure, Ctrl-C or SIGTERM. While it runs it holds a lock, the `e2e-suite-lock` branch, and a second suite run is refused before it changes anything. Creating that branch, and each caller commit, is a push, so workflows on the test repository that run on every push run then too. Hand tests on that repository clash with a suite run, so don't run both at once. A lock older than `E2E_LOCK_STALE_MINUTES` (180) is taken over. If the suite was killed outright, the refusal says how to free the repository by hand.
+
+**What it leaves behind.** Each test ticket carries the marker label. At the end of each scenario, passed or failed, the suite closes the ticket's pull requests, deletes their branches, and deletes the ticket (Linear keeps deleted tickets in its trash for a while).
+
+**What it costs.** Each scenario is a real run on the test repository: it uses the Owner's Claude subscription (the `CLAUDE_CODE_OAUTH_TOKEN` of that repository) and the repository's Actions minutes, and takes several minutes.
+
+**Before the first run:**
+
+1. Use a repository that is set up as in step 6, with the App secrets of step 6.5 and a CI workflow that runs on pull requests. `amitbaz/sandcastle-dummy` is one; a repository made only for the suite works the same.
+2. In Linear, create a label that marks test tickets, for example `e2e-test`, and the test repository's `repo:` label (step 7).
+3. Create a Linear personal API key in your Linear account settings, or use a person's OAuth token. This is a person's key, not the App's: it creates, delegates and deletes the test tickets.
+4. Create a GitHub token for the test repository with Contents, Workflows, Pull requests and Actions set to Read and write. A fine-grained token limited to that repository is enough. Install the `gh` CLI.
+5. Put the settings in `e2e.env` at the root of this repository. Git ignores it.
+
+```
+# The test repository and its caller
+E2E_TARGET_REPO=owner/name
+# E2E_CALLER_PATH=.github/workflows/factory.yml
+# E2E_RESTORE_REF=main
+
+# Linear: the team key, the marker label, and the test repository's label as you typed it
+E2E_LINEAR_TEAM=ENG
+E2E_MARKER_LABEL=e2e-test
+# E2E_REPO_LABEL=repo:owner/name
+
+# The Foreman: its Linear user (name or id) and the App's GitHub bot login, the expected PR author
+E2E_FOREMAN=Hopper
+E2E_APP_BOT=your-app-slug[bot]
+
+# Secrets
+E2E_LINEAR_API_KEY=
+E2E_GITHUB_TOKEN=
+
+# Limits, in minutes
+# E2E_RUN_TIMEOUT_MINUTES=60
+# E2E_CI_TIMEOUT_MINUTES=30
+# E2E_LOCK_STALE_MINUTES=180
+```
+
+If anything is missing, the suite names it and stops before it changes the test repository. It also stops first if the team, either label or the Foreman's Linear user cannot be found. If the Foreman is not found by name, set `E2E_FOREMAN` to its Linear user id.

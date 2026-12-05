@@ -142,7 +142,7 @@ test("done: PR, In Review for the spec and merged tickets, response with the PR 
   t.w.children = [uuid(2), uuid(3)];
   assert.equal(await finish(t, { kind: "done" }), "done");
   assert.deepEqual(t.w.calls, [
-    `write-pr:${SPEC_BRANCH}`, `pr:create:${SPEC_BRANCH}`, "state:SPEC-2:rev", "state:SPEC-3:rev", "state:SPEC-1:rev", "response", "save:SPEC-1:true",
+    `write-pr:${SPEC_BRANCH}`, `pr:create:${SPEC_BRANCH}`, "link", "state:SPEC-2:rev", "state:SPEC-3:rev", "state:SPEC-1:rev", "response", "save:SPEC-1:true",
   ]);
   assert.equal(t.w.prArgs[0].title, "Title");
   assert.equal(t.last().body, specBuilt([specRef(2), specRef(3)], PR_URL, ""));
@@ -153,7 +153,7 @@ test("done: PR, In Review for the spec and merged tickets, response with the PR 
   u.w.trailers[SPEC_BRANCH] = [uuid(2)];
   u.w.children = [uuid(2)];
   assert.equal(await finish(u, { kind: "done" }, 7), "done");
-  assert.deepEqual(u.w.calls, [`write-pr:${SPEC_BRANCH}`, "pr:update:7", "state:SPEC-1:rev", "response", "save:SPEC-1:true"]);
+  assert.deepEqual(u.w.calls, [`write-pr:${SPEC_BRANCH}`, "pr:update:7", "link", "state:SPEC-1:rev", "response", "save:SPEC-1:true"]);
 });
 
 test("done, the PR cannot be opened: failed, spec restored", async () => {

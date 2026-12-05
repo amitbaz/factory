@@ -6,9 +6,10 @@ import { leaveInProgress, sessionStopped, type Payload, type RunState, type Spec
 import { pickStates, type Child } from "../../linear.ts";
 import { chooseBranch, type Check } from "../../outcome.ts";
 import { merge } from "../../stations/merge.ts";
-import { FAILED, SAFE, mergedNext } from "../../voice.ts";
+import { FAILED, SAFE, SPEC_PLAN, mergedNext } from "../../voice.ts";
 import { createWatch } from "../../watch.ts";
 import { buildOutcomeSchema, type BuildOutcome } from "./build.ts";
+import { specChecklist } from "./checklist.ts";
 import { finishSpec, type Finish } from "./finish.ts";
 import { planWave } from "./graph.ts";
 import { oursOf, type ShipSpecDeps, type WaveEntry } from "./start.ts";
@@ -27,7 +28,7 @@ export function readOutcomes(dir: string): BuildOutcome[] {
 export async function mergeWave(
   payload: Payload, wave: WaveEntry[], carry: SpecCarry, outcomes: BuildOutcome[], deps: ShipSpecDeps, cancelled = false,
 ): Promise<"wave" | "done" | "stuck" | "stopped" | "failed"> {
-  const { linear, git } = deps;
+  const { linear, git, progress } = deps;
   const { issueId, sessionId, requestedAt } = payload;
   const [me, spec, session, children] = await Promise.all([
     linear.appUserId(), linear.getTicket(issueId), linear.getSession(sessionId), linear.getChildren(issueId),
@@ -44,7 +45,7 @@ export async function mergeWave(
     const [s, ss] = await Promise.all([linear.getTicket(issueId), linear.getSession(sessionId)]);
     return specStopped(s, ss);
   };
-  const watch = createWatch({ linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log });
+  const watch = createWatch({ progress, isStopped, now: deps.now, every: deps.every, log: deps.log });
   const ended = (f: Finish) => finishSpec(f, {
     spec, specBranch: choice.branch, choice, carry, me, state, requestedAt,
     watch: watch.watch, mergeChecks, stopped: async () => watch.wasStopped() || await isStopped(),
@@ -79,6 +80,13 @@ export async function mergeWave(
 
   // Before anything can move the spec, so cleanup can restore it.
   deps.state.write(state);
+  // The builders never write the checklist; their outcome files say how the build went.
+  const n = carry.wave ?? 1;
+  await progress.plan(specChecklist(n, {
+    plan: wave.some((e) => e.notesCommentId !== null) ? "completed" : "canceled",
+    build: built.length > 0 ? "completed" : "canceled",
+    merge: "inProgress",
+  }, "pending"));
   try {
     // Cancelled in GitHub: this job still runs, but only to restore, like a cancelled single ticket.
     if (cancelled) return await failed(FAILED.cancelled);
@@ -127,16 +135,18 @@ export async function mergeWave(
       return await failed(FAILED.mergedPushFailed);
     }
     for (const c of done) await bestEffort("deleting a ticket branch", git.deleteRemote(c.branchName));
+    await progress.step(SPEC_PLAN.merge(n), "completed");
 
     const graph = planWave(children, { merged, setAside, ours: await oursOf(children, merged, me, linear) });
     if (graph.done) return await ended({ kind: "done" });
     if (graph.wave.length === 0) return await ended({ kind: "stuck", graph });
 
-    await bestEffort("posting the wave", linear.postActivity(sessionId, { type: "thought", body: mergedNext(done, graph.wave) }));
+    // A response ends the turn, so a reply typed during the merge is delivered before the next wave.
+    await progress.milestone(mergedNext(done, graph.wave));
     // Ids only, and the original request time: later stops and moves are compared with it.
     await git.dispatch({
       issueId, issueIdentifier: payload.issueIdentifier, sessionId, requestedAt,
-      spec: { priorStateId: carry.priorStateId, setAside: [...setAside] },
+      spec: { priorStateId: carry.priorStateId, setAside: [...setAside], wave: n + 1 },
     });
     // The next wave expects the spec In Progress; cleanup must not restore it.
     deps.state.write({ ...state, reported: true });

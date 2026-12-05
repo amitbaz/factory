@@ -1,6 +1,6 @@
 // How a spec run ends: the PR, one question for everything set aside, a stop or a failure.
 import { leaveInProgress, type Kit, type RunState, type SpecCarry } from "../../foreman.ts";
-import { CI_NOTE, FAILED, PR_SETTING, STOPPED_SPEC, failure, specBuilt, specStuck, type Ref } from "../../voice.ts";
+import { CI_NOTE, FAILED, LINK, PR_SETTING, SPEC_PLAN, STOPPED_SPEC, failure, specBuilt, specStuck, type Ref } from "../../voice.ts";
 import { pickStates, type Ticket } from "../../linear.ts";
 import type { Check, chooseBranch } from "../../outcome.ts";
 import { specPrBody, type PrText } from "../../pr-body.ts";
@@ -26,14 +26,17 @@ export async function finishSpec(
   },
   deps: ShipSpecDeps,
 ): Promise<"done" | "stuck" | "stopped" | "failed"> {
-  const { linear } = deps;
+  const { linear, progress } = deps;
   const { spec, state, me } = ctx;
   try {
     if (f.kind === "done") {
+      await progress.step(SPEC_PLAN.pr, "inProgress");
       const ended = await openPr(ctx, deps);
       if ("stopped" in ended) f = { kind: "stopped" };
       else if ("reason" in ended) f = { kind: "failed", reason: ended.reason };
       else {
+        await progress.link(LINK.pr, ended.prUrl);
+        await progress.step(SPEC_PLAN.pr, "completed");
         const { inReview } = pickStates(spec.teamStates);
         for (const t of ended.merged) {
           const to = pickStates(t.teamStates).inReview;
@@ -45,6 +48,8 @@ export async function finishSpec(
         });
       }
     }
+    // A skipped step, and every step left after an early end, reads as canceled.
+    await progress.end();
     if (f.kind === "stuck") {
       const { graph } = f;
       const setAside: Parameters<typeof specStuck>[0]["setAside"] = [];

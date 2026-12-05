@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { stillWorking } from "../src/voice.ts";
 import { createWatch } from "../src/watch.ts";
 
 const MIN = 60_000;
@@ -8,15 +7,17 @@ const MIN = 60_000;
 function world(stopped = false) {
   let time = 0;
   const timers = new Set<{ ms: number; next: number; fn: () => void }>();
-  const posted: { type: string; body: string; ephemeral?: boolean }[] = [];
+  const posted: string[] = [];
   const w = createWatch({
-    linear: { postActivity: async (_s, a) => { posted.push(a as typeof posted[number]); } },
-    sessionId: "s1",
+    progress: {
+      checkIn: (minutes) => { posted.push(`checkIn ${minutes}`); },
+      quiet: () => { posted.push("quiet"); },
+      report: () => { posted.push("report"); },
+    },
     isStopped: async () => stopped,
     now: () => time,
     every: (ms, fn) => { const t = { ms, next: time + ms, fn }; timers.add(t); return () => { timers.delete(t); }; },
     log: () => {},
-    progressPrefix: "ABC-2: ",
   });
   const advance = async (ms: number) => {
     const end = time + ms;
@@ -47,8 +48,8 @@ test("watch: a stop aborts the signal and wasStopped() is true", async () => {
   assert.equal(t.w.wasStopped(), true);
 });
 
-test("watch: progress after 9 minutes is an ephemeral thought with the prefix", async () => {
+test("watch: asks for a check-in every minute with the minutes so far, then quiets the live line and reports", async () => {
   const t = world();
-  assert.deepEqual(await t.run(60 * MIN, 10 * MIN), { aborted: false });
-  assert.deepEqual(t.posted, [{ type: "thought", body: `ABC-2: ${stillWorking(9)}`, ephemeral: true }]);
+  assert.deepEqual(await t.run(60 * MIN, 3 * MIN), { aborted: false });
+  assert.deepEqual(t.posted, ["checkIn 1", "checkIn 2", "checkIn 3", "quiet", "report"]);
 });

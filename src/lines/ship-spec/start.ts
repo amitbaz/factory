@@ -6,9 +6,10 @@ import { pickStates, type Child } from "../../linear.ts";
 import { chooseBranch } from "../../outcome.ts";
 import { merge, type MergeResult } from "../../stations/merge.ts";
 import { plan, type PlanResult } from "../../stations/plan.ts";
-import { FAILED, SAFE, SPEC_STARTED, building, specAlreadyMerged } from "../../voice.ts";
+import { FAILED, LINK, SAFE, SPEC_PLAN, SPEC_STARTED, building, specAlreadyMerged } from "../../voice.ts";
 import { createWatch } from "../../watch.ts";
 import type { ShipTicketDeps } from "../ship-ticket.ts";
+import { specChecklist } from "./checklist.ts";
 import { finishSpec, type Finish } from "./finish.ts";
 import { planWave } from "./graph.ts";
 import { latestOutcome, notesComment } from "./text.ts";
@@ -40,7 +41,7 @@ export async function oursOf(children: Child[], merged: Set<string>, me: string,
 export async function startSpecWave(
   payload: Payload, deps: ShipSpecDeps, preloadedChildren?: Child[],
 ): Promise<SpecWaveResult> {
-  const { linear, git } = deps;
+  const { linear, git, progress } = deps;
   const { issueId, sessionId, requestedAt } = payload;
   const [me, spec, children, session] = await Promise.all([
     linear.appUserId(), linear.getTicket(issueId), preloadedChildren ?? linear.getChildren(issueId), linear.getSession(sessionId),
@@ -85,7 +86,7 @@ export async function startSpecWave(
     const [t, s] = await Promise.all([linear.getTicket(issueId), linear.getSession(sessionId)]);
     return t.delegateId !== me || t.state.id !== expected || sessionStopped(s, requestedAt);
   };
-  const watch = createWatch({ linear, sessionId, isStopped, now: deps.now, every: deps.every, log: deps.log });
+  const watch = createWatch({ progress, isStopped, now: deps.now, every: deps.every, log: deps.log });
   const bestEffort = async (step: string, write: Promise<unknown>) => {
     try { await write; } catch (err) { deps.log(step, err); }
   };
@@ -133,10 +134,19 @@ export async function startSpecWave(
         expected = inProgress.id;
         await linear.setState(issueId, inProgress.id);
       }
-      await bestEffort("adding the run link", linear.addLink(sessionId, "Run", deps.runUrl));
-      await bestEffort("posting the start", linear.postActivity(sessionId, { type: "thought", body: SPEC_STARTED }));
+      await bestEffort("adding the run link", linear.addLink(sessionId, LINK.run, deps.runUrl));
+      await progress.summary(spec.title);
+      await progress.thought(SPEC_STARTED);
     }
-    if (graph.done) return await ended({ kind: "done" });
+    const n = carry.wave ?? 1;
+    if (graph.done) {
+      await progress.plan(specChecklist(n, null, "pending"));
+      return await ended({ kind: "done" });
+    }
+    // A single ticket needs no plan.
+    await progress.plan(specChecklist(n,
+      graph.wave.length === 0 ? null : { plan: graph.wave.length >= 2 ? "inProgress" : "canceled", build: "pending", merge: "pending" },
+      "pending"));
     if (graph.wave.length === 0) return await ended({ kind: "stuck", graph });
 
     let wave = graph.wave;
@@ -153,9 +163,11 @@ export async function startSpecWave(
       if (notes !== null) {
         try { notesCommentId = await linear.postComment(issueId, notesComment(notes)); } catch (err) { deps.log("posting the wave notes", err); }
       }
+      await progress.step(SPEC_PLAN.plan(n), notes !== null ? "completed" : "canceled");
     }
-    await bestEffort("posting the wave",
-      linear.postActivity(sessionId, { type: "thought", body: building(wave) }));
+    await progress.step(SPEC_PLAN.build(n), "inProgress");
+    // A response ends the turn, so a reply typed during planning is delivered before the builders start.
+    await progress.milestone(building(wave));
     return { mode: "wave", wave: wave.map((c) => ({ issueId: c.id, identifier: c.identifier, notesCommentId })), spec: carry };
   } catch (err) {
     deps.log("the run", err);

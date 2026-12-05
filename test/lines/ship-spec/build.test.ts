@@ -5,7 +5,10 @@ import { notesComment, outcomeComment, withRecord } from "../../../src/lines/shi
 import type { ReviewEnd } from "../../../src/stations/review.ts";
 import { createJobSandbox, stationsIn, withSandbox, type Box } from "../../../src/sandbox.ts";
 import { TRIAGE_MODEL } from "../../../src/stations/triage.ts";
-import { FAILED, WONTFIX_TEXT, WORKFLOW_NOTE, recordMarkdown, ref, stillWorking } from "../../../src/voice.ts";
+import { createProgress } from "../../../src/progress.ts";
+import {
+  BUILT_FOR_WAVE, FAILED, SET_ASIDE_FOR_WAVE, TRIAGED_IMPLEMENTING, WONTFIX_TEXT, WORKFLOW_NOTE, recordMarkdown, stillWorking,
+} from "../../../src/voice.ts";
 import { BASE_SHA, HEAD_SHA, HOSTILE, IN_PROGRESS, ME, SPEC_BRANCH, SPEC_ID, TODO, payload, specRef, specWorld, uuid } from "./fakes.ts";
 
 const p = { ...payload, spec: { priorStateId: "todo", setAside: [] } };
@@ -29,7 +32,7 @@ test("ready ticket: branch from the spec branch, built comment, stays In Progres
   assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("built"));
   assert.deepEqual(t.w.calls, [
     "save:SPEC-2:false", "state:SPEC-2:prog", `prepare:${T2}:${SPEC_BRANCH}`, `implement:${T2}`, `review:${T2}`, `push:${T2}`,
-    "comment:SPEC-2", "save:SPEC-2:true",
+    "comment:SPEC-2", "response", "save:SPEC-2:true",
   ]);
   assert.deepEqual(t.w.outcomes, [outcome("built")]);
   assert.deepEqual(t.w.saved[0], {
@@ -40,7 +43,9 @@ test("ready ticket: branch from the spec branch, built comment, stays In Progres
   const prompt = t.w.agentInputs[0].prompt;
   assert.ok(prompt.includes("WAVE NOTES\nCall it blockedOn.\n"));
   assert.ok(prompt.includes("Identifier: SPEC-1\nTitle: The spec\n\nDescription:\nBuild it all."));
-  assert.ok(!t.w.activities.some((a) => a.type !== "thought"));
+  // Its one session post is the milestone that ends its turn; the checklist is never its to write.
+  assert.deepEqual(t.w.activities.map((a) => [a.type, a.body]), [["response", BUILT_FOR_WAVE]]);
+  assert.deepEqual(t.w.plans, []);
   assert.equal(t.w.timers.size, 0);
 });
 
@@ -96,9 +101,10 @@ test("untriaged ticket: triage first; needs-info: question comment, restored, se
   assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("set-aside"));
   assert.deepEqual(t.w.calls, [
     "save:SPEC-2:false", "state:SPEC-2:prog", `prepare:factory-triage:${SPEC_BRANCH}`, "triage:factory-triage",
-    "comment:SPEC-2", "state:SPEC-2:todo", "comment:SPEC-2", "save:SPEC-2:true",
+    "comment:SPEC-2", "state:SPEC-2:todo", "comment:SPEC-2", "response", "save:SPEC-2:true",
   ]);
   assert.equal(t.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("question", "Which color?"));
+  assert.equal(t.w.activities.at(-1)!.body, SET_ASIDE_FOR_WAVE);
   const prompt = t.w.agentInputs[0].prompt;
   assert.equal(t.w.agentInputs[0].kind, "triage");
   assert.ok(prompt.includes("WAVE NOTES\nCall it blockedOn.\n"));
@@ -137,7 +143,7 @@ test("sub-ticket with design label: forces triage, coerces ready to propose, rem
   assert.deepEqual(await buildTicket(p, entry, t.deps), outcome("set-aside"));
   assert.deepEqual(t.w.calls, [
     "save:SPEC-2:false", "state:SPEC-2:prog", `prepare:factory-triage:${SPEC_BRANCH}`, "triage:factory-triage",
-    "comment:SPEC-2", "removeLabel:lbl-design", "state:SPEC-2:todo", "comment:SPEC-2", "save:SPEC-2:true",
+    "comment:SPEC-2", "removeLabel:lbl-design", "state:SPEC-2:todo", "comment:SPEC-2", "response", "save:SPEC-2:true",
   ]);
   assert.deepEqual(t.w.tickets[uuid(2)].labels, []);
   assert.equal(t.w.tickets[uuid(2)].state.id, "todo");
@@ -156,7 +162,7 @@ test("blocked or failed: comment, restored, set-aside", async () => {
   f.w.implement = async () => { throw new Error("secret"); };
   assert.deepEqual(await buildTicket(p, entry, f.deps), outcome("set-aside"));
   assert.equal(f.w.tickets[uuid(2)].comments.at(-1)!.body, outcomeComment("failed", FAILED.runError));
-  assert.deepEqual(f.w.calls.slice(-4), [`push:${T2}`, "state:SPEC-2:todo", "comment:SPEC-2", "save:SPEC-2:true"]);
+  assert.deepEqual(f.w.calls.slice(-5), [`push:${T2}`, "state:SPEC-2:todo", "comment:SPEC-2", "response", "save:SPEC-2:true"]);
 });
 
 test("triage human or wontfix: their own labels; already-implemented and cannot-reproduce read apart from rejected", async () => {
@@ -203,7 +209,7 @@ test("the restore fails: outcome still written, not reported, flagged so the job
   assert.deepEqual(await buildTicket(p, entry, t.deps), { ...outcome("set-aside"), restoreFailed: true });
   assert.deepEqual(t.w.outcomes, [outcome("set-aside")]);
   assert.ok(!t.w.saved.some((s) => s.reported));
-  assert.deepEqual(t.w.calls.slice(-2), ["state:SPEC-2:todo", "comment:SPEC-2"]);
+  assert.deepEqual(t.w.calls.slice(-3), ["state:SPEC-2:todo", "comment:SPEC-2", "response"]);
 });
 
 test("retry of an existing ticket branch: spec tip merged in; conflict: prompt says merge first", async () => {
@@ -295,12 +301,22 @@ test("a wontfix comment starts with its header and the fixed reason", async () =
   assert.ok(t.w.tickets[uuid(2)].comments.at(-1)!.body.startsWith(`*Won't do*\n\n${WONTFIX_TEXT["cannot-reproduce"]}`));
 });
 
-test("progress thoughts name the ticket by its reference", async () => {
+test("a builder's check-in and milestones name its ticket; it never writes the checklist", async () => {
   const t = building();
-  t.w.implement = async () => { await t.w.advance(10 * MIN); return { status: "done", summary: "Built it.", checks: [] }; };
+  t.w.tickets[uuid(2)].comments = [];
+  t.deps.progress = createProgress({
+    linear: t.deps.linear, sessionId: payload.sessionId, redact: (s) => s, now: () => t.w.time, log: t.deps.log,
+    after: () => () => {}, prefix: "SPEC-2: ",
+  });
+  t.w.implement = async () => { await t.w.advance(25 * MIN); return { status: "done", summary: "Built it.", checks: [] }; };
   await buildTicket(p, entry, t.deps);
-  const thought = t.w.activities.find((a) => a.type === "thought" && a.body.includes(stillWorking(9)));
-  assert.equal(thought?.body, `${ref(specRef(2))}: ${stillWorking(9)}`);
+  assert.deepEqual(t.w.activities.map((a) => [a.type, a.body]), [
+    ["response", `SPEC-2: ${TRIAGED_IMPLEMENTING}`],
+    ["thought", `SPEC-2: ${stillWorking(20)}`],
+    ["response", `SPEC-2: ${BUILT_FOR_WAVE}`],
+  ]);
+  assert.deepEqual(t.w.plans, []);
+  assert.deepEqual(t.w.summaries, []);
 });
 
 // --- one sandbox per job ---
