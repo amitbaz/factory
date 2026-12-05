@@ -23,19 +23,25 @@ export const decide: Scenario = {
       "",
       "Change nothing else in the repository. No tests or documentation are needed for this change.",
     ].join("\n");
-    const { issue, started, earlier } = await startTicket(ctx, title, description);
+    const { issue, started } = await startTicket(ctx, title, description);
 
     await ctx.waitFor("the Foreman to ask for a decision", async () => {
       if ((await linear.session(issue.id))?.activities.some((a) => a.type === "elicitation")) return true;
       if ((await github.run(repo, started.id)).status === "completed") throw new Error("the run ended without asking for a decision");
       return undefined;
     }, config.runTimeoutMs);
+    // Run ids only grow: the run the reply queues is the oldest one above the highest id seen just before it.
+    const watermark = Math.max(started.id, ...(await github.dispatchRuns(repo)).map((r) => r.id));
     await linear.replyInSession(issue.id, TAKE_ALL);
     ctx.log("replied in the session");
 
     // The reply also queues a run of its own; it finds the mark the first run leaves and skips.
-    const queued = await ctx.waitFor("the run the reply queued", async () =>
-      (await github.dispatchRuns(repo)).find((r) => !earlier.has(r.id) && r.id !== started.id), SECOND_RUN_TIMEOUT_MS);
+    const queued = await ctx.waitFor("the run the reply queued", async () => {
+      const after = (await github.dispatchRuns(repo)).filter((r) => r.id > watermark).sort((a, b) => a.id - b.id);
+      if (after[0]) return after[0];
+      if ((await github.run(repo, started.id)).status === "completed") throw new Error("the run finished and the reply queued no run after it");
+      return undefined;
+    }, SECOND_RUN_TIMEOUT_MS);
     cancelOnCleanup(ctx, queued);
     ctx.log(`reply run: ${queued.url}`);
     const finished = (id: number) => ctx.waitFor("a run to finish", async () => {

@@ -15,7 +15,7 @@ const LEDGER = { id: "c2", author: "Foreman", authorId: IDS.foremanId, authorUrl
 const ASKED = [{ type: "elicitation", body: "You decide: the file format" }];
 const TAKEN = [...ASKED, { type: "thought", body: REPLY_TAKEN }];
 
-function world(o: { asked?: boolean; taken?: boolean; ledger?: string; second?: string; firstConcluded?: boolean } = {}) {
+function world(o: { noQueued?: boolean; unrelated?: boolean; asked?: boolean; taken?: boolean; ledger?: string; second?: string; firstConcluded?: boolean } = {}) {
   const gh = fakeGitHub();
   const lin = fakeLinear();
   const view = (activities: typeof TAKEN) => ({ replies: [], activities });
@@ -29,7 +29,9 @@ function world(o: { asked?: boolean; taken?: boolean; ledger?: string; second?: 
   };
   lin.linear.replyInSession = async (id, body) => {
     lin.calls.push(`reply ${id} ${body}`);
-    gh.runs.push({ id: 10, url: "https://github.example/run/10", event: "repository_dispatch", status: "completed", conclusion: "success" });
+    if (o.unrelated) gh.runs.push({ id: 5, url: "https://github.example/run/5", event: "repository_dispatch", status: "completed", conclusion: "success" });
+    if (!o.noQueued) gh.runs.push({ id: 10, url: "https://github.example/run/10", event: "repository_dispatch", status: "completed", conclusion: "success" });
+    if (o.unrelated) gh.runs.push({ id: 12, url: "https://github.example/run/12", event: "repository_dispatch", status: "completed", conclusion: "success" });
     if (o.taken !== false) lin.state.view = view(TAKEN);
   };
   lin.linear.ticket = async () => ({ comments: o.ledger === "none" ? [] : [LEDGER] }) as unknown as Ticket;
@@ -84,4 +86,18 @@ test("decide: a run that ends without a question fails fast", async () => {
   assert.equal(r.code, 1);
   assert.match(r.results[0].error!, /ended without asking for a decision/);
   assert.ok(!w.lin.calls.some((c) => c.startsWith("reply")));
+});
+
+test("decide: the reply's run is the oldest one after the reply, not an older or a newer dispatch", async () => {
+  const w = world({ unrelated: true });
+  const r = await runSuite(w.deps, { ref: "feature", only: ["decide"] });
+  assert.equal(r.code, 0, w.out.join("\n"));
+  assert.ok(w.out.some((l) => l.includes("reply run: https://github.example/run/10")));
+});
+
+test("decide: a finished run with no run after the reply fails at once with a clear message", async () => {
+  const w = world({ noQueued: true });
+  const r = await runSuite(w.deps, { ref: "feature", only: ["decide"] });
+  assert.equal(r.code, 1);
+  assert.match(r.results[0].error!, /reply queued no run after it/);
 });
