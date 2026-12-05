@@ -1,11 +1,10 @@
 // Linear as a person: the suite creates, delegates and deletes tickets with a person's API key or
 // OAuth token, never the App's credentials. Ticket reads reuse the factory's own query.
 import { getTicket, mutate, setDelegate, type Gql } from "../linear.ts";
+import { THREAD_ROOT } from "../agent-session.ts";
 import type { E2eLinear, SessionView } from "./clients.ts";
 
 const GRAPHQL_URL = "https://api.linear.app/graphql";
-// The comment Linear opens for an agent session; replies under it are the session's thread.
-const THREAD_ROOT = "This thread is for an agent session";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // A personal API key goes in the header as is; an OAuth token as a bearer token.

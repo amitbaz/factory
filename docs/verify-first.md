@@ -288,3 +288,4 @@ A ticket runs one Claude session (`src/stations/work.ts`) that asks, builds and 
 | A stopped resumed session ends: each sandcastle exec is its own PID namespace, so the resume command runs a watcher that `pkill`s the session when a stop file in the shared `/tmp` appears | **not tested** on a real runner: whether the watcher and `pkill` stop it |
 | `timeout` and `pkill` exist in the sandbox image | **not tested** |
 | Discuss mode on a real ticket: an answer in the thread, no commits, and the ticket's state untouched | **not tested** |
+| A mention's words reach REQUEST: "@Hopper triage this" starts a `created` session whose `agentSession.comment` is the mention, and the job reads it as the request | **not tested** |

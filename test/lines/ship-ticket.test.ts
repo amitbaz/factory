@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Activity, PlanStep } from "../../src/agent-session.ts";
+import { getSession, type Activity, type PlanStep } from "../../src/agent-session.ts";
 import { payloadSchema, type RunState } from "../../src/foreman.ts";
 import { renderLedger, type Decision } from "../../src/ledger.ts";
-import type { State, Ticket } from "../../src/linear.ts";
+import type { Gql, State, Ticket } from "../../src/linear.ts";
 import { alreadyTaken } from "../../src/lines/linger.ts";
 import { shipTicket, type ShipTicketDeps } from "../../src/lines/ship-ticket.ts";
 import { createDiagnostics } from "../../src/diagnostics.ts";
@@ -584,6 +584,20 @@ test("discuss: answer posted as one response, no state change, no push, no ledge
   assert.ok(t.w.workInputs[0].prompt.includes("REQUEST\nWhat are the trade-offs?"));
   assert.equal(t.w.summaries.at(-1), HEADLINE.answered);
   assert.equal(t.w.ticket.state, TODO);
+});
+
+test("a mention's words reach REQUEST: the session's comment is the request", async () => {
+  const t = world();
+  // A mention starts the session as `created`: no prompt activity, only the comment.
+  const at = new Date(Date.parse(payload.requestedAt) - 1_000).toISOString();
+  const gql = (async () => ({
+    viewer: { id: ME },
+    agentSession: { dismissedAt: null, activities: { nodes: [] }, comment: { id: "c", body: "@Hopper triage this", createdAt: at, user: { id: "amy" } } },
+  })) as unknown as Gql;
+  t.deps.linear.getSession = (id) => getSession(gql, id);
+  t.w.agent = async () => ({ status: "answer", answer: "Triaged.", decisions: [] });
+  assert.equal(await t.run(), "answered");
+  assert.ok(t.w.workInputs[0].prompt.includes("REQUEST\n@Hopper triage this"), t.w.workInputs[0].prompt);
 });
 
 test("discuss with settled decisions: the ledger keeps the earlier brief", async () => {

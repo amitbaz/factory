@@ -60,6 +60,9 @@ export function setSummary(gql: Gql, sessionId: string, summary: string): Promis
   return updateSession(gql, sessionId, { summary });
 }
 
+// The comment Linear opens for an agent session; replies under it are the session's thread.
+export const THREAD_ROOT = "This thread is for an agent session";
+
 type ActivityNode = {
   createdAt: string;
   signal: string | null;
@@ -72,11 +75,13 @@ export async function getSession(gql: Gql, sessionId: string): Promise<{
   messages: { from: "person" | "agent"; body: string; at: string }[];
   taken: string[];
 }> {
-  const { agentSession } = await gql<{ agentSession: {
+  const { viewer, agentSession } = await gql<{ viewer: { id: string }; agentSession: {
     dismissedAt?: string | null; activities: { nodes: ActivityNode[] };
+    comment?: { id: string; body: string; createdAt: string; user: { id: string } | null } | null;
   } }>(
-    `query($id: String!) { agentSession(id: $id) {
+    `query($id: String!) { viewer { id } agentSession(id: $id) {
       dismissedAt
+      comment { id body createdAt user { id } }
       activities(first: 100) { nodes {
         createdAt signal
         content { __typename
@@ -97,6 +102,9 @@ export async function getSession(gql: Gql, sessionId: string): Promise<{
   const stops = nodes.filter((n) => n.signal === "stop");
   const messages: { from: "person" | "agent"; body: string; at: string }[] = [];
   const taken: string[] = [];
+  // A mention starts a session with no prompt activity: the person's words are the session's comment.
+  const c = agentSession.comment;
+  if (c?.user && c.user.id !== viewer.id && !c.body.startsWith(THREAD_ROOT)) messages.push({ from: "person", body: c.body, at: c.createdAt });
   for (const n of nodes) {
     if (n.signal === "stop") continue;
     const t = n.content.__typename;

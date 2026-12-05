@@ -435,6 +435,34 @@ test("getSession reports the newest stop and leaves stop prompts out of messages
   assert.deepEqual(s.messages, [{ from: "person", body: "go", at: "2026-12-01T01:00:00Z" }]);
 });
 
+test("getSession takes a person's mention comment as the first person message", async () => {
+  const withComment = (comment: unknown) => ({
+    viewer: { id: "app" },
+    agentSession: { ...session([
+      act("2026-12-01T02:00:00Z", "AgentActivityPromptContent", "and tests"),
+      act("2026-12-01T01:30:00Z", "AgentActivityResponseContent", "on it"),
+    ]).agentSession, comment },
+  });
+  const { gql, calls } = fakeGql(withComment({ id: "c", body: "@Hopper triage this", createdAt: "2026-12-01T01:00:00Z", user: { id: "amy" } }));
+  const s = await getSession(gql, "sess");
+  assert.match(calls[0].query, /comment \{ id body createdAt user \{ id \} \}/);
+  assert.deepEqual(s.messages, [
+    { from: "person", body: "@Hopper triage this", at: "2026-12-01T01:00:00Z" },
+    { from: "agent", body: "on it", at: "2026-12-01T01:30:00Z" },
+    { from: "person", body: "and tests", at: "2026-12-01T02:00:00Z" },
+  ]);
+  // The thread root Linear writes for a delegation, the app's own comment, a comment with no user, or none at all.
+  for (const comment of [
+    { id: "c", body: "This thread is for an agent session with Hopper.", createdAt: "2026-12-01T01:00:00Z", user: { id: "amy" } },
+    { id: "c", body: "Mine", createdAt: "2026-12-01T01:00:00Z", user: { id: "app" } },
+    { id: "c", body: "Nobody's", createdAt: "2026-12-01T01:00:00Z", user: null },
+    null,
+  ]) {
+    const t = await getSession(fakeGql(withComment(comment)).gql, "sess");
+    assert.deepEqual(t.messages.map((m) => m.body), ["on it", "and tests"]);
+  }
+});
+
 test("getSession reports when it was dismissed, null or missing as null", async () => {
   const s = await getSession(fakeGql(session([], "2026-12-01T00:00:00Z")).gql, "sess");
   assert.equal(s.dismissedAt, "2026-12-01T00:00:00Z");
