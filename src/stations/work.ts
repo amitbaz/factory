@@ -12,9 +12,11 @@ export const WORK_MODEL = "claude-opus-5-5";
 export const WORK_TIMEOUT_MS = 120 * 60_000;
 export const REPLY_TIMEOUT_MS = 60 * 60_000;
 
+// The cumulative list across rounds; prompts/work.md states this cap.
+export const DECISIONS_MAX = 12;
 const text = z.string().min(1);
 // Only the person's decisions are ever open: one of mine is a call already made.
-const decisions = z.array(decisionSchema.transform((d) => (d.by === "me" ? { ...d, open: false } : d))).max(12).default([]);
+const decisions = z.array(decisionSchema.transform((d) => (d.by === "me" ? { ...d, open: false } : d))).max(DECISIONS_MAX).default([]);
 const headline = z.string().min(1).max(60);
 const openOnes = (ds: z.infer<typeof decisions>) => ds.filter((d) => d.by === "you" && d.open);
 

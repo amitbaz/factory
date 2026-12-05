@@ -80,6 +80,7 @@ A person reads every field but `brief` in Linear. Keep to these budgets:
 - `checks`: every check you ran at the end, in order, each with its exact command and its result in a few words. Add each test that failed before your change and passes now as its own entry, with the result `<test name>: failed before, passes now`.
 - `lead`: one line on what is waiting on the person. The numbered decisions and the reply rule are added for you.
 - Each decision's `text` is one line: the decision, or your pick for an open one. `why` is one short reason. `where`, when there is one, says where it is recorded: a repo document or the PR.
+- `decisions` holds at most 12 in all, with each `text` under 200 characters and `why` under 300. A result over these limits can't be used, so fold minor calls into `brief` rather than listing them.
 - `message`: one lead sentence, then the evidence: where you looked and what you found, with code in backticks. For `needs-info`, then the numbered questions.
 - `answer`: the options, what each trades off, and your pick, in a few short lines.
 

@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import {
   buildFixPrompt, buildMergePrompt, buildPlanPrompt, buildPrPrompt, buildPrompt, buildReplyPrompt, buildWorkPrompt, setupCommand, type PromptExtra,
 } from "../src/prompt.ts";
-import { renderLedger } from "../src/ledger.ts";
+import { decisionSchema, renderLedger } from "../src/ledger.ts";
+import { DECISIONS_MAX } from "../src/stations/work.ts";
 import { SafeError } from "../src/safe-error.ts";
 import { TRIAGE_HEADER } from "../src/stations/triage.ts";
 import type { Ticket } from "../src/linear.ts";
@@ -423,4 +424,11 @@ test("buildFixPrompt numbers the findings", () => {
   assert.ok(p.startsWith("A reviewer found these problems in your work on this branch:\n"));
   assert.ok(p.includes("1. [brief] `src/a.ts:3`: Missing 404.\n2. [standards] `src/b.ts`: {{FINDINGS}} $&\n"));
   assert.ok(p.includes("\"status\": \"done\""));
+});
+
+test("buildWorkPrompt states the schema's decision caps", () => {
+  const p = buildWorkPrompt(ticket, [], "app", noWork);
+  const { text, why } = decisionSchema.shape;
+  assert.ok(p.includes(`\`decisions\` holds at most ${DECISIONS_MAX} in all`));
+  assert.ok(p.includes(`\`text\` under ${text.maxLength} characters and \`why\` under ${why.maxLength}`));
 });

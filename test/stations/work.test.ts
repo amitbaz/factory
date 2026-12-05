@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asLoopResult, resumeWork, work, workSchema, WORK_STATION, WORK_TIMEOUT_MS, type WorkResult } from "../../src/stations/work.ts";
+import { asLoopResult, DECISIONS_MAX, resumeWork, work, workSchema, WORK_STATION, WORK_TIMEOUT_MS, type WorkResult } from "../../src/stations/work.ts";
 import { decideBody } from "../../src/voice.ts";
 import type { Ticket } from "../../src/linear.ts";
 import type { AgentInput, GitDeps, Kit } from "../../src/foreman.ts";
@@ -24,6 +24,12 @@ test("workSchema rejects ask with no open decision of the person's", () => {
 test("workSchema rejects ask with six", () => {
   assert.equal(workSchema.safeParse(ask(yours(5))).success, true);
   assert.equal(workSchema.safeParse(ask(yours(6))).success, false);
+});
+
+test("workSchema holds at most DECISIONS_MAX decisions", () => {
+  const many = (n: number) => ({ status: "answer", answer: "A", decisions: yours(n).map((d) => ({ ...d, open: false })) });
+  assert.equal(workSchema.safeParse(many(DECISIONS_MAX)).success, true);
+  assert.equal(workSchema.safeParse(many(DECISIONS_MAX + 1)).success, false);
 });
 
 test("workSchema: a decision of mine is never open", () => {
