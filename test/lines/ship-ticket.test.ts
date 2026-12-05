@@ -5,6 +5,7 @@ import { payloadSchema, type RunState } from "../../src/foreman.ts";
 import { renderLedger, type Decision } from "../../src/ledger.ts";
 import type { State, Ticket } from "../../src/linear.ts";
 import { shipTicket, type ShipTicketDeps } from "../../src/lines/ship-ticket.ts";
+import { createDiagnostics } from "../../src/diagnostics.ts";
 import { createProgress } from "../../src/progress.ts";
 import { buildFixPrompt } from "../../src/prompt.ts";
 import { describeError } from "../../src/safe-error.ts";
@@ -14,7 +15,7 @@ import type { Finding, ReviewEnd, ReviewResult } from "../../src/stations/review
 import { TRIAGE_HEADER } from "../../src/stations/triage.ts";
 import type { WorkResult } from "../../src/stations/work.ts";
 import {
-  CI_NOTE, FAILED, HEADLINE, LINK, LIVE, PR_SETTING, REPLY_TAKEN, REVIEW_SAID, SAFE, TAKE_ALL, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE,
+  CI_NOTE, FAILED, HEADLINE, LINK, LIVE, PR_SETTING, REPLY_TAKEN, REVIEW_SAID, SAFE, resultEvidence, TAKE_ALL, TRIAGED_IMPLEMENTING, WORKFLOW_NOTE,
   WORKFLOW_NOTE_TOO_LARGE, closing, decideBody, failure, handOff, reviewOpenNote, reviewStep, stillWorking,
 } from "../../src/voice.ts";
 
@@ -50,6 +51,9 @@ const APPROVED: ReviewEnd = { status: "approved", rounds: 1, open: [], notes: []
 const assistant = (...content: object[]) => JSON.stringify({ type: "assistant", message: { content } });
 const use = (name: string, input: object) => ({ type: "tool_use", name, input });
 
+// The one secret value the fakes know; agent text carrying it must reach Linear redacted.
+const redact = (s: string) => s.replaceAll("sk-ant-SECRET", "[redacted]");
+
 // Records writes in order; reads are left out so the lists stay readable.
 function world() {
   const calls: string[] = [];
@@ -78,6 +82,7 @@ function world() {
     head: HEAD_SHA,
     comments: [] as string[],
     edits: [] as { id: string; body: string }[],
+    moves: [] as { from: State; at: number }[],
     ticket: {
       id: payload.issueId, identifier: "ABC-1", title: "Add it", description: "Please `!id` $(id)",
       url: "u", branchName: "amy/abc-1-add-it", delegateId: ME as string | null, parent: null, blockers: [], state: TODO, teamStates: ALL,
@@ -124,6 +129,7 @@ function world() {
       },
       setState: async (_id, stateId) => {
         hit("setState", `state:${stateId}`);
+        w.moves.push({ from: w.ticket.state, at: w.time });
         w.ticket.state = ALL.find((s) => s.id === stateId)!;
       },
       clearDelegate: async () => { hit("clearDelegate"); w.ticket.delegateId = null; },
@@ -138,7 +144,11 @@ function world() {
       },
       removeLabel: async () => {},
       addLink: async (_s, label, url) => { assert.ok(url === RUN_URL || url === PR_URL); hit("link"); w.links.push(`${label} ${url}`); },
-      postActivity: async (_s, a) => { hit(a.type); activities.push({ ...a, at: w.time }); },
+      postActivity: async (_s, a) => {
+        hit(a.type);
+        activities.push({ ...a, at: w.time });
+        if (a.type === "thought" && a.body === REPLY_TAKEN) w.session.taken.push(new Date(w.time).toISOString());
+      },
       postAction: async (_s, a) => { if (w.fail.has("action")) throw new Error("secret"); w.actions.push({ ...a, at: w.time }); },
       setPlan: async (_s, plan) => { if (w.fail.has("plan")) throw new Error("secret"); w.plans.push(plan); },
       setSummary: async (_s, summary) => { if (w.fail.has("summary")) throw new Error("secret"); w.summaries.push(summary); },
@@ -180,12 +190,13 @@ function world() {
     runUrl: RUN_URL,
     now: () => w.time,
     every: (ms, fn) => { const t = { ms, next: w.time + ms, fn }; timers.add(t); return () => { timers.delete(t); }; },
+    redact,
     lingerMs: 15 * MIN,
     sleep: async (ms) => { w.time += ms; w.onSleep(); await new Promise((r) => setImmediate(r)); },
     log: (step) => { w.logs.push(step); },
   };
   deps.progress = createProgress({
-    linear: deps.linear, sessionId: payload.sessionId, redact: (s) => s.replaceAll("sk-ant-SECRET", "[redacted]"),
+    linear: deps.linear, sessionId: payload.sessionId, redact,
     now: () => w.time, log: deps.log,
     after: (ms, fn) => { const t = { ms, next: w.time + ms, fn, once: true as const }; timers.add(t); return () => { timers.delete(t); }; },
   });
@@ -207,6 +218,10 @@ const withApp = (t: World, fail = false) => {
 // The agent's first file edit, as its stream shows it.
 const edit = (t: World) => t.deps.progress.live(assistant(use("Edit", { file_path: "src/a.ts" })));
 const posts = (t: World) => t.activities.filter((a) => a.type !== "thought");
+// The person replies once, during the linger.
+const replyOnce = (t: World, body: string) => () => {
+  if (!t.w.session.messages.some((m) => m.from === "person")) t.w.session.messages.push({ from: "person", body, at: new Date(t.w.time).toISOString() });
+};
 const STEPS = new Set(["::group::Work", "::group::Review", "::group::Pull request", "::endgroup::", "running the agent",
   "running the reviewer", "no time for the review", "no time for a fix round", "running a fix round", "running the PR writer",
   "the PR writer moved the branch", "the run", "pushing", "opening the pull request"]);
@@ -357,7 +372,7 @@ test("ask, reply within the linger: one elicitation with Take all my picks, REPL
     if (!t.w.session.messages.length) t.w.session.messages.push({ from: "person", body: reply, at: new Date(t.w.time).toISOString() });
   };
   assert.equal(await t.run(), "done");
-  assert.deepEqual(t.calls, [...START, "state:prog", `push:${BRANCH}`, "comment", "elicitation", "state:todo", "thought", "resume", "state:prog",
+  assert.deepEqual(t.calls, [...START, "state:prog", `push:${BRANCH}`, "comment", "state:todo", "elicitation", "thought", "resume", "state:prog",
     "review", "write-pr", `push:${BRANCH}`, "create", "link", "edit", "state:rev", "response", "save:true"]);
   assert.deepEqual(t.activities.filter((a) => a.type === "elicitation").map(({ at: _, ...a }) => a),
     [{ type: "elicitation", body: decideBody(ASK.lead, [PICK]), options: [{ label: TAKE_ALL, value: TAKE_ALL }] }]);
@@ -378,7 +393,7 @@ test("ask, no reply: headline says reply any time, result asked, partial commits
   const t = world();
   t.w.agent = async () => { edit(t); return ASK; };
   assert.equal(await t.run(), "asked");
-  assert.deepEqual(t.calls, [...START, "state:prog", `push:${BRANCH}`, "comment", "elicitation", "state:todo", "save:true"]);
+  assert.deepEqual(t.calls, [...START, "state:prog", `push:${BRANCH}`, "comment", "state:todo", "elicitation", "save:true"]);
   assert.deepEqual(posts(t).map((a) => a.type), ["elicitation"]);
   assert.deepEqual(t.w.summaries, [HEADLINE.reading, HEADLINE.decide(1, "10:15 UTC"), HEADLINE.decideLater(1)]);
   // The open decision stays on the card while the person decides.
@@ -408,17 +423,105 @@ test("ask with a failing push still asks and says so", async () => {
   assert.equal(t.last().body, `${decideBody(ASK.lead, [PICK])}\n\n${FAILED.partialPushFailed}`);
 });
 
+test("agent text reaches Linear redacted: the answer, the decisions, the message, the summary and the brief", async () => {
+  const S = "sk-ant-SECRET";
+  const open: Decision = { by: "you", open: true, text: `Use ${S}`, why: `Because ${S}` };
+  const flagged: Decision = { by: "me", open: false, text: `Kept ${S}`, why: `It holds ${S}` };
+  const results: [WorkResult, (t: World) => void][] = [
+    [{ status: "ask", lead: `Lead ${S}`, brief: `Brief ${S}`, decisions: [open] }, (t) => { t.deps.lingerMs = 0; }],
+    [{ status: "answer", answer: `Answer ${S}`, decisions: [flagged] }, () => {}],
+    [verdict("needs-info", { message: `Message ${S}`, brief: `Brief ${S}`, decisions: [flagged] }), () => {}],
+    [{ ...DONE, headline: `done ${S}`, summary: `Summary ${S}`, brief: `Brief ${S}`, decisions: [flagged] }, () => {}],
+  ];
+  for (const [result, setup] of results) {
+    const t = world(); setup(t);
+    t.w.agent = async () => result;
+    await t.run();
+    const sent = JSON.stringify([t.activities, t.w.comments, t.w.edits, t.w.plans, t.w.summaries, t.w.actions]);
+    assert.ok(!sent.includes(S), sent);
+    assert.ok(sent.includes("[redacted]"), sent);
+  }
+});
+
 test("stop during the linger: stopped message, no resume, state restored", async () => {
   const t = world();
   t.w.agent = async () => { edit(t); return ASK; };
   t.w.onSleep = () => { t.w.session.stopRequestedAt ??= new Date(t.w.time).toISOString(); };
   assert.equal(await t.run(), "stopped");
   assert.ok(!t.calls.includes("resume"));
-  assert.deepEqual(t.calls, [...START, "state:prog", `push:${BRANCH}`, "comment", "elicitation", "state:todo",
+  assert.deepEqual(t.calls, [...START, "state:prog", `push:${BRANCH}`, "comment", "state:todo", "elicitation",
     `push:${BRANCH}`, "clearDelegate", "response", "save:true"]);
   assert.equal(t.last().body, STOPPED);
   assert.equal(t.w.summaries.at(-1), HEADLINE.stopped);
   assert.equal(t.w.ticket.state, TODO);
+});
+
+test("an answer to a question in a reply keeps the brief the ask wrote", async () => {
+  const t = world();
+  t.w.agent = async ({ resume }) => (resume === undefined ? ASK : { status: "answer", answer: "It survives restarts.", decisions: [PICK] });
+  t.w.onSleep = replyOnce(t, "Why poll?");
+  assert.equal(await t.run(), "answered");
+  assert.deepEqual(t.w.comments, [renderLedger([PICK], "Asked.")]);
+  assert.deepEqual(t.w.edits, [{ id: "c1", body: renderLedger([PICK], "Asked.") }]);
+});
+
+test("a deadline too short for another round ends asked without lingering", async () => {
+  const t = world();
+  t.w.agent = async () => { edit(t); t.w.time = T0 + 300 * MIN; return ASK; };
+  assert.equal(await t.run(), "asked");
+  assert.equal(t.w.time, T0 + 300 * MIN);
+  assert.deepEqual(t.w.summaries, [HEADLINE.reading, HEADLINE.decideLater(1)]);
+  assert.deepEqual(posts(t).map((a) => a.type), ["elicitation"]);
+  assert.equal(t.w.ticket.state, TODO);
+});
+
+test("the linger ends early enough for a full resume, the review and the PR", async () => {
+  const t = world();
+  // 330 minutes of budget less 60 for a resume, 30 for the review and 20 for the PR: the linger ends at minute 220.
+  t.w.agent = async () => { t.w.time = T0 + 210 * MIN; return ASK; };
+  assert.equal(await t.run(), "asked");
+  assert.ok(t.w.summaries.includes(HEADLINE.decide(1, "13:40 UTC")));
+  assert.equal(t.w.time, T0 + 220 * MIN);
+});
+
+test("Review Focus 2: a reply sent while the resumed session works is not taken, and its queued run handles it", async () => {
+  const t = world();
+  // leftStartedAfter as Linear answers it: the ticket left a started state after `since`.
+  t.deps.linear.leftStartedAfter = async (_id, since) => t.w.moves.some((m) => m.from.type === "started" && m.at > Date.parse(since));
+  t.w.agent = async ({ resume }) => {
+    if (resume === undefined) return ASK;
+    edit(t);
+    await t.advance(10 * MIN);
+    return DONE;
+  };
+  t.w.onSleep = replyOnce(t, TAKE_ALL);
+  assert.equal(await t.run(), "done");
+  assert.equal(t.w.session.taken.length, 1);
+  // Linear holds a reply typed while the turn is open and delivers it when the hand-off lands.
+  const at = new Date(t.w.time + 1_000).toISOString();
+  t.w.session.messages.push({ from: "person", body: "Also rename it.", at });
+  t.w.time += 2_000;
+  t.w.agent = async () => DONE;
+  assert.equal(await shipTicket({ ...payload, requestedAt: at }, t.deps), "done");
+  assert.ok(t.w.workInputs.at(-1)!.prompt.includes("REQUEST\nAlso rename it."));
+  assert.equal(t.w.workInputs.at(-1)!.resume, undefined);
+});
+
+test("a reply held during the turn and delivered with the question is not skipped by its queued run", async () => {
+  const t = world();
+  t.deps.lingerMs = 0;
+  t.deps.linear.leftStartedAfter = async (_id, since) => t.w.moves.some((m) => m.from.type === "started" && m.at > Date.parse(since));
+  // Each state change takes a moment, so the order of the move and the post shows in the times.
+  const real = t.deps.linear.setState;
+  t.deps.linear.setState = async (id, to) => { t.w.time += 1; return real(id, to); };
+  t.w.agent = async () => { edit(t); return ASK; };
+  assert.equal(await t.run(), "asked");
+  // Linear delivers the held reply as soon as the elicitation lands.
+  const at = new Date(t.activities.find((a) => a.type === "elicitation")!.at).toISOString();
+  t.w.session.messages.push({ from: "person", body: "1: yes, and rename it.", at });
+  t.w.agent = async () => DONE;
+  assert.equal(await shipTicket({ ...payload, requestedAt: at }, t.deps), "done");
+  assert.ok(t.w.workInputs.at(-1)!.prompt.includes("REQUEST\n1: yes, and rename it."));
 });
 
 test("a reply that fails to resume: failed, partial work pushed, state restored", async () => {
@@ -1233,9 +1336,13 @@ function inSandbox(t: World) {
     },
     close: async () => { sb.closes++; return {}; },
   };
+  // As main.ts wires it: an unusable result's evidence goes to the session as a thought.
+  const diagnostics = createDiagnostics({
+    postThought: (body) => t.deps.linear.postActivity(payload.sessionId, { type: "thought", body }), redact, log: (s, e) => t.deps.log(s, e),
+  });
   const session = createJobSandbox({
     open: async (branch) => { sb.creates.push(branch); return box; },
-    now: t.deps.now, log: t.deps.log,
+    now: t.deps.now, log: (s, e) => t.deps.log(s, e), evidence: diagnostics.evidence,
   });
   Object.assign(t.deps, stationsIn(session));
   return { sb, run: () => withSandbox(session, () => t.run()) };
@@ -1295,20 +1402,24 @@ test("sandbox: closed once when a station throws, is stopped, or times out; a ba
   const bad = world(); bad.w.agent = async () => ({ status: "nope" }) as never;
   // Review Focus 3: a round of 6 open decisions, or done without a headline, fails like any unusable result.
   const tooMany = world(); tooMany.w.agent = async () => ({ ...ASK, decisions: Array.from({ length: 6 }, (_, i) => ({ ...PICK, text: `D${i}` })) });
+  const noneOpen = world(); noneOpen.w.agent = async () => ({ ...ASK, decisions: [{ ...PICK, open: false }] });
   const noHeadline = world(); noHeadline.w.agent = async () => { const { headline: _, ...rest } = DONE as Extract<WorkResult, { status: "done" }>; return rest as never; };
   const stopped = world(); stopped.w.agent = async () => { stopped.w.session.stopRequestedAt = "2026-12-01T10:00:30.000Z"; return stopped.w.untilAborted(MIN); };
   const timesOut = world(); timesOut.w.agent = async () => timesOut.w.untilAborted(121 * MIN);
   const failed: string[] = [];
-  for (const t of [bad, tooMany, noHeadline])
+  for (const t of [bad, tooMany, noneOpen, noHeadline])
     t.deps.log = (step, err) => { if (err !== undefined) failed.push(`${step} failed: ${describeError(err)}`); };
-  for (const [t, result] of [[throws, "failed"], [bad, "failed"], [tooMany, "failed"], [noHeadline, "failed"], [stopped, "stopped"], [timesOut, "failed"]] as const) {
+  for (const [t, result] of [[throws, "failed"], [bad, "failed"], [tooMany, "failed"], [noneOpen, "failed"], [noHeadline, "failed"], [stopped, "stopped"], [timesOut, "failed"]] as const) {
     const s = inSandbox(t);
     assert.equal(await s.run(), result);
     assert.equal(s.sb.closes, 1);
     assert.equal(s.sb.creates.length, 1);
     assert.ok(!t.activities.some((a) => a.type === "elicitation"));
+    // The unusable result is shown to the person in the session, never in the log.
+    const evidence = t.activities.filter((a) => a.type === "thought" && a.body.startsWith(resultEvidence("work", true)));
+    assert.equal(evidence.length, [bad, tooMany, noneOpen, noHeadline].includes(t) ? 1 : 0);
   }
-  assert.deepEqual(failed, Array(3).fill("the run failed: StructuredOutputError: Structured output tag <result> failed schema validation"));
+  assert.deepEqual(failed, Array(4).fill("the run failed: StructuredOutputError: Structured output tag <result> failed schema validation"));
 });
 
 // --- progress in the session ---

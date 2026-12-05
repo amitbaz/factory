@@ -202,6 +202,7 @@ export function specWorld() {
     runWork: agent("work", async () => ({
       result: { status: "done" as const, headline: "built", summary: "Built it.", checks: [], brief: "Brief.", decisions: [] }, sessionId: null,
     })),
+    redact: (s) => s,
     lingerMs: 0,
     sleep: async () => {},
     runReview: agent("review", () => w.review()),

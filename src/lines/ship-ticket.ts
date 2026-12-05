@@ -13,14 +13,14 @@ import { buildFixPrompt, buildPrPrompt, buildReplyPrompt } from "../prompt.ts";
 import { SafeError } from "../safe-error.ts";
 import { countWork } from "../stations/implement.ts";
 import { PR_TIMEOUT_MS, writePr } from "../stations/pr.ts";
-import type { ReviewResult } from "../stations/review.ts";
+import { REVIEW_TIMEOUT_MS, type ReviewResult } from "../stations/review.ts";
 import { REPLY_TIMEOUT_MS, asLoopResult, resumeWork, work, type WorkResult, type WorkRun } from "../stations/work.ts";
 import {
   CI_NOTE, FAILED, HEADLINE, LINK, PR_SETTING, REPLY_TAKEN, SAFE, TAKE_ALL, closing, decideBody, handOff, reviewStep, utcTime,
 } from "../voice.ts";
 import { createWatch } from "../watch.ts";
 import { MATCH_MS, alreadyTaken, waitForReply } from "./linger.ts";
-import { STEP_BUDGET_MS, reviewAndFix, type Built } from "./review-loop.ts";
+import { PR_RESERVE_MS, STEP_BUDGET_MS, reviewAndFix, type Built } from "./review-loop.ts";
 
 type Done = Extract<WorkResult, { status: "done" }>;
 
@@ -41,6 +41,8 @@ export type ShipTicketDeps = {
   runUrl: string;
   now(): number;
   every(ms: number, fn: () => void): () => void;
+  // Removes known secret values from agent text before it reaches Linear.
+  redact(text: string): string;
   // How long a job waits for a reply after asking the person to decide.
   lingerMs: number;
   sleep(ms: number): Promise<void>;
@@ -141,9 +143,16 @@ export async function shipTicket(
   // The ledger is written only when the job pauses or ends; the first write's id keeps later ones on the same comment.
   const prior = findLedger(ticket.comments, me);
   let ledgerId: string | null = null;
-  const ledger = (decisions: Decision[], brief: string) => bestEffort("writing the ledger", (async () => {
-    ledgerId = await writeLedger(linear, ticket, me, renderLedger(decisions, brief), ledgerId);
-  })());
+  // The brief of the newest ledger, so an answer, which carries none, keeps it.
+  let ledgerBrief = prior ? briefOf(prior.body) : "";
+  const ledger = (decisions: Decision[], brief: string) => {
+    ledgerBrief = brief;
+    return bestEffort("writing the ledger", (async () => {
+      ledgerId = await writeLedger(linear, ticket, me, deps.redact(renderLedger(decisions, brief)), ledgerId);
+    })());
+  };
+  // What is left of the step budget for a reply's resume, once the review and the PR are kept back.
+  const leftForReply = () => deadline - deps.now() - REVIEW_TIMEOUT_MS - PR_RESERVE_MS;
 
   let run: WorkRun | undefined;
   let done: Done | undefined; // the latest finished build, a fix round's included
@@ -186,15 +195,18 @@ export async function shipTicket(
       }
       await ledger(r.decisions, r.brief);
       await progress.tail(planEntries(r.decisions));
+      // Out of In Progress before the post: Linear delivers a reply held during the turn as soon as the post lands,
+      // and its queued run must not take the move for the end of a later run.
+      await moveTo(state.todoStateId);
       const since = new Date(deps.now()).toISOString();
       await linear.postActivity(sessionId, {
-        type: "elicitation", body: paragraphs(decideBody(r.lead, open), note), options: [{ label: TAKE_ALL, value: TAKE_ALL }],
+        type: "elicitation", body: deps.redact(paragraphs(decideBody(r.lead, open), note)), options: [{ label: TAKE_ALL, value: TAKE_ALL }],
       });
-      await moveTo(state.todoStateId);
-      const until = deps.now() + deps.lingerMs;
-      // Without a session id there is nothing to resume: a reply restarts from the ledger.
+      // The linger ends early enough for a full resume, the review and the PR; without that time, or a session id
+      // to resume, there is no linger, and a reply restarts from the ledger.
+      const until = Math.min(deps.now() + deps.lingerMs, deps.now() + leftForReply() - REPLY_TIMEOUT_MS);
       let reply: Awaited<ReturnType<typeof waitForReply>> = { kind: "timeout" };
-      if (deps.lingerMs > 0 && r0.sessionId) {
+      if (until > deps.now() && r0.sessionId) {
         await progress.headline(HEADLINE.decide(open.length, utcTime(until)));
         reply = await waitForReply({
           getSession: () => linear.getSession(sessionId), since, requestedAt, until, now: deps.now, sleep: deps.sleep,
@@ -212,7 +224,7 @@ export async function shipTicket(
       moveOnFirstWrite();
       const replied = reply.body;
       await section("Work", async () => {
-        try { r0.result = await resume(buildReplyPrompt(replied), REPLY_TIMEOUT_MS); } catch (err) {
+        try { r0.result = await resume(buildReplyPrompt(replied), Math.min(REPLY_TIMEOUT_MS, leftForReply())); } catch (err) {
           r0.error = true;
           r0.result = undefined;
           deps.log("the run", err);
@@ -226,16 +238,16 @@ export async function shipTicket(
     stopped ||= r0.stopped || watch.wasStopped();
     error ||= r0.error;
     if (!end && !stopped && !error && r?.status === "answer") {
-      if (r.decisions.length > 0) await ledger(r.decisions, prior ? briefOf(prior.body) : "");
+      if (r.decisions.length > 0) await ledger(r.decisions, ledgerBrief);
       await progress.tail(planEntries(r.decisions));
       await progress.headline(HEADLINE.answered);
-      say = { type: "response", body: r.answer };
+      say = { type: "response", body: deps.redact(r.answer) };
       end = "answered";
     } else if (!end && !stopped && !error && r?.status === "verdict") {
       await ledger(r.decisions, r.brief);
       await progress.tail(planEntries(r.decisions));
       await progress.headline(HEADLINE.triaged(r.headline));
-      say = { type: r.verdict === "needs-info" ? "elicitation" : "response", body: r.message };
+      say = { type: r.verdict === "needs-info" ? "elicitation" : "response", body: deps.redact(r.message) };
       // Today's rule: a verdict other than needs-info moves a ticket out of Triage.
       if (r.verdict !== "needs-info" && ticket.state.type === "triage") graduate = triaged?.id;
       drop = r.verdict === "human" || r.verdict === "wontfix";
@@ -350,7 +362,7 @@ export async function shipTicket(
     else await moveTo(state.todoStateId);
     if (stopped || drop) await removeDelegate();
     if (outcome?.kind === "done") {
-      say = { type: "response", body: handOff(done!.summary, { open: built!.review.open.length, prUrl, ciNote }) };
+      say = { type: "response", body: deps.redact(handOff(done!.summary, { open: built!.review.open.length, prUrl, ciNote })) };
     } else if (outcome) say = closing(outcome, { note, runUrl: deps.runUrl });
     if (say) await linear.postActivity(sessionId, say);
     deps.state.write({ ...state, reported: true });
