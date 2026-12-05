@@ -9,7 +9,7 @@ import { briefOf, findLedger, planEntries, renderLedger, writeLedger, type Decis
 import { pickStates } from "../linear.ts";
 import { ticketPrBody, type PrText } from "../pr-body.ts";
 import type { Progress } from "../progress.ts";
-import { buildFixPrompt, buildPrPrompt, buildReplyPrompt } from "../prompt.ts";
+import { buildFixPrompt, buildPrPrompt, buildReplyPrompt, buildWorkPrompt } from "../prompt.ts";
 import { SafeError } from "../safe-error.ts";
 import { countWork } from "../stations/implement.ts";
 import { PR_TIMEOUT_MS, writePr } from "../stations/pr.ts";
@@ -247,10 +247,17 @@ export async function shipTicket(
           deps.log("the run", err);
           if (watch.wasStopped() || fellBack || leftForReply() <= 0) { r0.error = true; return; }
           // Once per job: a fresh session takes the reply as its request, with the ledger, so the reply is not lost.
+          // It runs on the branch the sandbox holds, so the round's commits stay and are counted from the same start.
           fellBack = true;
-          Object.assign(r0, await work(ticket, kit, deps, isStopped, {
-            inTriage, ledger: ledgerBody, request: replied, limitMs: Math.min(WORK_TIMEOUT_MS, leftForReply()),
-          }));
+          try {
+            const prompt = buildWorkPrompt(ticket, kit.messages, kit.me, { inTriage, ledger: ledgerBody, request: replied });
+            const out = await resumeWork(kit, deps, { branch: r0.choice!.branch, prompt, limitMs: Math.min(WORK_TIMEOUT_MS, leftForReply()) });
+            r0.result = out.result;
+            r0.sessionId = out.sessionId;
+          } catch (again) {
+            r0.error = true;
+            deps.log("the run", again);
+          }
         }
       });
       try { if (await isStopped()) r0.stopped = true; } catch (err) { r0.error = true; deps.log("checking Linear", err); }

@@ -558,6 +558,8 @@ test("I4: a resume that fails starts a fresh session with the reply as the reque
   t.w.onSleep = replyOnce(t, "1: use a Durable Object");
   assert.equal(await t.run(), "done");
   assert.deepEqual(t.w.workInputs.map((i) => i.resume), [undefined, SESSION, undefined]);
+  // The sandbox holds the branch, so the fresh session runs on it as it is: preparing it again would fail on a runner.
+  assert.equal(t.calls.filter((c) => c.startsWith("prepare:")).length, 1);
   const fresh = t.w.workInputs[2].prompt;
   assert.ok(fresh.includes("REQUEST\n1: use a Durable Object"), fresh);
   assert.ok(fresh.includes(renderLedger([PICK], "Asked.")), fresh);

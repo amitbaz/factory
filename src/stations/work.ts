@@ -67,9 +67,10 @@ export async function work(
   return run;
 }
 
-// Continues the working session in place, with a reply or a fix round. The caller logs a failure.
+// Continues the working session in place, with a reply or a fix round; without a session id, starts a new one
+// on the branch as the sandbox holds it. The caller logs a failure.
 export function resumeWork(
-  kit: Kit, deps: { runWork: RunWork }, o: { branch: string; sessionId: string; prompt: string; limitMs: number },
+  kit: Kit, deps: { runWork: RunWork }, o: { branch: string; sessionId?: string; prompt: string; limitMs: number },
 ): Promise<{ result: WorkResult; sessionId: string | null }> {
   return kit.watch(o.branch, o.prompt, o.limitMs, (a) => deps.runWork({ ...a, resume: o.sessionId }));
 }
