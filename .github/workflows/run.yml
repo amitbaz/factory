@@ -45,10 +45,11 @@ jobs:
           persist-credentials: false
 
       # target/ is the repository being worked on. Credentials are not kept: the agent can read .git/config.
+      # Only one commit here: checkout prints every branch it fetches, and branch names hold ticket titles.
+      # The setup action fetches the rest without printing them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: target
-          fetch-depth: 0
           persist-credentials: false
 
       - uses: ./factory/.github/actions/setup
@@ -112,7 +113,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: target
-          fetch-depth: 0
           persist-credentials: false
 
       - uses: ./factory/.github/actions/setup
@@ -241,7 +241,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: target
-          fetch-depth: 0
           persist-credentials: false
 
       - uses: ./factory/.github/actions/setup
