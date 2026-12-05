@@ -433,12 +433,19 @@ test("agent text reaches Linear redacted: the answer, the decisions, the message
     [{ status: "answer", answer: `Answer ${S}`, decisions: [flagged] }, () => {}],
     [verdict("needs-info", { message: `Message ${S}`, brief: `Brief ${S}`, decisions: [flagged] }), () => {}],
     [{ ...DONE, headline: `done ${S}`, summary: `Summary ${S}`, brief: `Brief ${S}`, decisions: [flagged] }, () => {}],
+    // A refused push carries the agent's workflow patch into the error, on the delivery push and on a partial one.
+    [DONE, (t) => { t.w.fail.add("push"); t.w.workflowPatch = `+  run: echo ${S}`; }],
+    [ASK, (t) => {
+      t.w.fail.add("push"); t.w.workflowPatch = `+  run: echo ${S}`;
+      t.w.onSleep = () => { t.w.session.stopRequestedAt ??= new Date(t.w.time).toISOString(); };
+    }],
   ];
   for (const [result, setup] of results) {
     const t = world(); setup(t);
     t.w.agent = async () => result;
     await t.run();
     const sent = JSON.stringify([t.activities, t.w.comments, t.w.edits, t.w.plans, t.w.summaries, t.w.actions]);
+    if (t.w.workflowPatch) assert.ok(t.last().body.includes("echo [redacted]"), t.last().body);
     assert.ok(!sent.includes(S), sent);
     assert.ok(sent.includes("[redacted]"), sent);
   }

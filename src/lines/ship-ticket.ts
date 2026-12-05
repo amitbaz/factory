@@ -244,13 +244,13 @@ export async function shipTicket(
       if (r.decisions.length > 0) await ledger(r.decisions, ledgerBrief);
       await progress.tail(planEntries(r.decisions));
       await progress.headline(HEADLINE.answered);
-      say = { type: "response", body: deps.redact(r.answer) };
+      say = { type: "response", body: r.answer };
       end = "answered";
     } else if (!end && !stopped && !error && r?.status === "verdict") {
       await ledger(r.decisions, r.brief);
       await progress.tail(planEntries(r.decisions));
       await progress.headline(HEADLINE.triaged(r.headline));
-      say = { type: r.verdict === "needs-info" ? "elicitation" : "response", body: deps.redact(r.message) };
+      say = { type: r.verdict === "needs-info" ? "elicitation" : "response", body: r.message };
       // Today's rule: a verdict other than needs-info moves a ticket out of Triage.
       if (r.verdict !== "needs-info" && ticket.state.type === "triage") graduate = triaged?.id;
       drop = r.verdict === "human" || r.verdict === "wontfix";
@@ -365,9 +365,10 @@ export async function shipTicket(
     else await moveTo(state.todoStateId);
     if (stopped || drop) await removeDelegate();
     if (outcome?.kind === "done") {
-      say = { type: "response", body: deps.redact(handOff(done!.summary, { open: built!.review.open.length, prUrl, ciNote })) };
+      say = { type: "response", body: handOff(done!.summary, { open: built!.review.open.length, prUrl, ciNote }) };
     } else if (outcome) say = closing(outcome, { note, runUrl: deps.runUrl });
-    if (say) await linear.postActivity(sessionId, say);
+    // Every closing post can carry agent text (an answer, a summary, a workflow patch), so all are redacted here.
+    if (say) await linear.postActivity(sessionId, { ...say, body: deps.redact(say.body) });
     deps.state.write({ ...state, reported: true });
   } catch (err) {
     deps.log("reporting", err);
